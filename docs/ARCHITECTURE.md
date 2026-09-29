@@ -1,0 +1,483 @@
+# P2P Tethering Proxy — Proje Dokümantasyonu
+
+> Bu dosya projenin tek referans kaynağı. geliştirme oturumlarında bağlam olarak
+> kullanılır. Kararlar tartışılmış ve gerekçelendirilmiştir; yeniden önerilmemelidir.
+
+---
+
+## 1. Amaç
+
+Android telefonu yerel bir Wi-Fi erişim noktasına çeviren, bağlanan dizüstü
+bilgisayarların TCP trafiğini cihaz üzerindeki bir proxy sunucusundan hücresel ağa
+taşıyan açık kaynaklı uygulama. NetShare'in yerini alacak.
+
+İki hedef var, ikisi de gerçek:
+
+1. **Kullanım:** Sınırsız hücresel paketi MacBook ve Windows dizüstünde kullanmak,
+   bunu kapalı kaynak bir uygulamaya güvenmeden yapmak.
+2. **Mühendislik:** Düşük seviye soket programlama, Android native servis yaşam
+   döngüsü ve platform köprüsü konularında gösterilebilir iş çıkarmak.
+
+İkinci hedef mimari kararları etkiliyor — proxy motorunun Kotlin'de yazılması hem
+teknik olarak doğru hem portföy açısından anlamlı olan seçenek.
+
+### Hedef cihazlar
+
+| Rol | Cihaz | Not |
+| --- | --- | --- |
+| Sunucu | Samsung test device | Android sürümü teyit edilecek |
+| İstemci | MacBook | Sistem proxy ayarı SOCKS5 destekliyor |
+| İstemci | Windows dizüstü | SOCKS'ta zayıf, PAC gerekebilir |
+
+---
+
+## 2. Sistem nasıl çalışıyor
+
+Temel ayrım: bu bir **yönlendirici (router)** değil, **aracı (proxy)**.
+
+### Normal hotspot neden yakalanıyor
+
+Standart tethering'de telefon router gibi davranır. Dizüstünün ürettiği IP paketi
+telefona gelir, telefon başlığını değiştirip operatöre iletir. Paket bir cihazdan
+geçtiği için TTL alanı bir azalır. Operatör düşük TTL görünce arkada başka cihaz
+olduğunu anlar.
+
+### Bu mimaride ne oluyor
+
+Dizüstünün paketi telefonda **bitiyor**. Telefon o isteği okuyup hedefe kendi
+soketini açıyor. Çıkan paket kernel'in yeni ürettiği paket: TTL 64, hiçbir yerden
+geçmemiş, telefonun kendi trafiği.
+
+Akış:
+
+1. Dizüstü telefondaki proxy'ye bağlanır (`192.168.49.1`, belirlenen port).
+2. Dizüstü proxy'ye hedefi söyler: "şu adrese, şu porta bağlan."
+3. Proxy, telefonun hücresel arayüzü üzerinden hedefe **yeni bir soket açar**.
+4. İki soket arasında bayt taşınır.
+5. Operatör açısından: tek cihaz, tek IP, normal TTL.
+
+### TLS — yapılacak bir şey yok
+
+Şifreleme laptop ile hedef site arasında kuruluyor. Proxy anahtarı bilmiyor, elinde
+anlamsız baytlar var.
+
+**Proxy TLS'i sonlandırmaz, kör röle olarak çalışır.** Proxy kodunda TLS kütüphanesi,
+sertifika yönetimi veya şifreleme kodu bulunmayacak. Bayt taşıma kodu yeterli.
+
+### İki proxy protokolü
+
+| | SOCKS5 | HTTP CONNECT |
+| --- | --- | --- |
+| Ne bilir | Hiçbir şey; sadece adres + port | HTTP protokolünü |
+| Taşıdığı | TCP kullanan her şey | Proxy-farkında uygulamalar |
+| El sıkışma | 4 kısa ikili mesaj, sabit format | Metin tabanlı, ayrıştırma gerekir |
+| Yazma zorluğu | Düşük | Orta |
+
+SOCKS5 hem daha kolay hem daha yetenekli. Sıra: önce SOCKS5, sonra HTTP CONNECT.
+
+İkisi tek portta da karşılanabilir: gelen ilk bayt `0x05` ise SOCKS5, harf ise
+(`C`, `G`, `P`) HTTP. Zarif ama zorunlu değil.
+
+---
+
+## 3. Mimari
+
+```
+┌──────────────────────────────────────────────────────┐
+│  Flutter — sadece arayüz                             │
+│  Kontrol ekranı, istemci listesi, izin akışı         │
+└───────────┬──────────────────────────▲───────────────┘
+            │ MethodChannel            │ EventChannel
+            │ (başlat, durdur)         │ (durum akışı)
+┌───────────▼──────────────────────────┴───────────────┐
+│  ProxyForegroundService — Kotlin motoru              │
+│                                                      │
+│  ┌────────────────────────────────────────────────┐  │
+│  │ P2pGroupManager                                │  │
+│  │ Otonom Wi-Fi Direct grubu, SSID + parola       │  │
+│  └────────────────────────────────────────────────┘  │
+│  ┌────────────────────────────────────────────────┐  │
+│  │ NioProxyServer                        ◄── Dizüstü
+│  │ SOCKS5 + HTTP CONNECT, tek selector thread     │  │
+│  │ İstemci adresleri ve sayaçlar buradan          │  │
+│  └───────────────────┬────────────────────────────┘  │
+│  ┌───────────────────▼────────────────────────────┐  │
+│  │ CellularBinder                                 │──┼──► Hücresel ağ
+│  │ Dış soketleri hücresel ağa mühürler            │  │
+│  └────────────────────────────────────────────────┘  │
+└──────────────────────────────────────────────────────┘
+```
+
+Köprü iki yönlü ama asimetrik: komutlar `MethodChannel` üzerinden aşağı iner ve cevap
+bekler, durum bilgisi `EventChannel` üzerinden yukarı akar ve Flutter sormadan gelir.
+
+**Flutter tarafında soket kodu belirirse yanlış yoldayız demektir.**
+
+---
+
+## 4. Kritik teknik kararlar
+
+Beş karar; her biri ilk taslaktaki bir hatanın düzeltilmesi.
+
+### 4.1 Ağ motoru Kotlin'de, Flutter sadece arayüz
+
+**Reddedilen:** Proxy Dart Isolate'inde, Foreground Service altında.
+
+**Sorun:** Flutter'ı arka planda yaşatmak başsız bir Flutter motoru gerektirir —
+30–50 MB ek RAM. Android bellek sıkıştığında büyük süreçleri önce öldürür; bu sadece
+israf değil, **öldürülme sırasında öne geçmek**. Ayrıca Dart'ın soket API'si tampon
+seviyesinde kontrol vermiyor; 100+ eşzamanlı sokette GC baskısı gecikmeyi dalgalandırır.
+
+**Karar:** Motorun tamamı Kotlin. Kotlin-only servis ~10–15 MB'da kalır, Flutter'lı
+versiyon 50–60 MB'a çıkar — aynı telefonda biri yaşarken diğeri ölür.
+
+### 4.2 SOCKS5 önce, HTTP CONNECT sonra
+
+**Reddedilen:** "HTTP/HTTPS proxy motoru."
+
+**Sorun:** HTTP proxy hem daha zor (başlık ayrıştırma, chunked encoding, pipeline)
+hem daha dar.
+
+**Karar:** Önce SOCKS5 — sabit formatlı kısa el sıkışma, sonrası saf bayt taşıma.
+SSH, git, veritabanı, mail hepsi geçer. HTTP CONNECT ikinci aşamada eklenir; bayt
+taşıma kodu zaten yazılmış olur. Düz HTTP ayrıştırma muhtemelen hiç gerekmez.
+
+### 4.3 İstemci IP'leri proxy katmanından gelir
+
+**Reddedilen:** `WifiP2pManager` üzerinden istemci IP listesi.
+
+**Sorun:** API sadece MAC adresi veriyor. MAC→IP için `/proc/net/arp` gerekir;
+Android 10'dan beri uygulamalara kapalı. DHCP lease dosyası da root'suz okunmuyor.
+
+**Karar:** Bilginin gerçek kaynağı proxy.
+
+| Katman | Verdiği bilgi |
+| --- | --- |
+| P2P yöneticisi | Bağlı cihaz sayısı, MAC adresleri |
+| Proxy motoru | Aktif IP'ler, bağlantı sayısı, aktarılan bayt |
+
+MAC ile IP eşleşmiyor ama kullanıcının görmek istediği "kim ne kadar veri yakıyor"
+bilgisi proxy tarafında mevcut.
+
+### 4.4 Hücresel ağa açık bağlama
+
+**İlk planda yoktu. En çok zaman kaybettirecek problem bu.**
+
+**Sorun:** P2P grubu ve hücresel arayüz aynı anda aktif. Proxy yeni soket açtığında
+Android hangisinden çıkacağına kendi karar veriyor. Bazı cihazlarda P2P grubu açılır
+açılmaz sistem onu varsayılan ağ sanıyor — proxy'nin dış bağlantısı hiçbir yere
+gitmiyor, sessizce zaman aşımına uğruyor.
+
+**Karar:** Sistemden hücresel ağ referansı alınır, proxy'nin açtığı **her** dış soket
+açıkça o referansa mühürlenir. Ayrı bileşen (`CellularBinder`), sonradan yamanacak bir
+şey değil. Uçak modu ve sinyal kaybında referans geçersizleşir; bileşen ağ
+değişimlerini de dinlemeli.
+
+### 4.5 Tek izin yolu (Android 13+)
+
+**Karar:** Sadece `NEARBY_WIFI_DEVICES`, `neverForLocation` bayrağıyla. Eski
+`ACCESS_FINE_LOCATION` dalı hiç yazılmayacak.
+
+**Kazanç:** Gereksiz konum izni istenmiyor, izin akışı kodu yarı yarıya azalıyor.
+
+---
+
+## 5. Kapsam dışı — her biri ayrı sebeple
+
+### Mimari olarak mümkün değil: operatör tespiti atlatma
+
+TLS parmak izi taklidi, User-Agent değiştirme, paket profili gizleme.
+
+Kör röle trafiği görmüyor — TLS el sıkışması laptop ile hedef arasında. Değiştirmek
+için proxy'nin TLS'i sonlandırması, yani laptop'a kök sertifika kurulması gerekir. O
+noktada telefon laptop'un tüm HTTPS trafiğini açık görür; projeye başlama sebebinin
+tersi.
+
+Ayrıca gereksiz: NetShare sorunsuz çalışıyor, operatör bu seviyede tespit yapmıyor.
+Taklit yapılsa bile tarayıcı sürümü değiştiğinde imza eskir ve "hiçbir gerçek
+istemciye benzemeyen imza" gerçek imzadan daha dikkat çekicidir.
+
+Not: bu katman yazılmıyor — tek işlevi bir tarafın tespitini bozmak olan kod
+olduğu için. Teknik gerekçelerden bağımsız bir tercih; konunun kendisi (DPI, JA3,
+parmak izi analizi) tartışmaya açık.
+
+### İstemci desteği yok: UDP taşıma
+
+Oyun, görüntülü görüşme, QUIC.
+
+SOCKS5'in `UDP ASSOCIATE` modu standartta var ama istemci tarafında kimse kullanmıyor:
+macOS ve Windows sistem ayarları UDP yapmıyor, tarayıcılar SOCKS UDP rölesi
+kullanmıyor, WebRTC kendi NAT geçişini kullanıyor. Sunucu tarafı yazılsa bile
+bağlanacak istemci yok.
+
+**Pratik tuzak:** Chrome varsayılan olarak QUIC deniyor. Chrome'da QUIC'i kapatmak
+kurulum adımlarından biri olmalı, yoksa "proxy bozuk" sanılır.
+
+### Farklı proje: VpnService yaklaşımı
+
+UDP'nin gerçek çözümü. Sanal ağ arayüzü açıp ham IP paketlerini yakalamak, TCP ve
+UDP'yi kendi kullanıcı alanı yığınında sonlandırmak. İstemcide hiç ayar gerekmez.
+
+Maliyeti: kendi TCP yığınını yazmak, ciddi şekilde daha fazla pil, kalıcı VPN
+anahtar simgesi. Proxy yaklaşımı çalışırken oraya gitmek mantıksız.
+
+### Hedefte değil: iOS istemci
+
+Sadece macOS ve Windows dizüstü hedefleniyor.
+
+---
+
+## 6. Bilinen sınırlar
+
+### İstemci tarafında çalışmayanlar
+
+| Ortam | Durum |
+| --- | --- |
+| macOS sistem proxy | SOCKS5 ayrı satır, sağlam |
+| Windows sistem proxy | SOCKS desteği zayıf; PAC daha güvenilir |
+| .NET / Java uygulamaları | Sistem ayarını sıklıkla okumuyor |
+| VPN istemcileri | Proxy üzerinden çalışmaz |
+| Bazı Electron uygulamaları | Proxy ayarını yok sayabiliyor |
+
+### Sözleşme riski
+
+Bu kullanım büyük olasılıkla abonelik sözleşmesini ihlal ediyor. Tespit edilirse hız
+kısıtlaması veya ek ücretlendirme gelebilir. Teknik değil, ticari risk.
+
+### Cihaz sınırı
+
+Eşzamanlı istemci sayısı test edilmedi. İlk sürüm hedefi tek dizüstü.
+
+---
+
+## 7. Hayatta kalma ve pil
+
+Bu mimaride uygulamanın ölmesi diğer bütün hatalardan yıkıcı. Proxy öldüğünde dizüstü
+internetini kaybeder ama kullanıcı anında anlamaz. Sessiz başarısızlık.
+
+İki ayrı problem, farklı çözümler:
+
+- **A — Öldürülme:** Sistem servisi kapatıyor, trafik kesiliyor.
+- **B — Tüketim:** Servis yaşıyor ama telefon hızla bitiyor.
+
+### A. Samsung'un dört katmanı
+
+| Katman | Ne yapar | Nasıl geçilir |
+| --- | --- | --- |
+| Doze | Ekran kapalı + hareketsizken ağı kısar | Ön plan servisi muaf |
+| Uygulamayı uyut | Kullanılmayanı uykuya atar | Kullanıcı "Kısıtlanmamış" işaretlemeli |
+| Adaptif pil | Yeni uygulamayı "nadir" sayar | Birkaç günde gevşer; geçici |
+| Bellek baskısı | RAM sıkışınca ön plan servisini öldürür | Küçük RAM ayak izi (bkz. 4.1) |
+
+### Savunma katmanları
+
+1. **Doğru servis tipi.** `connectedDevice` — Android 15'in ön plan servisi zaman
+   aşımlarının dışında.
+2. **İlk açılışta muafiyet akışı.** Kullanıcı iki ekrana yönlendirilir: pil
+   optimizasyonu muafiyeti ve Samsung uygulama uyku ayarı. Opsiyonel ayar değil,
+   kurulum adımı olarak sunulmalı.
+3. **Ölüm tespiti.** Servis öldürülüp yeniden başlatıldığında P2P grubu ve soketler
+   gitmiş olur. "Yeniden doğdum ama durumum kayıp" hali fark edilip bildirim
+   atılmalı.
+4. **Kendini izleme.** Periyodik sağlık kontrolü: P2P grubu ayakta mı, hücresel
+   referans geçerli mi, dinleyici soket açık mı.
+
+### B. Tüketim dağılımı
+
+| Kaynak | Pay |
+| --- | --- |
+| Hücresel modem (5G) | %35–50 |
+| Wi-Fi vericisi (AP modu) | %25–35 |
+| CPU (proxy işi) | %10–15 |
+| Diğer | %5–10 |
+
+**Proxy kodu tüketimin küçük parçası.** Asıl kazanç radyolarda.
+
+### Optimizasyon kolları
+
+| Hamle | Kazanç | Kimde |
+| --- | --- | --- |
+| LTE'ye düşme (5G kapatma) | %15–25 | Kullanıcı — uygulama yönlendirir |
+| Boşta otomatik kapanma | Çok yüksek | Uygulama |
+| 5 GHz band seçimi | %5–10 | Uygulama |
+| Boşta soket temizliği | %5–10 | Uygulama |
+| Seyrek arayüz güncellemesi | dahil | Uygulama |
+| Wakelock almamak | %5–10 | Hata yapmamak |
+| Kod optimizasyonu | %3–5 | Uygulama |
+
+Üç not:
+
+- **5 GHz sezgiye ters çalışıyor.** Anlık tüketimi yüksek ama bayt başına düşük — iş
+  çabuk biter, radyo boşa düşer. Varsayılan olmalı.
+- **Wakelock tuzağı.** Ön plan servisi zaten koruyor; üstüne wakelock alınırsa CPU
+  hiç uyuyamaz.
+- **Otomatik kapanma en etkili madde.** 10–15 dakika trafiksizlikte grubu kapatmak,
+  diğer bütün optimizasyonların toplamından fazla kazandırır.
+
+### Gerçekçi beklenti
+
+Saatte %15–25'ten saatte %11–17'ye iner. 4–6 saat yerine 6–8 saat.
+
+**Tasarım sonucu:** Şarjda kullanılacak bir uygulama. Arayüzde kalan süre tahmini,
+%20'de uyarı, %10'da otomatik kapanma.
+
+---
+
+## 8. Proje yapısı
+
+```
+netshare_oss/
+├── android/app/src/main/
+│   ├── AndroidManifest.xml
+│   └── kotlin/com/nibbl4/netshare/
+│       ├── MainActivity.kt
+│       ├── bridge/
+│       │   ├── Channels.kt                (kanal isimleri, sabitler)
+│       │   ├── ControlChannelHandler.kt   (MethodChannel — komut)
+│       │   └── StateEventStreamer.kt      (EventChannel — durum akışı)
+│       ├── p2p/
+│       │   ├── P2pGroupManager.kt
+│       │   ├── P2pBroadcastReceiver.kt
+│       │   └── P2pState.kt
+│       ├── net/
+│       │   ├── CellularBinder.kt          (hücresel ağa mühürleme)
+│       │   ├── NioProxyServer.kt          (selector döngüsü)
+│       │   ├── Socks5Handshake.kt
+│       │   ├── HttpConnectHandshake.kt
+│       │   ├── ConnectionRelay.kt         (çift yönlü bayt taşıma)
+│       │   └── BufferPool.kt
+│       ├── service/
+│       │   ├── ProxyForegroundService.kt
+│       │   └── NotificationFactory.kt
+│       └── power/
+│           ├── BatteryPolicy.kt           (şarj/pil profilleri)
+│           └── IdleShutdownWatcher.kt
+├── lib/
+│   ├── main.dart
+│   ├── core/
+│   │   ├── bridge/native_bridge.dart
+│   │   └── models/
+│   │       ├── p2p_group_info.dart
+│   │       ├── connected_client.dart
+│   │       └── engine_state.dart
+│   ├── features/
+│   │   ├── hotspot/   (kontrol ekranı)
+│   │   ├── clients/   (istemci listesi)
+│   │   └── setup/     (izin + muafiyet akışı)
+│   └── shared/widgets/
+└── pubspec.yaml
+```
+
+### Flutter bağımlılıkları
+
+Kasıtlı olarak minimal. **Arka plan servisi paketi yok** — servis Kotlin'de.
+
+| Paket | Ne için |
+| --- | --- |
+| `flutter_riverpod` | Durum yönetimi |
+| `freezed_annotation` + `freezed` | Değişmez model sınıfları |
+| `json_annotation` + `json_serializable` | Köprü verisini ayrıştırma |
+| `permission_handler` | İzin akışı |
+| `qr_flutter` | SSID/parola paylaşımı |
+| `build_runner` | Kod üretimi (dev) |
+
+Kotlin tarafında ek bağımlılık yok: `java.nio` ve `kotlinx-coroutines-android` yeterli.
+
+### Manifest izinleri
+
+| İzin | Gerekçe |
+| --- | --- |
+| `INTERNET` | Proxy'nin dış bağlantıları |
+| `ACCESS_WIFI_STATE` / `CHANGE_WIFI_STATE` | P2P grup yönetimi |
+| `ACCESS_NETWORK_STATE` / `CHANGE_NETWORK_STATE` | Hücresel ağ referansı |
+| `NEARBY_WIFI_DEVICES` | Wi-Fi Direct — `neverForLocation` bayrağıyla |
+| `FOREGROUND_SERVICE` | Servis temeli |
+| `FOREGROUND_SERVICE_CONNECTED_DEVICE` | Servis tipi izni |
+| `POST_NOTIFICATIONS` | Kalıcı bildirim |
+
+Servis bildirimi: `android:foregroundServiceType="connectedDevice"`.
+
+---
+
+## 9. Yol haritası
+
+Her aşamada çalışan bir şey olmalı. Sıradakine geçmeden önceki çalışmalı.
+
+### Aşama 1 — P2P grubu
+
+Buton bas, grup kurulsun, SSID ve parola ekranda görünsün, laptop bağlansın.
+
+- **Başarı ölçütü:** macOS/Windows "bağlandı" diyor.
+- **İnternet gelmeyecek**, gelmemeli.
+- İzin akışı bu aşamada.
+
+### Aşama 2 — En basit proxy
+
+İzinleri, havuzları, servisi boşver. Tek bağlantı kabul eden, tek hedefe tünel açan,
+bir şey çalışınca duran bir şey.
+
+- **Başarı ölçütü:** Laptop'ta bir sayfa açılıyor.
+- **En riskli aşama.** 4.4'teki yanlış arayüz problemi burada çıkacak.
+
+### Aşama 3 — Proxy'yi ciddileştir
+
+Selector döngüsü, tampon havuzu, çoklu bağlantı, zaman aşımı yönetimi,
+HTTP CONNECT eklenmesi.
+
+- **Başarı ölçütü:** Normal gezinme akıcı, birden fazla sekme sorunsuz.
+
+### Aşama 4 — Servise taşı
+
+Ekran kapalıyken yaşasın. Samsung'un dört katmanıyla savaş burada.
+
+- **Başarı ölçütü:** Ekran kapalı, 2 saat kesintisiz.
+- Pil ölçümü burada yapılır; bölüm 7'deki tahminler güncellenir.
+
+### Aşama 5 — Arayüz
+
+İstemci listesi, canlı hız, veri sayacı, QR kod, pil uyarıları.
+
+**Aşama 2 ile 3 arasını atlama.** Çalışan çirkin bir şey görmeden optimize etmek,
+neyi optimize ettiğini bilmemek demek.
+
+---
+
+## 10. Açık kararlar
+
+### Cevaplanması gerekenler
+
+1. **Android sürümü nedir?** (Ayarlar → Telefon hakkında → Yazılım bilgisi)
+   Android 15 ve 16 ön plan servislerine yeni zaman aşımı kuralları getirdi. Servis
+   tipi kararı ve Aşama 4'ün tasarımı buna bağlı.
+2. **NetShare hangi portları ve protokolü kullanıyor?** Kendi varsayılanlarımızı ona
+   göre seçeriz.
+3. **Dizüstünde proxy ayarı elle mi giriliyor, PAC mi?** Windows'un SOCKS desteği
+   zayıf olduğu için PAC yolu muhtemelen gerekecek.
+
+### Sonraki aşamaya bırakılanlar
+
+| Konu | Şimdilik | Ne zaman |
+| --- | --- | --- |
+| PAC dosyası sunumu | Yok | Windows testinden sonra |
+| Tek port / çift port | Çift port | SOCKS5 çalıştıktan sonra |
+| Çoklu istemci desteği | Tek dizüstü hedefi | Aşama 3 sonrası |
+| Proxy kimlik doğrulama | Yok | Ağ parolası yeterli |
+| Düz HTTP ayrıştırma | Yapılmayacak | Somut ihtiyaç çıkarsa |
+
+---
+
+## 11. the coding assistant ile çalışma notları
+
+- **Aşamaları karıştırma.** Her oturumda tek aşama. "Aşama 2'deyiz, henüz servise
+  taşımadık" demek üretilen kodun kapsamını daraltır.
+- **Bölüm 4'teki kararlar tartışılmıştır.** Model bunları yeniden önermeye çalışırsa
+  (örneğin proxy'yi Dart'a taşımak) dokümandaki gerekçeye işaret et.
+- **Kotlin/Dart sınırı net.** Flutter tarafında soket kodu belirirse yanlış yoldayız.
+- **TLS kodu yazılmayacak.** Proxy kör röle; sertifika veya şifreleme kodu isteme.
+- **Test cihazı tek.** Emülatörde Wi-Fi Direct çalışmıyor; her aşamanın doğrulaması
+  gerçek telefonda.
+
+### Bilinmeyenler
+
+Bölüm 7'deki pil yüzdeleri yaklaşık — ölçülmüş değil, tipik değerlere dayanıyor.
+Aşama 4'te gerçek ölçüm yapıldığında güncellenmeli.
