@@ -31,6 +31,9 @@ MacBook o ağa bağlansın. **İnternet gelmeyecek — gelmemeli.**
       · İzin ekranı → sistem diyaloğu → onay → kontrol ekranı, otomatik geçiş
       · İlk açılışta doğru şekilde "izin ver" gösterdi, "ayarlara git" değil
       · Başlat → SSID, parola, telefon adresi, band ekranda
+- [x] **Yeniden adlandırma** (netshare → proxcell) · **doğrulandı: test device / 29.09**
+      · Eski paket kaldırıldı, `com.nibbl4.proxcell` kuruldu
+      · Grup `DIRECT-px-Proxcell` adıyla 5 GHz'de kuruldu (5220 MHz), log etiketi `Proxcell`
 - [x] **Adım 5** — Gerçek cihaz doğrulaması · **29.09, test device ↔ MacBook**
       · MacBook ağa bağlandı, telefonun DHCP'si `192.168.49.94` verdi
       · Varsayılan rota `192.168.49.1`, ping 4/4 kayıpsız (ort. 19 ms)
@@ -58,10 +61,7 @@ _(yok)_
 
 ### Açık iş
 
-- **Yeniden adlandırma cihazda doğrulanmadı.** Proje `netshare` → `proxcell` oldu
-  (paket, kanal isimleri, SSID, log etiketi). `flutter analyze` ve `build apk` temiz,
-  ama telefon USB'den çıkarıldığı için cihazda çalıştırılamadı. Telefon takılınca:
-  `adb uninstall com.nibbl4.netshare` (eski paket), sonra kur ve grubu bir kez kur.
+_(yok)_
 
 ### Cihaz notları
 
