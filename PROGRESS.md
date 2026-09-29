@@ -3,11 +3,11 @@
 > Bu dosya "neredeyiz" sorusunun tek cevabı. Mimari ve kararlar için `ARCHITECTURE.md`.
 > Her adım tamamlandığında güncellenir. Kural (ARCHITECTURE.md §11): her oturumda tek aşama.
 
-**Şu an:** Aşama 1 — Adım 5 (son adım)
+**Şu an:** Aşama 1 **tamamlandı**. Sıradaki: Aşama 2 — en basit proxy (henüz planlanmadı).
 
 ---
 
-## Aşama 1 — P2P grubu  [5/6]
+## Aşama 1 — P2P grubu  [6/6] ✅ TAMAMLANDI
 
 Hedef: Butona bas, Wi-Fi Direct grubu kurulsun, SSID + parola ekranda görünsün,
 MacBook o ağa bağlansın. **İnternet gelmeyecek — gelmemeli.**
@@ -31,7 +31,12 @@ MacBook o ağa bağlansın. **İnternet gelmeyecek — gelmemeli.**
       · İzin ekranı → sistem diyaloğu → onay → kontrol ekranı, otomatik geçiş
       · İlk açılışta doğru şekilde "izin ver" gösterdi, "ayarlara git" değil
       · Başlat → SSID, parola, telefon adresi, band ekranda
-- [ ] **Adım 5** — Gerçek cihaz doğrulaması (MacBook bağlanıyor)
+- [x] **Adım 5** — Gerçek cihaz doğrulaması · **29.09, test device ↔ MacBook**
+      · MacBook ağa bağlandı, telefonun DHCP'si `192.168.49.94` verdi
+      · Varsayılan rota `192.168.49.1`, ping 4/4 kayıpsız (ort. 19 ms)
+      · **İnternet gelmedi (http 000) — Aşama 1'in doğru sonucu**
+      · Telefon tarafı: `numConnectedClients` 0→1, komşu tablosunda
+        `192.168.49.94` REACHABLE görünüyor
 
 ### Ölçümler (Adım 5'te doldurulacak)
 
@@ -42,8 +47,10 @@ MacBook o ağa bağlansın. **İnternet gelmeyecek — gelmemeli.**
 | `groupOwnerAddress` | **192.168.49.1** — ölçüldü, varsayılmadı |
 | P2P arayüzü | `p2p-wlan0-0` — Aşama 2'de proxy'nin bind hedefi |
 | Grup kurulma süresi | ~345 ms (`durationTakenToConnectMillis`) |
-| MacBook'a verilen IP | — (Adım 5) |
-| Ekran kapanınca grup ne kadar yaşıyor | — (Adım 5 / Aşama 4) |
+| MacBook'a verilen IP | **192.168.49.94** (/24, gateway 192.168.49.1) |
+| Telefona ping | 4/4, kayıpsız, ort. **19 ms** (min 7.3 / maks 42.6) |
+| İnternet (Aşama 1'de olmamalı) | Gelmedi — `curl` http 000 ✅ |
+| Ekran kapanınca grup ne kadar yaşıyor | — (Aşama 4'ün konusu) |
 
 ### Engeller
 
@@ -66,7 +73,15 @@ _(yok)_
 Tek bağlantı, tek hedef, tünel. Başarı: laptop'ta bir sayfa açılıyor.
 **En riskli aşama** — ARCHITECTURE.md §4.4'teki yanlış arayüz problemi burada çıkacak.
 
-_Aşama 1 bitmeden planlanmayacak._
+Aşama 1'den devralınan zemin:
+
+- Proxy'nin dinleyeceği adres: `192.168.49.1` (`EngineState.ownerAddress`'ten gelir,
+  hardcode edilmeyecek — grup her kurulduğunda yeniden okunuyor)
+- P2P arayüzü: `p2p-wlan0-0`
+- İstemciden telefona TCP yolu açık (ping doğrulandı)
+- `INTERNET` izni release manifest'ine eklenecek (şu an sadece debug'da var)
+
+_Henüz planlanmadı._
 
 ## Aşama 3 — Proxy'yi ciddileştir  [0/?]
 ## Aşama 4 — Servise taşı  [0/?]
