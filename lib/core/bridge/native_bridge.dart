@@ -2,6 +2,21 @@ import 'package:flutter/services.dart';
 
 import '../models/engine_state.dart';
 
+/// Kotlin tarafındaki `PermissionGateway.Status` karşılığı.
+enum PermissionStatus {
+  granted,
+  denied,
+
+  /// Sadece sistem ayarlarından açılabilir.
+  permanentlyDenied;
+
+  static PermissionStatus parse(Object? raw) => switch (raw) {
+    'granted' => PermissionStatus.granted,
+    'permanentlyDenied' => PermissionStatus.permanentlyDenied,
+    _ => PermissionStatus.denied,
+  };
+}
+
 /// Kotlin motoruna açılan tek kapı.
 ///
 /// ARCHITECTURE.md §3: komutlar [_control] üzerinden aşağı iner ve cevap bekler,
@@ -30,6 +45,25 @@ class NativeBridge {
   Future<void> startGroup() => _control.invokeMethod<void>('startGroup');
 
   Future<void> stopGroup() => _control.invokeMethod<void>('stopGroup');
+
+  // --- izin akışı (§4.5: tek izin, NEARBY_WIFI_DEVICES) ---
+  //
+  // Flutter paketi yerine köprü kullanılıyor: tek izin için 10 paketlik
+  // bağımlılık ağacı ve compileSdk 37 zorunluluğu geliyordu.
+
+  Future<PermissionStatus> permissionStatus() async =>
+      PermissionStatus.parse(
+        await _control.invokeMethod<String>('permissionStatus'),
+      );
+
+  /// Sistem diyaloğunu açar ve kapanmasını bekler.
+  Future<PermissionStatus> requestPermission() async =>
+      PermissionStatus.parse(
+        await _control.invokeMethod<String>('requestPermission'),
+      );
+
+  Future<void> openAppSettings() =>
+      _control.invokeMethod<void>('openAppSettings');
 
   /// Akış başlamadan önceki tek seferlik durum sorgusu.
   Future<EngineState> currentState() async {

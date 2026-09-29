@@ -5,6 +5,7 @@ import com.nibbl4.netshare.bridge.ControlChannelHandler
 import com.nibbl4.netshare.bridge.GroupController
 import com.nibbl4.netshare.bridge.StateEventStreamer
 import com.nibbl4.netshare.p2p.P2pGroupManager
+import com.nibbl4.netshare.permission.NearbyWifiPermission
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.EventChannel
@@ -22,6 +23,8 @@ class MainActivity : FlutterActivity() {
 
     private var controller: GroupController? = null
 
+    private val permissions by lazy { NearbyWifiPermission(this) }
+
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
 
@@ -32,10 +35,19 @@ class MainActivity : FlutterActivity() {
         controller = groupController
 
         MethodChannel(messenger, Channels.CONTROL)
-            .setMethodCallHandler(ControlChannelHandler(groupController))
+            .setMethodCallHandler(ControlChannelHandler(groupController, permissions))
 
         EventChannel(messenger, Channels.STATE)
             .setStreamHandler(streamer)
+    }
+
+    override fun onRequestPermissionsResult(
+        requestCode: Int,
+        permissionNames: Array<out String>,
+        grantResults: IntArray,
+    ) {
+        if (permissions.onRequestPermissionsResult(requestCode)) return
+        super.onRequestPermissionsResult(requestCode, permissionNames, grantResults)
     }
 
     override fun onDestroy() {

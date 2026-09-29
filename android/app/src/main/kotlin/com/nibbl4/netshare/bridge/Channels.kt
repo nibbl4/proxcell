@@ -22,6 +22,11 @@ object Channels {
         const val START_GROUP = "startGroup"
         const val STOP_GROUP = "stopGroup"
         const val GET_STATE = "getState"
+
+        // İzin akışı Flutter'da, isteme işi Activity'de (§8).
+        const val PERMISSION_STATUS = "permissionStatus"
+        const val REQUEST_PERMISSION = "requestPermission"
+        const val OPEN_APP_SETTINGS = "openAppSettings"
     }
 
     /** [STATE] üzerinden giden haritanın anahtarları. */

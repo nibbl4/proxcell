@@ -12,6 +12,7 @@ import io.flutter.plugin.common.MethodChannel
  */
 class ControlChannelHandler(
     private val controller: GroupController,
+    private val permissions: PermissionGateway,
 ) : MethodChannel.MethodCallHandler {
 
     override fun onMethodCall(call: MethodCall, result: MethodChannel.Result) {
@@ -27,6 +28,17 @@ class ControlChannelHandler(
             }
 
             Channels.Method.GET_STATE -> result.success(controller.currentState())
+
+            Channels.Method.PERMISSION_STATUS -> result.success(permissions.status())
+
+            // Sistem diyaloğu kapanana kadar cevap verilmez.
+            Channels.Method.REQUEST_PERMISSION ->
+                permissions.request { status -> result.success(status) }
+
+            Channels.Method.OPEN_APP_SETTINGS -> {
+                permissions.openAppSettings()
+                result.success(null)
+            }
 
             else -> result.notImplemented()
         }

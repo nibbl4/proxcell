@@ -3,11 +3,11 @@
 > Bu dosya "neredeyiz" sorusunun tek cevabı. Mimari ve kararlar için `ARCHITECTURE.md`.
 > Her adım tamamlandığında güncellenir. Kural (ARCHITECTURE.md §11): her oturumda tek aşama.
 
-**Şu an:** Aşama 1 — Adım 4
+**Şu an:** Aşama 1 — Adım 5 (son adım)
 
 ---
 
-## Aşama 1 — P2P grubu  [4/6]
+## Aşama 1 — P2P grubu  [5/6]
 
 Hedef: Butona bas, Wi-Fi Direct grubu kurulsun, SSID + parola ekranda görünsün,
 MacBook o ağa bağlansın. **İnternet gelmeyecek — gelmemeli.**
@@ -26,7 +26,11 @@ MacBook o ağa bağlansın. **İnternet gelmeyecek — gelmemeli.**
       · Durdurma: `grup kaldırıldı` → `groupFormed: false`
       · Eski grup temizliği: grup ayaktayken 2. kez Başlat → önceki kaldırıldı,
         yenisi BUSY almadan kuruldu
-- [ ] **Adım 4** — İzin akışı + kontrol ekranı
+- [x] **Adım 4** — İzin akışı + kontrol ekranı
+      · **doğrulandı: test device / 29.09, temiz kurulumdan**
+      · İzin ekranı → sistem diyaloğu → onay → kontrol ekranı, otomatik geçiş
+      · İlk açılışta doğru şekilde "izin ver" gösterdi, "ayarlara git" değil
+      · Başlat → SSID, parola, telefon adresi, band ekranda
 - [ ] **Adım 5** — Gerçek cihaz doğrulaması (MacBook bağlanıyor)
 
 ### Ölçümler (Adım 5'te doldurulacak)
@@ -69,6 +73,18 @@ _Aşama 1 bitmeden planlanmayacak._
 ## Aşama 5 — Arayüz  [0/?]
 
 ---
+
+## Kararlar (ARCHITECTURE.md'den sapmalar)
+
+| Sapma | Gerekçe |
+| --- | --- |
+| `freezed` + `json_serializable` + `build_runner` yok | Tek model var. Aşama 5'te
+  model sayısı artınca eklenecek. |
+| `riverpod` yok | Tek ekran, tek stream; `StreamBuilder` yeterli. Aşama 5'te. |
+| **`permission_handler` yok** | Paket `compileSdk 37` dayatıyor, AGP 9.0.1 azami 36
+  öneriyor ve android-37 platformu kurulu değil. İzin native tarafa alındı
+  (`permission/NearbyWifiPermission.kt` + köprüde 3 metot), UI Flutter'da kaldı.
+  **Sonuç: Flutter tarafı sıfır bağımlılık.** |
 
 ## Ortam
 
