@@ -1,11 +1,11 @@
-package com.nibbl4.netshare
+package com.nibbl4.proxcell
 
-import com.nibbl4.netshare.bridge.Channels
-import com.nibbl4.netshare.bridge.ControlChannelHandler
-import com.nibbl4.netshare.bridge.GroupController
-import com.nibbl4.netshare.bridge.StateEventStreamer
-import com.nibbl4.netshare.p2p.P2pGroupManager
-import com.nibbl4.netshare.permission.NearbyWifiPermission
+import com.nibbl4.proxcell.bridge.Channels
+import com.nibbl4.proxcell.bridge.ControlChannelHandler
+import com.nibbl4.proxcell.bridge.GroupController
+import com.nibbl4.proxcell.bridge.StateEventStreamer
+import com.nibbl4.proxcell.p2p.P2pGroupManager
+import com.nibbl4.proxcell.permission.NearbyWifiPermission
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.EventChannel

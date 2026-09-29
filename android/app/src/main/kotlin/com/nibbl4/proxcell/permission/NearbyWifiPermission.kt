@@ -1,4 +1,4 @@
-package com.nibbl4.netshare.permission
+package com.nibbl4.proxcell.permission
 
 import android.Manifest
 import android.app.Activity
@@ -8,7 +8,7 @@ import android.net.Uri
 import android.provider.Settings
 import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
-import com.nibbl4.netshare.bridge.PermissionGateway
+import com.nibbl4.proxcell.bridge.PermissionGateway
 
 /**
  * `NEARBY_WIFI_DEVICES` izni — ARCHITECTURE.md §4.5'in tek izin yolu.
@@ -74,7 +74,7 @@ class NearbyWifiPermission(private val activity: Activity) : PermissionGateway {
     private companion object {
         const val PERMISSION = Manifest.permission.NEARBY_WIFI_DEVICES
         const val REQUEST_CODE = 4501
-        const val PREFS = "netshare.permissions"
+        const val PREFS = "proxcell.permissions"
         const val KEY_ASKED = "nearby_wifi_asked"
     }
 }

@@ -1,4 +1,4 @@
-# P2P Tethering Proxy — Proje Dokümantasyonu
+# Proxcell — P2P Tethering Proxy
 
 > Bu dosya projenin tek referans kaynağı. geliştirme oturumlarında bağlam olarak
 > kullanılır. Kararlar tartışılmış ve gerekçelendirilmiştir; yeniden önerilmemelidir.
@@ -326,10 +326,10 @@ Saatte %15–25'ten saatte %11–17'ye iner. 4–6 saat yerine 6–8 saat.
 ## 8. Proje yapısı
 
 ```
-netshare_oss/
+proxcell/
 ├── android/app/src/main/
 │   ├── AndroidManifest.xml
-│   └── kotlin/com/nibbl4/netshare/
+│   └── kotlin/com/nibbl4/proxcell/
 │       ├── MainActivity.kt
 │       ├── bridge/
 │       │   ├── Channels.kt                (kanal isimleri, sabitler)
@@ -377,9 +377,14 @@ Kasıtlı olarak minimal. **Arka plan servisi paketi yok** — servis Kotlin'de.
 | `flutter_riverpod` | Durum yönetimi |
 | `freezed_annotation` + `freezed` | Değişmez model sınıfları |
 | `json_annotation` + `json_serializable` | Köprü verisini ayrıştırma |
-| `permission_handler` | İzin akışı |
+| `permission_handler` | İzin akışı — **kullanılmadı, bkz. aşağıdaki not** |
 | `qr_flutter` | SSID/parola paylaşımı |
 | `build_runner` | Kod üretimi (dev) |
+
+**Aşama 1'de gerçekleşen:** Flutter tarafı **sıfır bağımlılıkla** çıktı. `permission_handler`
+`compileSdk 37` dayatıyor, AGP 9.0.1 ise azami 36 öneriyor — izin native tarafa alındı
+(`permission/NearbyWifiPermission.kt` + köprüde üç metot), izin *akışı* Flutter'da kaldı.
+`freezed` ve `riverpod` tek model / tek ekran olduğu için Aşama 5'e ertelendi.
 
 Kotlin tarafında ek bağımlılık yok: `java.nio` ve `kotlinx-coroutines-android` yeterli.
 
@@ -444,14 +449,18 @@ neyi optimize ettiğini bilmemek demek.
 
 ## 10. Açık kararlar
 
-### Cevaplanması gerekenler
+### Cevaplananlar
 
-1. **Android sürümü nedir?** (Ayarlar → Telefon hakkında → Yazılım bilgisi)
-   Android 15 ve 16 ön plan servislerine yeni zaman aşımı kuralları getirdi. Servis
-   tipi kararı ve Aşama 4'ün tasarımı buna bağlı.
-2. **NetShare hangi portları ve protokolü kullanıyor?** Kendi varsayılanlarımızı ona
-   göre seçeriz.
-3. **Dizüstünde proxy ayarı elle mi giriliyor, PAC mi?** Windows'un SOCKS desteği
+1. **Android sürümü: 16 (API 36).** Test cihazı test device / test device model. Ön plan servisi
+   zaman aşımı kuralları en sıkı sürüm; `connectedDevice` tipi kararı bu yüzden kritik,
+   Aşama 4 buna göre tasarlanacak.
+2. **minSdk 33.** §4.5'in tek izin yolunun zorunlu sonucu.
+
+### Hâlâ cevaplanmamış
+
+1. **NetShare hangi portları ve protokolü kullanıyor?** Kendi varsayılanlarımızı ona
+   göre seçeriz. Aşama 2'den önce bakılmalı.
+2. **Dizüstünde proxy ayarı elle mi giriliyor, PAC mi?** Windows'un SOCKS desteği
    zayıf olduğu için PAC yolu muhtemelen gerekecek.
 
 ### Sonraki aşamaya bırakılanlar
@@ -468,6 +477,9 @@ neyi optimize ettiğini bilmemek demek.
 
 ## 11. the coding assistant ile çalışma notları
 
+- **Önce `PROGRESS.md`'yi oku.** Hangi aşamadayız, ne doğrulandı, hangi ölçümler
+  alındı, hangi kararlar bu dokümandan saptı — hepsi orada. Bu dosya mimariyi anlatır,
+  `PROGRESS.md` nerede olduğumuzu.
 - **Aşamaları karıştırma.** Her oturumda tek aşama. "Aşama 2'deyiz, henüz servise
   taşımadık" demek üretilen kodun kapsamını daraltır.
 - **Bölüm 4'teki kararlar tartışılmıştır.** Model bunları yeniden önermeye çalışırsa

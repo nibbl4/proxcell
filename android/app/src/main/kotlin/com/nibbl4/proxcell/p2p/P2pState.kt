@@ -1,6 +1,6 @@
-package com.nibbl4.netshare.p2p
+package com.nibbl4.proxcell.p2p
 
-import com.nibbl4.netshare.bridge.Channels
+import com.nibbl4.proxcell.bridge.Channels
 
 /**
  * Motorun durumu. Köprüye [toMap] ile serileşir; anahtarlar [Channels.StateKey].

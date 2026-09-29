@@ -1,11 +1,11 @@
-package com.nibbl4.netshare.p2p
+package com.nibbl4.proxcell.p2p
 
 import android.content.Context
 import android.net.wifi.p2p.WifiP2pConfig
 import android.net.wifi.p2p.WifiP2pManager
 import android.util.Log
-import com.nibbl4.netshare.bridge.GroupController
-import com.nibbl4.netshare.bridge.StateEventStreamer
+import com.nibbl4.proxcell.bridge.GroupController
+import com.nibbl4.proxcell.bridge.StateEventStreamer
 import java.security.SecureRandom
 
 /**
@@ -228,8 +228,8 @@ class P2pGroupManager(
     }
 
     private companion object {
-        const val TAG = "NetShare"
-        const val NETWORK_NAME = "DIRECT-ns-NetShare"
+        const val TAG = "Proxcell"
+        const val NETWORK_NAME = "DIRECT-px-Proxcell"
         const val BAND_5GHZ = "5GHz"
         const val PERMISSION_MISSING = "NEARBY_WIFI_DEVICES izni verilmedi"
 

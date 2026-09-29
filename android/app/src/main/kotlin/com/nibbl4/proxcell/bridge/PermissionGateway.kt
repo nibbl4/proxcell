@@ -1,4 +1,4 @@
-package com.nibbl4.netshare.bridge
+package com.nibbl4.proxcell.bridge
 
 /**
  * Köprünün izin katmanından beklediği tek şey.

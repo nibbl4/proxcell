@@ -15,7 +15,7 @@
     <uses-feature android:name="android.hardware.wifi.direct" android:required="true"/>
 
     <application
-        android:label="NetShare"
+        android:label="Proxcell"
         android:name="${applicationName}"
         android:icon="@mipmap/ic_launcher">
         <activity

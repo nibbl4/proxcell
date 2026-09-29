@@ -1,4 +1,4 @@
-package com.nibbl4.netshare.p2p
+package com.nibbl4.proxcell.p2p
 
 import android.content.BroadcastReceiver
 import android.content.Context

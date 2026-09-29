@@ -5,7 +5,7 @@ plugins {
 }
 
 android {
-    namespace = "com.nibbl4.netshare"
+    namespace = "com.nibbl4.proxcell"
     compileSdk = flutter.compileSdkVersion
     ndkVersion = flutter.ndkVersion
 
@@ -16,7 +16,7 @@ android {
 
     defaultConfig {
         // TODO: Specify your own unique Application ID (https://developer.android.com/studio/build/application-id.html).
-        applicationId = "com.nibbl4.netshare"
+        applicationId = "com.nibbl4.proxcell"
         // You can update the following values to match your application needs.
         // For more information, see: https://flutter.dev/to/review-gradle-config.
         // NEARBY_WIFI_DEVICES API 33+ (ARCHITECTURE.md §4.5: tek izin yolu,

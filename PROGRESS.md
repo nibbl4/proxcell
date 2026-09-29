@@ -1,4 +1,4 @@
-# İlerleme
+# Proxcell — İlerleme
 
 > Bu dosya "neredeyiz" sorusunun tek cevabı. Mimari ve kararlar için `ARCHITECTURE.md`.
 > Her adım tamamlandığında güncellenir. Kural (ARCHITECTURE.md §11): her oturumda tek aşama.
@@ -56,6 +56,13 @@ MacBook o ağa bağlansın. **İnternet gelmeyecek — gelmemeli.**
 
 _(yok)_
 
+### Açık iş
+
+- **Yeniden adlandırma cihazda doğrulanmadı.** Proje `netshare` → `proxcell` oldu
+  (paket, kanal isimleri, SSID, log etiketi). `flutter analyze` ve `build apk` temiz,
+  ama telefon USB'den çıkarıldığı için cihazda çalıştırılamadı. Telefon takılınca:
+  `adb uninstall com.nibbl4.netshare` (eski paket), sonra kur ve grubu bir kez kur.
+
 ### Cihaz notları
 
 - Ekran kapalıyken `adb exec-out screencap` siyah gelir; önce
@@ -107,7 +114,8 @@ _Henüz planlanmadı._
 | --- | --- |
 | Flutter | 3.44.0 stable · Dart 3.12.0 |
 | Android SDK | 36.1.0 · compileSdk/targetSdk 36 · minSdk 33 |
-| Paket | `com.nibbl4.netshare` |
+| Paket | `com.nibbl4.proxcell` |
+| Ağ adı (SSID) | `DIRECT-px-Proxcell` |
 | Test cihazı | test device · **Android 16 (API 36)** |
 | adb | PATH'te değil: `~/Library/Android/sdk/platform-tools/adb` |
 

@@ -29,9 +29,9 @@ class NativeBridge {
 
   /// İsimler Kotlin tarafındaki `Channels` sabitleriyle eşleşmeli.
   static const MethodChannel _control = MethodChannel(
-    'com.nibbl4.netshare/control',
+    'com.nibbl4.proxcell/control',
   );
-  static const EventChannel _state = EventChannel('com.nibbl4.netshare/state');
+  static const EventChannel _state = EventChannel('com.nibbl4.proxcell/state');
 
   Stream<EngineState>? _stateStream;
 

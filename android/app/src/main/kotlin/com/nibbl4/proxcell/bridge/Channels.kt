@@ -1,4 +1,4 @@
-package com.nibbl4.netshare.bridge
+package com.nibbl4.proxcell.bridge
 
 /**
  * Köprünün tek sözlüğü. Dart tarafı bu isimlere karşı yazılır; bir isim
@@ -9,7 +9,7 @@ package com.nibbl4.netshare.bridge
  */
 object Channels {
 
-    private const val PREFIX = "com.nibbl4.netshare"
+    private const val PREFIX = "com.nibbl4.proxcell"
 
     /** MethodChannel — Flutter komut verir, cevap bekler. */
     const val CONTROL = "$PREFIX/control"

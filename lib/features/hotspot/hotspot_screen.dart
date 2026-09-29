@@ -21,7 +21,7 @@ class _HotspotScreenState extends State<HotspotScreen> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar: AppBar(title: const Text('NetShare')),
+      appBar: AppBar(title: const Text('Proxcell')),
       body: SafeArea(
         child: StreamBuilder<EngineState>(
           stream: _bridge.state,

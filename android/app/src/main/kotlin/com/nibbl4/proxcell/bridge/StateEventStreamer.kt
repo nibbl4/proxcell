@@ -1,4 +1,4 @@
-package com.nibbl4.netshare.bridge
+package com.nibbl4.proxcell.bridge
 
 import android.os.Handler
 import android.os.Looper
