@@ -3,11 +3,11 @@
 > Bu dosya "neredeyiz" sorusunun tek cevabı. Mimari ve kararlar için `ARCHITECTURE.md`.
 > Her adım tamamlandığında güncellenir. Kural (ARCHITECTURE.md §11): her oturumda tek aşama.
 
-**Şu an:** Aşama 1 — Adım 2 · kod hazır, **telefonda doğrulama bekliyor**
+**Şu an:** Aşama 1 — Adım 3
 
 ---
 
-## Aşama 1 — P2P grubu  [2/6]
+## Aşama 1 — P2P grubu  [3/6]
 
 Hedef: Butona bas, Wi-Fi Direct grubu kurulsun, SSID + parola ekranda görünsün,
 MacBook o ağa bağlansın. **İnternet gelmeyecek — gelmemeli.**
@@ -16,9 +16,10 @@ MacBook o ağa bağlansın. **İnternet gelmeyecek — gelmemeli.**
 - [x] **Adım 1** — Manifest izinleri + minSdk 33 · `flutter build apk --debug` ✓,
       birleştirilmiş manifest doğrulandı: minSdk 33 / targetSdk 36 /
       `neverForLocation` yerinde / `ACCESS_FINE_LOCATION` yok (§4.5)
-- [~] **Adım 2** — Köprü iskeleti (MethodChannel + EventChannel, P2P yok)
-      · `flutter analyze` temiz, `build apk --debug` ✓, Kotlin sınıfları derlendi
-      · **telefonda doğrulanmadı** — test device USB'ye takılınca `flutter run`
+- [x] **Adım 2** — Köprü iskeleti (MethodChannel + EventChannel, P2P yok)
+      · **doğrulandı: test device (test device model, Android 16) / 29.09**
+      · Komut yönü: logcat `stop()` → `start()` → 1.5s → `sahte grup ayakta`
+      · Durum yönü: ekran IDLE → STARTING → ACTIVE, ara durumda buton devre dışı
 - [ ] **Adım 3** — Gerçek P2P grubu (`P2pGroupManager`)
 - [ ] **Adım 4** — İzin akışı + kontrol ekranı
 - [ ] **Adım 5** — Gerçek cihaz doğrulaması (MacBook bağlanıyor)
@@ -34,7 +35,13 @@ MacBook o ağa bağlansın. **İnternet gelmeyecek — gelmemeli.**
 
 ### Engeller
 
-- Telefon USB'ye bağlı değil. Adım 2'den itibaren her doğrulama test device üzerinde.
+_(yok)_
+
+### Cihaz notları
+
+- Ekran kapalıyken `adb exec-out screencap` siyah gelir; önce
+  `adb shell input keyevent KEYCODE_WAKEUP`, ardından kaydırarak kilit açılıyor (PIN yok).
+- Buton koordinatları (1080x2340): Başlat `539 2048`, Durdur `539 2204`.
 
 ---
 
