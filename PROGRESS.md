@@ -3,11 +3,11 @@
 > Bu dosya "neredeyiz" sorusunun tek cevabı. Mimari ve kararlar için `ARCHITECTURE.md`.
 > Her adım tamamlandığında güncellenir. Kural (ARCHITECTURE.md §11): her oturumda tek aşama.
 
-**Şu an:** Aşama 1 — Adım 3
+**Şu an:** Aşama 1 — Adım 4
 
 ---
 
-## Aşama 1 — P2P grubu  [3/6]
+## Aşama 1 — P2P grubu  [4/6]
 
 Hedef: Butona bas, Wi-Fi Direct grubu kurulsun, SSID + parola ekranda görünsün,
 MacBook o ağa bağlansın. **İnternet gelmeyecek — gelmemeli.**
@@ -20,7 +20,12 @@ MacBook o ağa bağlansın. **İnternet gelmeyecek — gelmemeli.**
       · **doğrulandı: test device (test device model, Android 16) / 29.09**
       · Komut yönü: logcat `stop()` → `start()` → 1.5s → `sahte grup ayakta`
       · Durum yönü: ekran IDLE → STARTING → ACTIVE, ara durumda buton devre dışı
-- [ ] **Adım 3** — Gerçek P2P grubu (`P2pGroupManager`)
+- [x] **Adım 3** — Gerçek P2P grubu (`P2pGroupManager`)
+      · **doğrulandı: test device / 29.09**
+      · Grup kuruldu, `dumpsys wifip2p` teyit etti, SSID + owner arayüze ulaştı
+      · Durdurma: `grup kaldırıldı` → `groupFormed: false`
+      · Eski grup temizliği: grup ayaktayken 2. kez Başlat → önceki kaldırıldı,
+        yenisi BUSY almadan kuruldu
 - [ ] **Adım 4** — İzin akışı + kontrol ekranı
 - [ ] **Adım 5** — Gerçek cihaz doğrulaması (MacBook bağlanıyor)
 
@@ -28,10 +33,13 @@ MacBook o ağa bağlansın. **İnternet gelmeyecek — gelmemeli.**
 
 | Ne | Değer |
 | --- | --- |
-| Grup hangi band ile kuruldu | — (5 GHz mi, AUTO'ya mı düştü) |
-| `groupOwnerAddress` | — (192.168.49.1 bekleniyor, ölçülecek) |
-| MacBook'a verilen IP | — |
-| Ekran kapanınca grup ne kadar yaşıyor | — (Aşama 4'ün hedefi buradan çıkar) |
+| Grup hangi band ile kuruldu | **5 GHz** — AUTO'ya düşmedi, fallback hiç devreye girmedi |
+| Kanal frekansı | 5785 / 5805 MHz (iki ayrı oturum) |
+| `groupOwnerAddress` | **192.168.49.1** — ölçüldü, varsayılmadı |
+| P2P arayüzü | `p2p-wlan0-0` — Aşama 2'de proxy'nin bind hedefi |
+| Grup kurulma süresi | ~345 ms (`durationTakenToConnectMillis`) |
+| MacBook'a verilen IP | — (Adım 5) |
+| Ekran kapanınca grup ne kadar yaşıyor | — (Adım 5 / Aşama 4) |
 
 ### Engeller
 
@@ -42,6 +50,10 @@ _(yok)_
 - Ekran kapalıyken `adb exec-out screencap` siyah gelir; önce
   `adb shell input keyevent KEYCODE_WAKEUP`, ardından kaydırarak kilit açılıyor (PIN yok).
 - Buton koordinatları (1080x2340): Başlat `539 2048`, Durdur `539 2204`.
+- Ekran zaman aşımı test için 30000 → 600000 ms yapıldı. **Test bitince geri alınacak:**
+  `adb shell settings put system screen_off_timeout 30000`
+- Gözlem: uygulama arka plana düşünce (Ayarlar öne geldi) grup ayakta kaldı.
+  Aşama 4'ün asıl sınavı ekran kapalı + uzun süre; bu henüz o test değil.
 
 ---
 

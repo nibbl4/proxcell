@@ -2,9 +2,9 @@ package com.nibbl4.netshare
 
 import com.nibbl4.netshare.bridge.Channels
 import com.nibbl4.netshare.bridge.ControlChannelHandler
-import com.nibbl4.netshare.bridge.FakeGroupController
 import com.nibbl4.netshare.bridge.GroupController
 import com.nibbl4.netshare.bridge.StateEventStreamer
+import com.nibbl4.netshare.p2p.P2pGroupManager
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.EventChannel
@@ -27,9 +27,8 @@ class MainActivity : FlutterActivity() {
 
         val messenger = flutterEngine.dartExecutor.binaryMessenger
 
-        // Adım 3'te FakeGroupController yerine P2pGroupManager gelecek;
-        // bu satır dışında hiçbir şey değişmeyecek.
-        val groupController = FakeGroupController(streamer)
+        // Uygulama bağlamı kullanılıyor: grup Activity'den uzun yaşamalı.
+        val groupController = P2pGroupManager(applicationContext, streamer)
         controller = groupController
 
         MethodChannel(messenger, Channels.CONTROL)
