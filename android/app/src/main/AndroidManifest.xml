@@ -1,6 +1,21 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <!-- Wi-Fi Direct grup yönetimi (ARCHITECTURE.md §8) -->
+    <uses-permission android:name="android.permission.ACCESS_WIFI_STATE"/>
+    <uses-permission android:name="android.permission.CHANGE_WIFI_STATE"/>
+
+    <!-- Hücresel ağ referansı — Aşama 2'de CellularBinder kullanacak -->
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE"/>
+    <uses-permission android:name="android.permission.CHANGE_NETWORK_STATE"/>
+
+    <!-- §4.5: tek izin yolu. neverForLocation = konum izni istemiyoruz. -->
+    <uses-permission android:name="android.permission.NEARBY_WIFI_DEVICES"
+        android:usesPermissionFlags="neverForLocation" />
+
+    <!-- Wi-Fi Direct olmayan cihazda uygulamanın anlamı yok -->
+    <uses-feature android:name="android.hardware.wifi.direct" android:required="true"/>
+
     <application
-        android:label="netshare"
+        android:label="NetShare"
         android:name="${applicationName}"
         android:icon="@mipmap/ic_launcher">
         <activity

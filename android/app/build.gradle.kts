@@ -19,7 +19,9 @@ android {
         applicationId = "com.nibbl4.netshare"
         // You can update the following values to match your application needs.
         // For more information, see: https://flutter.dev/to/review-gradle-config.
-        minSdk = flutter.minSdkVersion
+        // NEARBY_WIFI_DEVICES API 33+ (ARCHITECTURE.md §4.5: tek izin yolu,
+        // ACCESS_FINE_LOCATION dalı hiç yazılmayacak). flutter.minSdkVersion = 24.
+        minSdk = 33
         targetSdk = flutter.targetSdkVersion
         versionCode = flutter.versionCode
         versionName = flutter.versionName

@@ -3,17 +3,19 @@
 > Bu dosya "neredeyiz" sorusunun tek cevabı. Mimari ve kararlar için `ARCHITECTURE.md`.
 > Her adım tamamlandığında güncellenir. Kural (ARCHITECTURE.md §11): her oturumda tek aşama.
 
-**Şu an:** Aşama 1 — Adım 1
+**Şu an:** Aşama 1 — Adım 2
 
 ---
 
-## Aşama 1 — P2P grubu  [1/6]
+## Aşama 1 — P2P grubu  [2/6]
 
 Hedef: Butona bas, Wi-Fi Direct grubu kurulsun, SSID + parola ekranda görünsün,
 MacBook o ağa bağlansın. **İnternet gelmeyecek — gelmemeli.**
 
-- [x] **Adım 0** — İskelet + PROGRESS.md + git · derlendi: —
-- [ ] **Adım 1** — Manifest izinleri + minSdk 33
+- [x] **Adım 0** — İskelet + PROGRESS.md + git
+- [x] **Adım 1** — Manifest izinleri + minSdk 33 · `flutter build apk --debug` ✓,
+      birleştirilmiş manifest doğrulandı: minSdk 33 / targetSdk 36 /
+      `neverForLocation` yerinde / `ACCESS_FINE_LOCATION` yok (§4.5)
 - [ ] **Adım 2** — Köprü iskeleti (MethodChannel + EventChannel, P2P yok)
 - [ ] **Adım 3** — Gerçek P2P grubu (`P2pGroupManager`)
 - [ ] **Adım 4** — İzin akışı + kontrol ekranı
