@@ -1,0 +1,34 @@
+package com.nibbl4.netshare.bridge
+
+import io.flutter.plugin.common.MethodCall
+import io.flutter.plugin.common.MethodChannel
+
+/**
+ * Köprünün aşağı inen yönü (§3): Flutter komut verir, cevap bekler.
+ *
+ * Burada iş yapılmaz, [GroupController]'a devredilir. [Channels.Method.START_GROUP]
+ * ve [Channels.Method.STOP_GROUP] hemen `null` döner — grup kurulumu saniyeler
+ * sürer, sonucu beklemek köprüyü kilitler. Sonuç durum akışından gelir.
+ */
+class ControlChannelHandler(
+    private val controller: GroupController,
+) : MethodChannel.MethodCallHandler {
+
+    override fun onMethodCall(call: MethodCall, result: MethodChannel.Result) {
+        when (call.method) {
+            Channels.Method.START_GROUP -> {
+                controller.start()
+                result.success(null)
+            }
+
+            Channels.Method.STOP_GROUP -> {
+                controller.stop()
+                result.success(null)
+            }
+
+            Channels.Method.GET_STATE -> result.success(controller.currentState())
+
+            else -> result.notImplemented()
+        }
+    }
+}
