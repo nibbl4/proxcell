@@ -5,8 +5,57 @@
 
 **Şu an:** Aşama 2 — en basit proxy. Adım 0–3 tamamlandı. **Adım 4'ün ölçümü alındı:**
 Safari'de ve Chrome'da sayfa açılıyor, tepe eşzamanlı bağlantı **51**, tavan ölçümden
-**128** olarak sabitlendi. Kalan tek iş: tavanın ret yolunun (`REP 0x01`) kasten
-tetiklenerek doğrulanması.
+**128** olarak sabitlendi. Kalan tek iş: tavanın ret yolunun (`REP 0x01`) doğrulanması.
+
+---
+
+## Sıradaki oturum — buradan devam
+
+Adım 4'ün kodu yazıldı, ölçümü alındı, tavanı 128'e çekildi ve **derlendi ama cihaza
+kurulamadı**: telefon oturumun sonunda adb'den düştü (`adb devices` boş). Kalan iş
+bir doğrulama, kod yazmak değil.
+
+1. **Telefonu adb'ye geri bağla.** `adb devices` cihazı göstermeli; göstermezse kabloyu
+   çıkar-tak ve telefondaki USB hata ayıklama iznini onayla.
+2. **Tavan 128'lik derlemeyi kur:**
+   `adb install -r build/app/outputs/flutter-apk/app-debug.apk`
+   (depodaki kod zaten `MAX_CONNECTIONS = 128`; gerekirse `flutter build apk --debug`)
+3. **Uygulamayı aç, Başlat'a bas, parolayı ekrandan oku.**
+   `adb exec-out screencap -p > /tmp/s.png`. Logcat `SOCKS5 dinliyor: … (tavan 128)`
+   demeli. **Uygulama ön planda kalmalı** — arka plana düşerse `accept()` donuyor
+   (aşağıdaki "uygulama arka plana düşünce" bulgusu).
+4. **Regresyon:** `scripts/mactest.sh <parola>` → üç satır da geçmeli, çıkış IP'si
+   telefonun hücresel IP'si.
+5. **Ret yolunu tetikle** — tavan ateş etmeden yazılmış kod doğrulanmış sayılmaz.
+   Harici servise bağımlı olmayan yol, operatörün PEP'inden yararlanıyor (her SYN
+   cevaplanıyor, bağlantı ~7 sn asılı kalıyor — "operatör her TCP SYN'i cevaplıyor"):
+
+   ```
+   scripts/mactest.sh <parola> 'for i in $(seq 1 170); do
+       curl -s -o /dev/null -m 20 -x "$P" http://192.0.2.1/ -w "%{exitcode} " &
+     done; wait; echo'
+   ```
+
+   Beklenen: logcat'te `[cN] … tavan dolu (128) — REP 0x01` satırları ve `[stats]`
+   içinde `redCap` sıfırdan büyük, `peakLive` 128'de sabit. curl tarafında fazladan
+   açılanlar SOCKS hatası (`exitcode 97`) dönmeli.
+6. **Sızıntı kontrolü:** fan-out bittikten sonra `scripts/mactest.sh <parola>` tekrar
+   geçmeli (tavan sayacı sızdırmıyor, `live` 0'a dönmüş olmalı).
+7. **Kapat:** PROGRESS.md'de Adım 4 kutusunu `[x]` yap, `docs/asama-2-plan.md`'nin
+   Adım 4 bölümüne ret yolu ölçümünü ekle, commit.
+8. **Ekran zaman aşımını geri al** — test için 1800000 ms yapıldı:
+   `adb shell settings put system screen_off_timeout 30000`
+
+Sonra **Adım 5** (hata yolları). Not: planın dört testinden ikisi bu operatörde
+geçersiz (PEP her SYN'i cevaplıyor) ve ikisi Adım 1–3'te bedavaya geçti — Adım 5
+yeniden tasarlanmalı, ayrıntı aşağıdaki PEP bölümünde.
+
+Açık kalan, Adım 4'ün kapsamı dışındaki iki soru:
+
+- **Firefox hiçbir sayfa açmıyor.** Şüpheli `network.proxy.socks_remote_dns` + DoH.
+  Doğrulanmadı; §6'nın istemci tablosuna aday.
+- **Hız 645 KB/s → 108–119 KB/s.** Sinyal de 5G'den `rsrp=-108` LTE'ye düşmüş.
+  Radyo açıklaması güçlü ama kontrollü karşılaştırma yapılamadı (cihazda `curl` yok).
 
 ---
 
