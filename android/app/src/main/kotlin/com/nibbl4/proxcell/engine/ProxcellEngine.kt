@@ -5,8 +5,8 @@ import android.content.pm.ApplicationInfo
 import android.util.Log
 import com.nibbl4.proxcell.bridge.Channels
 import com.nibbl4.proxcell.bridge.GroupController
-import com.nibbl4.proxcell.net.BlockingSocksServer
 import com.nibbl4.proxcell.net.CellularBinder
+import com.nibbl4.proxcell.net.NioProxyServer
 import com.nibbl4.proxcell.net.ProxyState
 import com.nibbl4.proxcell.p2p.P2pGroupManager
 import com.nibbl4.proxcell.p2p.P2pState
@@ -51,7 +51,7 @@ class ProxcellEngine(
         (context.applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE) != 0
 
     @Volatile
-    private var proxy: BlockingSocksServer? = null
+    private var proxy: NioProxyServer? = null
 
     @Volatile
     private var proxyState: ProxyState = ProxyState.Stopped
@@ -134,12 +134,12 @@ class ProxcellEngine(
     private fun ensureProxy(address: String) {
         if (proxy?.boundAddress == address) return
         shutdownProxy()
-        val next = BlockingSocksServer(
+        val next = NioProxyServer(
             boundAddress = address,
-            port = BlockingSocksServer.SOCKS_PORT,
+            port = NioProxyServer.SOCKS_PORT,
             binder = binder,
-            maxConnections = BlockingSocksServer.MAX_CONNECTIONS,
-            idleTimeoutMs = BlockingSocksServer.IDLE_TIMEOUT_MS,
+            maxConnections = NioProxyServer.MAX_CONNECTIONS,
+            idleTimeoutMs = NioProxyServer.IDLE_TIMEOUT_MS,
             allowLoopback = allowLoopback,
             onState = ::onProxyState,
         )
@@ -172,6 +172,12 @@ class ProxcellEngine(
     private fun onCellularChanged(ready: Boolean) {
         cellularReady = ready
         Log.i(TAG, "hücresel hazır: $ready (${binder.describe()})")
+        // Açık tünelleri kapatma işi Aşama 3 / Adım 1'de `CellularBinder`'dan proxy'ye
+        // geçti: selector'da soketlerin sahibi tek thread, ve bu callback
+        // ConnectivityService'in thread'inden geliyor. Proxy işi kendi kuyruğuna alıyor.
+        // Kapatmak zorunlu — yıkılan bir Network'e bağlı soket RST almıyor, kernel TCP
+        // timeout'una kadar asılı kalıyor (T1 ölçümü).
+        if (!ready) proxy?.onCellularLost()
         publishCurrent()
     }
 

@@ -2,18 +2,22 @@ package com.nibbl4.proxcell.net
 
 import android.util.Log
 import java.io.IOException
-import java.io.InputStream
-import java.io.OutputStream
-import java.net.Socket
+import java.nio.ByteBuffer
+import java.nio.channels.SelectionKey
+import java.nio.channels.SocketChannel
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
 
 /**
  * Sunucu ömrü boyunca yaşayan sayaçlar.
  *
- * Aşama 2 / Adım 6'da `getState` ile **çekilecek** (basılmayacak): bir sayfa yüklemede
- * binlerce kez değişiyorlar, olay başına yayın ARCHITECTURE.md §7'nin "seyrek arayüz
- * güncellemesi" maddesini doğrudan ihlal ederdi.
+ * `getState` ile **çekiliyor**, basılmıyor: bir sayfa yüklemede binlerce kez değişiyorlar,
+ * olay başına yayın ARCHITECTURE.md §7'nin "seyrek arayüz güncellemesi" maddesini doğrudan
+ * ihlal ederdi.
+ *
+ * Selector'a geçtikten sonra (Aşama 3 / Adım 1) hepsi tek thread'den yazılıyor ama
+ * `Atomic*` kalıyorlar: `getState` köprünün thread'inden okuyor ve Adım 4b/Adım 0
+ * ölçümleri bu sayaçların anlamına dayanıyor.
  *
  * §8'in dosya listesinde ayrı bir ad yok; [ConnectionRelay]'in tek işbirlikçisi olduğu
  * için aynı dosyada duruyor.
@@ -30,17 +34,14 @@ class TrafficCounters {
      */
     val live = AtomicInteger(0)
 
-    /**
-     * [live]'ın gördüğü en yüksek değer. **Adım 4'ün var oluş sebebi:** tavan sayısı
-     * tahminden değil bu ölçümden türeyecek.
-     */
+    /** [live]'ın gördüğü en yüksek değer. Tavan (128) bu ölçümden türedi. */
     val peakLive = AtomicInteger(0)
 
     /**
-     * Şu an [ConnectionRelay] içinde olan bağlantı.
+     * Şu an röle fazında olan bağlantı.
      *
-     * `live - relaying` = el sıkışmada bekleyen. Tarayıcıların açıp konuşmadığı
-     * preconnect soketlerinin kaç slot yediğini bu fark söylüyor.
+     * `live - relaying` = el sıkışmada / çözümlemede / bağlanmada bekleyen. Tarayıcıların
+     * açıp konuşmadığı preconnect soketlerinin kaç slot yediğini bu fark söylüyor.
      */
     val relaying = AtomicInteger(0)
 
@@ -55,145 +56,215 @@ class TrafficCounters {
     /**
      * Boşta kaldığı için süpürücünün kapattığı tünel — Aşama 3 / Adım 0'ın ölçüm kalemi.
      *
-     * Aşama 2'de ölçüldü: trafik bittikten 60 sn sonra 20 tünel hâlâ açıktı, yani tavanın
-     * bir kısmı oturum boyunca doluydu. Bu sayaç o birikmenin toplandığının kanıtı.
+     * Ölçüldü: trafik bittikten 60 sn sonra 20 tünel hâlâ açıktı, yani tavanın bir kısmı
+     * oturum boyunca doluydu. Bu sayaç o birikmenin toplandığının kanıtı.
      */
     val closedIdle = AtomicLong(0)
 }
 
 /**
- * İki soket arasında çift yönlü bayt taşır. **Kör röle** — ARCHITECTURE.md §2.
+ * İki kanal arasında çift yönlü bayt taşır. **Kör röle** — ARCHITECTURE.md §2.
  *
  * Protokol bilmez, TLS'i sonlandırmaz, baytlara bakmaz. Şifreleme laptop ile hedef site
  * arasında kuruluyor; buradaki kodun elinde anlamsız baytlar var ve öyle kalacak.
  *
- * **Bağlantı başına iki thread, üç değil.** Çağıran thread (`proxcell-c17`) el sıkışmayı
- * yapıp upstream'i açtı; [run] onu yukarı yön (client → upstream) için kullanıyor ve
- * aşağı yön (upstream → client) için *bir* thread daha açıyor.
+ * **Thread yok (Aşama 3 / Adım 1).** Aşama 2'de bağlantı başına iki thread vardı: 51
+ * tünelde 91 thread ölçüldü, tavan 128 olduğu için tepe 256+ thread demekti (ARCHITECTURE.md
+ * §4.1 küçük RAM ayak izini açıkça hedef koyuyor). Artık bütün bağlantılar
+ * [NioProxyServer]'ın tek selector thread'inde yaşıyor; bu sınıf **bir bağlantının röle
+ * fazının durumu**: iki tampon, iki EOF bayrağı, sayaçlar.
+ *
+ * **Geri baskı (backpressure) bu sınıfın asıl işi.** Bloklayan rölede yavaş taraf
+ * doğal olarak frenliyordu (`write` bloklar). Selector'da yazma kısmi tamamlanıyor:
+ * hedefe yazılamayan baytlar tamponda kalır ve **kaynak tarafın `OP_READ`'i kapatılır**
+ * ([updateInterest]). Bu yapılmazsa tampon sınırsız büyür ya da baytlar sessizce
+ * kaybolur.
  */
 class ConnectionRelay(
     private val id: Long,
     /** "example.com:443" — sadece log için. */
-    private val label: String,
-    private val client: Socket,
-    /** El sıkışmada kullanılan **aynı** stream. Yeniden türetilirse pipeline'lanan baytlar kaybolur. */
-    private val clientIn: InputStream,
-    private val clientOut: OutputStream,
-    private val upstream: Socket,
+    val label: String,
+    private val client: SocketChannel,
+    private val clientKey: SelectionKey,
+    private val upstream: SocketChannel,
+    private val upstreamKey: SelectionKey,
     private val counters: TrafficCounters,
+    /**
+     * El sıkışma tamponunda artan baytlar: istemci isteğin hemen ardından (sıklıkla aynı
+     * TCP segmentinde) TLS ClientHello'yu gönderiyor. Bloklayan sürümde aynı `InputStream`
+     * nesnesinin röleye geçirilmesiyle çözülüyordu; burada aynı kuralın karşılığı bu.
+     * Atlanırsa baytlar sessizce kaybolur ve el sıkışma "çalışıyor" görünür.
+     */
+    pending: ByteBuffer?,
+    /**
+     * İstemciye yazılacak ilk baytlar: varsa el sıkışmadan kalan kontrol cevabı, ardından
+     * `REP 0x00`. Röle tamponuna konuyor ki istemciye giden tek bir yazma yolu olsun —
+     * ikinci bir kuyruk REP'in röle verisinden sonra yazılması gibi bir sıra hatasına
+     * açık kapı bırakırdı.
+     */
+    prefix: ByteArray,
 ) {
 
-    /** 0'a ulaşan taraf iki soketi de kapatır. */
-    private val remaining = AtomicInteger(2)
+    /** client → upstream. Doldurma modunda tutuluyor: `position` = veri, `remaining` = yer. */
+    private val up: ByteBuffer = ByteBuffer.allocate(BUFFER_SIZE)
 
-    private val up = AtomicLong(0)
-    private val down = AtomicLong(0)
+    /** upstream → client. Aynı sözleşme. */
+    private val down: ByteBuffer = ByteBuffer.allocate(BUFFER_SIZE)
 
-    /**
-     * Son baytın taşındığı an — boşta süpürücüsünün (`BlockingSocksServer.sweepIdle`) tek
-     * girdisi. İki yön de yazıyor.
-     *
-     * Maliyet: yön başına 16 KiB'de bir `currentTimeMillis` + volatile yazma. Ölçülen tepe
-     * hızda (645 KB/s) saniyede ~40 yazma; röle döngüsünde ölçülebilir bir etkisi yok.
-     */
-    private val lastActivity = AtomicLong(System.currentTimeMillis())
+    private var clientEof = false
+    private var upstreamEof = false
+    private var clientOutputShut = false
+    private var upstreamOutputShut = false
 
-    /** Süpürücü ya da `stop()` kapattıysa true — kapanış log satırını dürüst tutuyor. */
-    @Volatile
-    private var abortReason: String? = null
+    private var upBytes = 0L
+    private var downBytes = 0L
 
-    fun idleMs(now: Long): Long = now - lastActivity.get()
+    private val startedAt = System.currentTimeMillis()
 
-    /**
-     * Tüneli dışarıdan kapat: boşta kaldığı için ya da proxy durduruluyor diye.
-     *
-     * Soketi kapatmak bloklayan `read()`'i uyandırmanın tek yolu (bu dosyanın her yerinde
-     * geçerli kural); iki pump thread'i `IOException` görüp normal kapanış yolundan çıkıyor
-     * ve sayaçlar tek yerde düşüyor.
-     *
-     * @param idle sayaca boşta kapatma olarak yazılsın mı — `stop()` yolunda hayır.
-     */
-    fun abort(reason: String, idle: Boolean) {
-        abortReason = reason
-        if (idle) counters.closedIdle.incrementAndGet()
-        Log.i(TAG, "[c$id] $label $reason — kapatılıyor")
-        closeBoth()
-    }
+    /** Son baytın taşındığı an — boşta süpürücüsünün tek girdisi. */
+    private var lastActivity = startedAt
 
-    /** Çağıran thread'de çalışır; dönerken iki soket de kapalıdır. */
-    fun run() {
-        val startedAt = System.currentTimeMillis()
+    /** İki yön de bitti: artık kapatılabilir. [NioProxyServer] her turda buna bakıyor. */
+    var finished = false
+        private set
+
+    private var closed = false
+
+    init {
         counters.relaying.incrementAndGet()
         counters.total.incrementAndGet()
+        down.put(prefix)
+        pending?.let { if (it.hasRemaining()) up.put(it) }
+    }
 
-        val downThread = Thread({
-            pump(upstream.getInputStream(), clientOut, client, down, counters.bytesDown)
-        }, "proxcell-c$id-down")
-        downThread.start()
+    fun idleMs(now: Long): Long = now - lastActivity
 
-        pump(clientIn, upstream.getOutputStream(), upstream, up, counters.bytesUp)
+    /**
+     * Hazır olan yönü işler. [key] iki kanaldan birinin anahtarı.
+     *
+     * Okuduktan sonra **hemen** karşı tarafa yazmayı deniyor: bir sonraki `select` turunu
+     * beklemek her parçaya bir tur gecikme eklerdi.
+     */
+    @Throws(IOException::class)
+    fun pump(key: SelectionKey) {
+        if (key === clientKey) {
+            if (key.isReadable) {
+                read(client, up, clientSide = true)
+                write(up, upstream, counters.bytesUp)
+            }
+            if (key.isValid && key.isWritable) write(down, client, counters.bytesDown)
+        } else {
+            if (key.isReadable) {
+                read(upstream, down, clientSide = false)
+                write(down, client, counters.bytesDown)
+            }
+            if (key.isValid && key.isWritable) write(up, upstream, counters.bytesUp)
+        }
+        settle()
+        updateInterest()
+    }
 
-        // Bloklayan soket IO'su interrupt edilemiyor; aşağı yön ya kendi EOF'unu gördü
-        // ya da pump'ın kapattığı soketten uyandı.
-        runCatching { downThread.join() }
+    /**
+     * Hangi yönler için uyandırılmak istiyoruz.
+     *
+     * Tek kural: **yer varsa oku, veri varsa yaz.** Tampon dolduğunda kaynak tarafın
+     * `OP_READ`'i düşüyor — geri baskı tam olarak bu satır.
+     */
+    fun updateInterest() {
+        var clientOps = 0
+        if (!clientEof && up.hasRemaining()) clientOps = clientOps or SelectionKey.OP_READ
+        if (down.position() > 0) clientOps = clientOps or SelectionKey.OP_WRITE
 
+        var upstreamOps = 0
+        if (!upstreamEof && down.hasRemaining()) upstreamOps = upstreamOps or SelectionKey.OP_READ
+        if (up.position() > 0) upstreamOps = upstreamOps or SelectionKey.OP_WRITE
+
+        if (clientKey.isValid) clientKey.interestOps(clientOps)
+        if (upstreamKey.isValid) upstreamKey.interestOps(upstreamOps)
+    }
+
+    /**
+     * İki kanalı kapatır ve kapanış satırını basar.
+     *
+     * @param reason boşta süpürücüsü, `stop()` ya da hücresel kayıp kapattıysa sebebi;
+     *   normal kapanışta null. Satırda görünüyor — "kapandı" ile "kapattık" ayrı şeyler.
+     * @param idle sayaca boşta kapatma olarak yazılsın mı.
+     */
+    fun close(reason: String?, idle: Boolean) {
+        if (closed) return
+        closed = true
+        if (idle) counters.closedIdle.incrementAndGet()
+        if (reason != null) Log.i(TAG, "[c$id] $label $reason — kapatılıyor")
+        // Kanalı kapatmak anahtarı da iptal ediyor; ayrıca cancel çağırmak gerekmiyor.
+        runCatching { client.close() }
+        runCatching { upstream.close() }
         counters.relaying.decrementAndGet()
         val ms = System.currentTimeMillis() - startedAt
         // Bağlantı başına iki log satırı: açılış ve kapanış. Parça başına loglamak
         // 5 GHz hızlarında kendisi darboğaz olur ve ölçtüğün her şeyi bozar.
-        val why = abortReason?.let { " ($it)" } ?: ""
-        Log.i(TAG, "[c$id] $label kapandı up=${up.get()} down=${down.get()} ms=$ms$why")
+        val why = reason?.let { " ($it)" } ?: ""
+        Log.i(TAG, "[c$id] $label kapandı up=$upBytes down=$downBytes ms=$ms$why")
     }
 
-    /**
-     * Tek yön. [dstSocket] yarı kapanma için gerekiyor — [dst] stream'inin kendisi
-     * `shutdownOutput` bilmiyor.
-     */
-    private fun pump(
-        src: InputStream,
-        dst: OutputStream,
-        dstSocket: Socket,
-        local: AtomicLong,
-        global: AtomicLong,
-    ) {
-        // Yön başına bir 16 KiB tampon: ~11 tam MSS segmenti, tipik başlangıç congestion
-        // window'unun rahat üstünde. 64 KiB HTTPS gezinmede hiçbir şey kazandırmıyor,
-        // ayak izini dörtlüyor. BufferPool Aşama 3'ün değil Aşama 3 sonrasının kalemi.
-        val buffer = ByteArray(BUFFER_SIZE)
-        try {
-            while (true) {
-                val n = src.read(buffer)
-                if (n < 0) {
-                    // Karşı taraf FIN gönderdi. İlet ve SADECE bu yönü durdur:
-                    // HTTP/1.1 "Connection: close" cevapları gövde sonunu FIN ile
-                    // işaretliyor, shutdownOutput olmadan istemci hiç gelmeyecek bir
-                    // gövde sonunu sonsuza kadar bekler ("sayfalar yarı yükleniyor").
-                    runCatching { dst.flush() }
-                    runCatching { dstSocket.shutdownOutput() }
-                    return
-                }
-                dst.write(buffer, 0, n)
-                dst.flush()
-                local.addAndGet(n.toLong())
-                global.addAndGet(n.toLong())
-                // Boşta süpürücüsünün saati: bayt taşındıkça ileri gidiyor.
-                lastActivity.set(System.currentTimeMillis())
-            }
-        } catch (e: IOException) {
-            // SocketException("Socket closed") beklenen: diğer yön ya da CellularBinder.onLost
-            // soketi kapattı. Soketi kapatmak bloklayan read()'i uyandırmanın tek yolu.
-            closeBoth()
+    /** Tek yön okuma. EOF yalnızca bayrak kaldırıyor — yarı kapanma [settle]'ın işi. */
+    @Throws(IOException::class)
+    private fun read(from: SocketChannel, into: ByteBuffer, clientSide: Boolean) {
+        if (!into.hasRemaining()) return
+        val n = from.read(into)
+        if (n < 0) {
+            if (clientSide) clientEof = true else upstreamEof = true
+            return
+        }
+        if (n > 0) lastActivity = System.currentTimeMillis()
+    }
+
+    /** Tek yön yazma. Kısmi yazma normaldir: kalan tamponda bekler, geri baskı devreye girer. */
+    @Throws(IOException::class)
+    private fun write(from: ByteBuffer, to: SocketChannel, global: AtomicLong) {
+        if (from.position() == 0) return
+        from.flip()
+        val n = try {
+            to.write(from)
         } finally {
-            if (remaining.decrementAndGet() == 0) closeBoth()
+            // compact() kalanı başa alıp tamponu yine doldurma moduna getiriyor.
+            from.compact()
+        }
+        if (n > 0) {
+            global.addAndGet(n.toLong())
+            if (to === upstream) upBytes += n else downBytes += n
+            lastActivity = System.currentTimeMillis()
         }
     }
 
-    private fun closeBoth() {
-        runCatching { client.close() }
-        runCatching { upstream.close() }
+    /**
+     * Yarı kapanma ve bitiş.
+     *
+     * Bir yön EOF verdiğinde **sadece o yön** durur: HTTP/1.1 `Connection: close`
+     * cevapları gövde sonunu FIN ile işaretliyor, `shutdownOutput` olmadan istemci hiç
+     * gelmeyecek bir gövde sonunu sonsuza kadar bekler ("sayfalar yarı yükleniyor").
+     * FIN ancak tampon boşaldıktan sonra iletiliyor, yoksa son parça kaybolur.
+     */
+    private fun settle() {
+        if (clientEof && up.position() == 0 && !upstreamOutputShut) {
+            upstreamOutputShut = true
+            runCatching { upstream.shutdownOutput() }
+        }
+        if (upstreamEof && down.position() == 0 && !clientOutputShut) {
+            clientOutputShut = true
+            runCatching { client.shutdownOutput() }
+        }
+        // İki yön de kapandı. Karşı taraf hiç kapatmazsa (yarı açık tünel) burası hiç
+        // tetiklenmiyor; onları boşta süpürücüsü topluyor — Adım 0'ın yan kazancı.
+        if (upstreamOutputShut && clientOutputShut) finished = true
     }
 
     companion object {
+        /**
+         * Yön başına 16 KiB: ~11 tam MSS segmenti, tipik başlangıç congestion window'unun
+         * rahat üstünde. Bloklayan sürümde ölçülen değerle aynı — havuzlama (`BufferPool`)
+         * Adım 2'nin kalemi, bu adımda tampon **sayısı** aynı kalıyor ki ölçüm
+         * karşılaştırılabilir olsun.
+         */
         const val BUFFER_SIZE = 16 * 1024
         private const val TAG = "Proxcell"
     }

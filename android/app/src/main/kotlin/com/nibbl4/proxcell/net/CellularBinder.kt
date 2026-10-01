@@ -9,9 +9,7 @@ import android.net.NetworkRequest
 import android.util.Log
 import java.io.IOException
 import java.net.InetAddress
-import java.net.InetSocketAddress
-import java.net.Socket
-import java.util.Collections
+import java.nio.channels.SocketChannel
 
 /** Hücresel ağ referansı yokken dış soket açma denemesi. SOCKS5'te `REP 0x03`. */
 class NoCellularException(message: String = "Hücresel ağ yok") : IOException(message)
@@ -52,15 +50,6 @@ class CellularBinder(context: Context) {
 
     /** `requestNetwork`'e verilen callback. null ise istek dosyalanmamış demektir. */
     private var callback: ConnectivityManager.NetworkCallback? = null
-
-    /**
-     * Açık dış soketler.
-     *
-     * [onLost] bunların hepsini kapatmak zorunda: yıkılan bir [Network]'e bağlı soket
-     * RST almıyor, kernel TCP timeout'una kadar `read()`'te asılı kalıyor. Laptop'ta
-     * sonsuz spinner — ARCHITECTURE.md §7'nin "sessiz başarısızlık"ı birebir.
-     */
-    private val upstream: MutableSet<Socket> = Collections.synchronizedSet(mutableSetOf())
 
     val isReady: Boolean get() = network != null
 
@@ -143,10 +132,14 @@ class CellularBinder(context: Context) {
                 readySinceMs = 0L
                 capabilities = null
                 link = null
-                Log.w(TAG, "hücresel ağ kayboldu (netId=$net) — açık soketler kapatılıyor")
+                Log.w(TAG, "hücresel ağ kayboldu (netId=$net)")
+                // Açık tünelleri kapatmak şart (yıkılan bir Network'e bağlı soket RST
+                // almıyor, kernel TCP timeout'una kadar asılı kalıyor) ama o iş artık
+                // burada değil: soketlerin sahibi NioProxyServer'ın tek thread'i ve
+                // kapatma onun kuyruğundan geçiyor. Bu callback ConnectivityService'in
+                // thread'inden geliyor; kayıtlı bir kanalı oradan kapatmak iptal edilmiş
+                // anahtar yarışları üretirdi. Motor bu bildirimi proxy'ye iletiyor.
                 listener?.onCellularChanged(false)
-                // Asıl iş bu: soketleri kapatmak bloklayan read()'i uyandırmanın tek yolu.
-                closeAllUpstream()
             }
         }
 
@@ -187,7 +180,6 @@ class CellularBinder(context: Context) {
         readySinceMs = 0L
         capabilities = null
         link = null
-        closeAllUpstream()
     }
 
     /**
@@ -207,61 +199,31 @@ class CellularBinder(context: Context) {
     }
 
     /**
-     * Hücresel ağa mühürlü, bağlanmış bir soket döner.
+     * Bir **bağlanmamış** [SocketChannel]'i hücresel ağa mühürler — projenin bütün sebebi
+     * (ARCHITECTURE.md §4.4).
      *
-     * [targets]'ın **hepsi** denenir: hücresel sıklıkla IPv6-only (464XLAT), sadece
-     * ilk adrese bağlanmak bazı hedeflerde aralıklı hata verir ve proxy hatası gibi görünür.
+     * Selector döngüsünün giriş kapısı ve bu sınıftaki tek "soket aç" yolu: bağlanmayı
+     * çağıran kendi yapıyor (non-blocking `connect` + `OP_CONNECT` + `finishConnect`),
+     * çünkü bloklayan bir `connect` selector thread'inde bütün bağlantıları durdurur.
      *
-     * `socketFactory.createSocket()` (parametresiz) = `Socket()` + `bindSocket()`.
-     * `Network.bindSocket` soketin bağlanmamış olmasını şart koşar — bağlandıktan sonra
-     * bind etmek etkisiz değil, `SocketException`. Parametreli `createSocket(host, port)`
-     * aşırı yüklemeleri kullanılmıyor: zaman aşımı veremiyorsun.
+     * Sıra her zaman **bind → connect**: `Network.bindSocket` soketin bağlanmamış olmasını
+     * şart koşuyor, bağlandıktan sonra bind etmek etkisiz değil `SocketException`.
      *
-     * Bloklar — asla main thread'den çağrılmaz.
+     * Kanal adaptörünün (`channel.socket()`) gerçekten mühürlendiği **ölçüldü** (Aşama 3 /
+     * Adım 1, geçici prob): varsayılan ağ Wi-Fi iken mühürlü kanal ile mühürlü `Socket`
+     * aynı hücresel yerel adresi ve aynı çıkış IP'sini verdi, mühürsüz kanal ise Wi-Fi'dan
+     * çıktı.
      */
     @Throws(IOException::class)
-    fun openSocket(targets: Array<InetAddress>, port: Int, timeoutMs: Int): Socket {
-        // @Volatile alan metot başında bir kez okunuyor: döngü içinde iki kez okumak,
-        // araya giren onLost ile iki farklı ağ verir.
+    fun bindChannel(channel: SocketChannel) {
         val net = network ?: throw NoCellularException()
-        require(targets.isNotEmpty()) { "boş adres listesi" }
-
-        var last: IOException? = null
-        for (address in targets) {
-            val socket = net.socketFactory.createSocket()
-            try {
-                socket.tcpNoDelay = true
-                socket.connect(InetSocketAddress(address, port), timeoutMs)
-                upstream.add(socket)
-                return socket
-            } catch (e: IOException) {
-                last = e
-                runCatching { socket.close() }
-            }
-        }
-        throw last ?: NoCellularException()
-    }
-
-    /** Röle bitince kayıttan düşer. Çağrılmazsa [onLost] kapalı soketi kapatmaya çalışır — zararsız ama sızıntı. */
-    fun release(socket: Socket) {
-        upstream.remove(socket)
+        net.bindSocket(channel.socket())
     }
 
     fun describe(): String {
         if (network == null) return "yok"
         val ip = localAddresses.firstOrNull()?.hostAddress ?: "?"
         return "${interfaceName ?: "?"} / $ip / ${if (validated) "validated" else "unvalidated"}"
-    }
-
-    private fun closeAllUpstream() {
-        val doomed: List<Socket>
-        synchronized(upstream) {
-            doomed = upstream.toList()
-            upstream.clear()
-        }
-        if (doomed.isEmpty()) return
-        Log.i(TAG, "${doomed.size} dış soket kapatılıyor")
-        doomed.forEach { runCatching { it.close() } }
     }
 
     private companion object {

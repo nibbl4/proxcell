@@ -3,10 +3,12 @@
 > Bu dosya "neredeyiz" sorusunun tek cevabı. Mimari ve kararlar için `ARCHITECTURE.md`.
 > Her adım tamamlandığında güncellenir. Kural (ARCHITECTURE.md §11): her oturumda tek aşama.
 
-**Şu an:** **Aşama 3 / Adım 0 tamamlandı ve cihazda doğrulandı (01.10 akşam).** Boşta
-tüneller toplanıyor (300 sn, ölçüldü), `stop()` artık tünelleri kapatıyor, ölçüm yolu USB'ye
-taşındı — **MacBook artık test sırasında ağdan düşmüyor.** Sıradaki: **Adım 1, selector
-döngüsü.**
+**Şu an:** **Aşama 3 / Adım 1 tamamlandı ve cihazda doğrulandı (01.10 gece).** Proxy artık
+tek selector thread'inde: **60 eşzamanlı tünelde tepe 5 thread** (eskiden 51 tünelde 91).
+`BlockingSocksServer` silindi, `NioProxyServer` geldi; tavan, boşta süpürücüsü, REP eşlemesi
+ve T1 regresyonsuz geçti. Adım 4 (belirli adrese bind) **ölçümle kapandı**. Sıradaki:
+**tarayıcı penceresi (`browsetest.sh`) — §9'un başarı ölçütü, insan gezinmesi gerektiriyor**,
+sonra Adım 2 (tampon havuzu).
 
 ---
 
@@ -26,22 +28,25 @@ Sıra ölçüme göre dizildi: en çok acıtan borç önce, en riskli yeniden ya
 - [x] **Adım 0 — Boşta zaman aşımı.** ✅ **01.10 akşam, cihazda doğrulandı.** Ölçümler
   aşağıdaki "Aşama 3" bölümünde. Yanında iki hata düzeltmesi (`stop()` tünelleri
   kapatmıyordu, ölü proxy yeniden kurulmuyordu) ve ölçüm altyapısı (USB yolu).
-- **Adım 1 — `NioProxyServer.kt` + selector döngüsü.** Aşamanın asıl işi ve en riskli
-  parçası. Şu an bağlantı başına 2 thread; 128 tavanda tepe 256+ thread demek (Adım 4a'da
-  91 thread ölçüldü, 51 tünelde). `BlockingSocksServer.kt` bu adımda silinir.
-  **Regresyon ölçütü:** `scripts/usbtest.sh` + `scripts/idletest.sh 60` + `scripts/mactest.sh`
-  eskisi gibi geçmeli, tepe thread sayısı düşmeli. Boşta süpürücüsü selector'da da
-  yaşamalı: röle kaydı (`relays`) ve 5 sn'lik tik selector döngüsüne taşınacak.
+- [x] **Adım 1 — `NioProxyServer.kt` + selector döngüsü.** ✅ **01.10 gece, cihazda
+  doğrulandı.** 60 eşzamanlı tünelde tepe **5 thread** (eskiden 51 tünelde 91).
+  `BlockingSocksServer.kt` silindi. Tavan turu, boşta süpürücüsü, T1 ve Wi-Fi Direct yolu
+  regresyonsuz. **Ölçümler aşağıdaki "Adım 1 ölçümü" bölümünde.**
+- **SIRADAKİ — tarayıcı penceresi.** `scripts/browsetest.sh <parola> 180`: §9'un başarı
+  ölçütü (*normal gezinme akıcı, birden fazla sekme sorunsuz*) **insan gezinmesi
+  gerektiriyor**, betik otomatik koşturulamaz. Karşılaştırma tabanı Adım 4'ün ölçümü:
+  tepe `live` 51, 189 bağlantı, 15 MB, **sıfır hata**. Yeni koşuda beklenen: hata yine
+  sıfır, tepe thread sayısı 5 civarı.
 - **Adım 2 — Tampon havuzu (`BufferPool.kt`).** Selector'dan sonra anlamlı; önce yapmak
-  neyi optimize ettiğini bilmemek olur (§9'un uyarısı).
+  neyi optimize ettiğini bilmemek olur (§9'un uyarısı). Şu an tünel başına iki 16 KiB
+  tampon ayrılıyor (tavanda ~4 MB) ve röle fazına girmeyen bağlantı 16 bayt tutuyor.
 - **Adım 3 — HTTP CONNECT, ikinci portta** (§10 "çift port"). Bayt taşıma kodu hazır,
-  el sıkışma metin tabanlı. Windows'un zayıf SOCKS desteği için asıl yol bu olabilir.
-- **Adım 4 — Belirli adrese bind.** `Os.socket` + P2P ağına
-  `Network.bindSocket(FileDescriptor)` ile wildcard'dan dönülebilir; `ServerSocket`'in
-  fd'sine public API olmadığı için Aşama 2'de yapılmadı. Şu an eş filtresi koruyor,
-  yani **acil değil** — selector zaten `ServerSocketChannel` kullanacağı için fd'ye
-  erişim o zaman doğal olarak gelir. Adım 1 ile birleştirilebilir.
-  **Not:** o değişiklikte `allowLoopback` dalı korunmalı, yoksa USB ölçüm yolu ölür.
+  el sıkışma metin tabanlı ve ayrıştırıcı artık artımlı — Adım 1 bu adımı ucuzlattı.
+  Windows'un zayıf SOCKS desteği için asıl yol bu olabilir.
+- [x] ~~**Adım 4 — Belirli adrese bind.**~~ ✅ **Kapandı, ölçümle.** P2P ağı uygulamadan
+  görünüyor (netId 154, `p2p-wlan0-0`) ama dinleyiciyi ona mühürlemek için public API yok:
+  `Network.bindSocket` `ServerSocket` almıyor, `ServerSocketChannel`'ın fd'sine SDK'dan
+  erişilemiyor. Wildcard + eş filtresi kalıyor. Ayrıntı aşağıda.
 
 ### Küçük borçlar (herhangi bir adıma iliştirilebilir)
 
@@ -53,8 +58,8 @@ Sıra ölçüme göre dizildi: en çok acıtan borç önce, en riskli yeniden ya
   kuralı): telefonda DNS rölesi gerekiyor, yani ayrı bir tasarım kararı.
 - **`getState`i çağıran yok.** Sayaçlar Kotlin'de servis ediliyor, Dart'ta çağıran yok.
   Canlı gösterim (timer + coalescing) Aşama 5'in kalemi — Aşama 3'te dokunulmayabilir.
-- **Ölü proxy düzeltmesi ölçülmedi.** `Failed` → `proxy = null` (Adım 0) yalnızca bind
-  başarısızlığında ateş ediyor; cihazda üretilemedi, kod okumasıyla kaldı.
+- ~~**Ölü proxy düzeltmesi ölçülmedi.**~~ ✅ Adım 1'de cihazda üretildi ve doğrulandı
+  (`toybox nc` ile port kapma → `Failed` → Mac katılınca kurtarma). Ölçüm aşağıda.
 
 ### §10'un hâlâ cevaplanmamış sorusu
 
@@ -721,7 +726,7 @@ kutuya tamamlanıyor. Sonuçları:
 | **`requestNetwork` start/stop dengesi doğrulandı** | `dumpsys connectivity` olay günlüğünde temiz REGISTER/RELEASE çifti (aynı `id=10356`, Durdur'a basınca bırakıldı). Bırakıldıktan sonra `rmnet0` bir süre ayakta kalıyor — modemin PDN'i oyalaması, sızıntı değil. §7 açısından önemli: boşta hücresel isteği tutulmuyor. Ayrıca istek yetenekleri `INTERNET&NOT_RESTRICTED&TRUSTED&NOT_VPN` olarak görünüyor, yani `Builder()`'ın varsayılanları plandaki gibi |
 | **Hücresel ağ flap'inden kendi kendine iyileşme** | Wi-Fi kapanırken hücresel de düştü: `onLost(netId=121)` → açık soketler kapatıldı → **0.9 s sonra** `onAvailable(netId=123)`, uygulama yeniden başlatılmadan. `onLost`'ta callback'i unregister **etmeme** kararı (plan kuralı 7) doğrulandı. Bu, Adım 5'in 2 numaralı testinin erken ve bedava geçmesi demek |
 
-## Aşama 3 — Proxy'yi ciddileştir  [1/5]
+## Aşama 3 — Proxy'yi ciddileştir  [2/4]
 
 Selector döngüsü, tampon havuzu, çoklu bağlantı, zaman aşımı yönetimi, HTTP CONNECT.
 Başarı ölçütü: *normal gezinme akıcı, birden fazla sekme sorunsuz.*
@@ -733,10 +738,154 @@ Başarı ölçütü: *normal gezinme akıcı, birden fazla sekme sorunsuz.*
         `net/CellularBinder.kt` (`readyForMs`), `engine/ProxcellEngine.kt` (iki düzeltme)
       · Yeni betikler: `usbtest.sh`, `idletest.sh`, `netfix.sh`, `precheck.sh`,
         `lib/macnet.sh`; `mactest.sh` ve `browsetest.sh` ortak kütüphaneye bağlandı
-- [ ] **Adım 1** — Selector döngüsü (`NioProxyServer.kt`) + belirli adrese bind
+- [x] **Adım 1** — Selector döngüsü (`NioProxyServer.kt`)
+      · **doğrulandı: test device ↔ MacBook / 01.10 gece** — ölçümler aşağıda
+      · `net/NioProxyServer.kt` (yeni), `net/Socks5Handshake.kt` (artımlı ayrıştırıcı),
+        `net/ConnectionRelay.kt` (thread'siz röle + geri baskı), `net/CellularBinder.kt`
+        (`bindChannel`, soket kaydı kaldırıldı), `engine/ProxcellEngine.kt`;
+        `net/BlockingSocksServer.kt` **silindi**
+      · Yanında: ölü proxy düzeltmesi cihazda üretildi, Adım 4 ölçümle kapandı
 - [ ] **Adım 2** — Tampon havuzu (`BufferPool.kt`)
 - [ ] **Adım 3** — HTTP CONNECT, ikinci portta → ardından Windows dizüstü testi
-- [ ] **Adım 4** — (Adım 1'e iliştirilebilir) wildcard bind'den dönüş
+- [x] ~~**Adım 4** — wildcard bind'den dönüş~~ → **kapandı, ölçümle** (aşağıda)
+
+### Adım 1 ölçümü — selector döngüsü (01.10 gece, test device ↔ MacBook)
+
+Aşamanın asıl kalemi. Ölçümlerin tamamı USB yolundan (`adb forward`), yalnız Wi-Fi Direct
+turu `mactest.sh` ile.
+
+#### Thread sayısı — adımın var oluş sebebi
+
+| Ölçüm | Aşama 2 (bloklayan) | Aşama 3 / Adım 1 (selector) |
+| --- | --- | --- |
+| Boşta | 2 (`accept` + `stats`) | **5** (1 `proxcell-net` + 4 `proxcell-dns`) |
+| 51 tünelde (Adım 4a) | **91** | — |
+| 60 eşzamanlı tünelde | ~122 (beklenen: 2/tünel) | **5 — tepe, değişmedi** |
+
+Tünel başına thread sıfır. DNS havuzu 30 sn boşta kaldıktan sonra kendini topluyor
+(`allowCoreThreadTimeOut`), yani boşta oturumda sayı 1'e iniyor.
+
+#### Fonksiyonel regresyon
+
+| Test | Sonuç |
+| --- | --- |
+| `usbtest.sh` duman | HTTP 200 / HTTPS 200 (`tls=0`) / çıkış IP'si hücresel / 12 paralel 200 |
+| 60 paralel bağlantı | **60/60 `200`**, `peak=60 total=75`, fan-out sonrası `live=0` |
+| Hata satırı (60 paralel turunda) | **0** — tek `reddedildi`/`zaman aşımı`/`IO hatası` yok |
+| `mactest.sh` (gerçek Wi-Fi Direct) | Mac `192.168.49.201`, HTTP 200 / HTTPS 200 / çıkış IP'si `203.0.113.171`; eş filtresi geçirdi, geri dönüş otomatik |
+| `flutter analyze` / `--debug` / `--release` | Üçü de temiz |
+| Release izinleri (§4.5 değişmezi) | `INTERNET` var, `NEARBY_WIFI_DEVICES`+`neverForLocation` yerinde, `ACCESS_FINE_LOCATION` **yok** |
+
+#### Tavan ve ret yolu — Adım 4b'nin birebir tekrarı
+
+170 paralel `curl` → `192.0.2.1` (PEP her SYN'i cevapladığı için soketler canlı kalıyor).
+
+| Ölçüm | Adım 4b (bloklayan) | Adım 1 (selector) |
+| --- | --- | --- |
+| Servis edilen | 128 (curl 52) | **128 (curl 52)** |
+| Reddedilen | 42 (curl 97) | **42 (curl 97)** |
+| Telefon tarafı `tavan dolu` satırı | 42 | **42** |
+| Fan-out sonrası `live` | 0 | **0** |
+| Tepe `live` | 156 | **170** |
+
+**`peakLive` 156'dan 170'e çıktı ve bu doğru.** Sayacın anlamı değişmedi ("kabul edilmiş ve
+henüz kapanmamış"): bloklayan sürümde reddedilen bağlantı kendi thread'ini bekliyordu ve
+bir kısmı tepe ölçülmeden düşüyordu. Selector'da 170 bağlantının hepsi aynı turda kabul
+ediliyor, yani tepe artık gerçekten eşzamanlı sayı. Tavanın kendisi (128) etkilenmiyor.
+
+#### Boşta süpürücüsü
+
+Üretim eşiği 300 sn olduğu için iki ayrı tur — Adım 0'ın yöntemi.
+
+| Eşik | Pencere | Sonuç |
+| --- | --- | --- |
+| 300 sn (üretim) | 105 sn | **0/4 toplandı** — erken toplama yok; tüneller 113-120 sn boşta yaşadı |
+| 30 sn (geçici derleme) | 60 sn | **4/4 toplandı**, 30 / 31 / 33 / 30 sn'de, `closedIdle=4` |
+
+Adım 0'ın bloklayan sürümdeki ölçümü 30/31/33/33 sn idi — **granülasyon ve davranış aynı**.
+Log biçimi korundu (`boşta Ns — kapatılıyor` + `kapandı … (boşta Ns)`), yani `idletest.sh`'in
+grep'leri değişmeden çalışıyor.
+
+#### T1 regresyonu — hücresel kaybında kapatma sahipliği değişti
+
+Açık tünelleri kapatma işi `CellularBinder.onLost`'tan `NioProxyServer`'ın görev kuyruğuna
+taşındı (selector'da soketlerin sahibi tek thread; `ConnectivityService`'in thread'inden
+kanal kapatmak iptal edilmiş anahtar yarışları üretir). Ölçüt Adım 5'in T1'iyle aynı:
+
+| Ölçüm | Değer |
+| --- | --- |
+| Kesme anı | indirmenin 8. saniyesi (`svc data disable`), 43.3 MB taşınmışken |
+| `onLost` → tünel kapandı | **1 ms** (`23:44:57.254` → `.255`) — Aşama 2'de 3 ms |
+| İstemci tarafı | `curl exitcode=18` (kısmi dosya), **aynı saniyede** döndü |
+| Hücresel geri gelişi | 0.47 sn sonra yeni PDN, uygulama yeniden başlatılmadan |
+
+#### Yan bulgu: hız
+
+| | Adım 3 (5G) | Adım 4 (zayıf LTE) | Adım 1 (selector, LTE) |
+| --- | --- | --- | --- |
+| Ölçülen | 645 KB/s | 108–119 KB/s | **3.9–5.2 MB/s** (Cloudflare / Hetzner) |
+
+**Kontrollü karşılaştırma değil** — radyo koşulları farklı ve telefonun kendi hızı aynı anda
+ölçülmedi (§Adım 4'ün aynı uyarısı). Söylediği tek şey: selector rölesi bu hızlarda darboğaz
+değil.
+
+### Adım 1 — ölçülen tasarım kararları
+
+#### Mühürleme probu: `bindSocket(channel.socket())` çalışıyor
+
+Selector `SocketChannel` istiyor, `CellularBinder.openSocket` ise bloklayan `Socket`
+üretiyordu. `Network.bindSocket`'in `(Socket)` aşırı yüklemesi derleniyor ama **kanal
+adaptörünü gerçekten mühürlediği ölçülmemişti**; kod yazılmadan önce geçici probla ölçüldü
+(Aşama 2 / Adım 1'in `DebugCellularProbe` kalıbı). Prob doğrulandıktan sonra silindi.
+
+Koşullar: P2P grubu ayakta, telefon bir AP'ye bağlı, **aktif varsayılan ağ `wlan0`** — yani
+§4.4 tablosunun zor vakası (senaryo C), no-op tuzağı (senaryo D) değil.
+
+| Yol | Yerel adres | Çıkış IP'si |
+| --- | --- | --- |
+| Mühürlü `Socket` (bilinen doğru) | 172.31.0.10 (rmnet) | 198.51.100.154 |
+| Mühürlü `SocketChannel` (sınanan) | 172.31.0.10 | **198.51.100.154** |
+| Mühürsüz `SocketChannel` (kontrol) | 192.168.1.50 (wlan0) | 203.0.113.31 |
+
+Kontrol sütunu sonradan eklendi: onsuz "kanal hücreselden çıktı" ile "hücresel zaten
+varsayılan ağdı" ayrılamıyordu.
+
+#### Adım 4 kapandı: P2P ağı görünüyor ama dinleyici ona mühürlenemiyor
+
+PROGRESS Aşama 2'den beri "Os.socket + P2P ağına `Network.bindSocket(FileDescriptor)` ile
+wildcard'dan dönülebilir" diye yazıyordu. İki parça da ölçüldü:
+
+| Soru | Cevap |
+| --- | --- |
+| P2P arayüzünün uygulamadan görünen bir `Network`'ü var mı | **Var.** `cm.allNetworks` dörtlü döndü: `rmnet1`, `wlan0`, `rmnet0`, **`p2p-wlan0-0`** (netId 154, `Transports: WIFI`, `LOCAL_NETWORK`, VALIDATED). `dumpsys` değil, uygulamanın kendi görüşü |
+| Dinleyici o ağa mühürlenebilir mi | **Hayır — public API yok.** `Network.bindSocket` yalnız `Socket` / `DatagramSocket` / `FileDescriptor` alıyor; `ServerSocketChannel.socket()` bir `ServerSocket` ve fd'sine SDK'dan erişim yok. `Os.socket` + `bindSocket(fd)` yolu fd'yi veriyor ama o fd'den `SocketChannel` üretilemiyor, yani selector'a kaydedilemiyor |
+
+**Sonuç: wildcard + accept anında eş filtresi kalıyor** — artık "açık iş" değil, gerekçesi
+ölçülmüş bir karar. Risk zaten ölçülmüştü: hücresel IPv4 CGNAT arkasında, eş filtresi
+grup dışından gelen bağlantıya hizmet vermiyor. Yeniden açılması için ya SDK'nın
+`ServerSocket` aşırı yüklemesi eklemesi ya da §9'un `Os.poll` tabanlı bir röleye geçmesi
+gerekir; ikincisi bu oturumda açıkça reddedildi.
+
+#### Ölü proxy düzeltmesi — artık ölçüldü
+
+`Failed` → `proxy = null` (Adım 0) kod okumasıyla kalmıştı. Üretildi:
+
+1. `adb shell toybox nc` ile `:1080` kapıldı (shell UID, wildcard).
+2. Başlat → **5 bind denemesi** `Address already in use` → `ProxyState.Failed`.
+3. Ekran: **"Tünel hazır değil — Dinleyici açılamadı: Address already in use / Bu haldeyken
+   dizüstü internete çıkamaz."** Grup ayakta, SSID ve parola görünüyor.
+4. `nc` öldürüldü, MacBook gruba katıldı (`CONNECTION_CHANGED` → `Active` → `ensureProxy`).
+5. **`23:48:21 Failed` → `23:49:16 SOCKS5 dinliyor`** — dinleyici uygulama yeniden
+   başlatılmadan geri geldi, ardından HTTP 200 / HTTPS 200 / hücresel çıkış IP'si.
+
+Düzeltme olmasaydı `ensureProxy` aynı adres için erken dönüp proxy'yi kalıcı ölü bırakacaktı.
+
+### Adım 1 — davranışta bilerek değişen tek şey
+
+El sıkışma zaman aşımı bloklayan sürümde `soTimeout` ile **okuma başına** 10 sn idi (Adım 2b'de
+10 007 ms ölçülmüştü), yani damla damla gönderen bir istemci slotu süresiz tutabilirdi.
+Selector'da süre **el sıkışmanın tamamı** için ve 5 sn'lik tikin çözünürlüğü kadar sapıyor:
+10–15 sn. Daha sıkı bir kural, daha gevşek bir ölçüm.
 
 ### Adım 0 ölçümü — boşta tünel toplama (01.10, test device)
 
@@ -885,10 +1034,10 @@ rapor ediyor. Kalıcı çözüm Aşama 4'ün ön plan servisi.
 | `freezed` + `json_serializable` + `build_runner` yok | Tek model var. Aşama 5'te
   model sayısı artınca eklenecek. |
 | `riverpod` yok | Tek ekran, tek stream; `StreamBuilder` yeterli. Aşama 5'te. |
-| **`NioProxyServer.kt` adı Aşama 2'de kullanılmadı** | §8 o dosyayı listeliyor ama §9
-  selector döngüsünü Aşama 3'e koyuyor. Aşama 2'nin bloklayan sunucusuna o adı vermek
-  içeriğiyle çelişen bir dosya adı bırakırdı → `net/BlockingSocksServer.kt`. Aşama 3
-  `NioProxyServer.kt`'yi getirip bunu silecek. |
+| ~~**`NioProxyServer.kt` adı Aşama 2'de kullanılmadı**~~ **kapandı** | Aşama 2 bloklayan
+  sunucuya `BlockingSocksServer` adını vermişti (içerikle çelişen dosya adı bırakmamak için).
+  Aşama 3 / Adım 1 `NioProxyServer.kt`'yi getirdi ve o dosyayı sildi: §8'in ağacı artık
+  birebir. |
 | **`engine/` paketi §8'in ağacında yok** | §8 bu koordinatör rolünü Aşama 4'ün
   `ProxyForegroundService`'ine veriyor; servis yokken birinin yapması gerekiyor.
   `ProxcellEngine`'in gövdesi Aşama 4'te servise taşınacak. Kural: `engine/` ve `net/`
