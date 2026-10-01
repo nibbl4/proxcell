@@ -43,3 +43,6 @@ app.*.map.json
 /android/app/debug
 /android/app/profile
 /android/app/release
+
+# Ev ağının SSID'si — depo açık kaynak, SSID commit edilmiyor (scripts/lib/macnet.sh okuyor)
+/scripts/macnet.conf

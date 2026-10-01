@@ -1,6 +1,7 @@
 package com.nibbl4.proxcell.engine
 
 import android.content.Context
+import android.content.pm.ApplicationInfo
 import android.util.Log
 import com.nibbl4.proxcell.bridge.Channels
 import com.nibbl4.proxcell.bridge.GroupController
@@ -34,6 +35,20 @@ class ProxcellEngine(
     private val p2p = P2pGroupManager(context, ::onP2pState)
 
     private val binder = CellularBinder(context)
+
+    /**
+     * Ölçüm yolu için loopback izni — yalnızca `debuggable` derlemede.
+     *
+     * `adb forward tcp:1080 tcp:1080` ile MacBook, P2P grubuna katılmadan, kendi Wi-Fi'ında
+     * kalarak proxy'yi test edebiliyor (gruba katılmak laptop'u internetsiz bırakıyor, yani
+     * uzun ölçüm pencereleri laptop'taki oturumu kesiyor). Yayın derlemesinde kapalı:
+     * dinleyici wildcard'a bind edildiği için eş filtresi tek geçit olarak kalmalı.
+     *
+     * `BuildConfig` yerine `ApplicationInfo`: Flutter modülünde `buildConfig` özelliğini
+     * açmaya gerek kalmıyor.
+     */
+    private val allowLoopback =
+        (context.applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE) != 0
 
     @Volatile
     private var proxy: BlockingSocksServer? = null
@@ -124,6 +139,8 @@ class ProxcellEngine(
             port = BlockingSocksServer.SOCKS_PORT,
             binder = binder,
             maxConnections = BlockingSocksServer.MAX_CONNECTIONS,
+            idleTimeoutMs = BlockingSocksServer.IDLE_TIMEOUT_MS,
+            allowLoopback = allowLoopback,
             onState = ::onProxyState,
         )
         proxy = next
@@ -138,6 +155,12 @@ class ProxcellEngine(
     private fun onProxyState(next: ProxyState) {
         proxyState = next
         Log.i(TAG, "proxy durumu: $next")
+        // Ölü proxy'yi bırak, yoksa bir daha kurulmuyor: [ensureProxy] aynı adres için
+        // erken dönüyor (`proxy?.boundAddress == address`), yani dinleyici bind edemeyip
+        // Failed'e düştüyse sonraki HER P2P olayı no-op oluyor ve proxy grup yeniden
+        // kurulana kadar kalıcı olarak ölü kalıyordu. Grup ayakta, ekranda hata yazıyor,
+        // kendi kendine düzelmiyor — §7'nin sessiz başarısızlığı.
+        if (next is ProxyState.Failed) proxy = null
         publishCurrent()
     }
 

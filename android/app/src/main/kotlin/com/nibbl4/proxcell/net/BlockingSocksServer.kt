@@ -16,6 +16,7 @@ import java.net.ServerSocket
 import java.net.Socket
 import java.net.SocketTimeoutException
 import java.net.UnknownHostException
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicLong
 import kotlin.math.max
 
@@ -43,6 +44,22 @@ class BlockingSocksServer(
      * ikinci bir kod yolu gerekirdi.
      */
     private val maxConnections: Int,
+    /**
+     * Sessiz bir tünelin kapatılmadan önce beklediği süre. **Parametre**, `maxConnections`
+     * kalıbında: değerin kendisi ölçülecek, sabitle gelen bir tahmin değil.
+     * Varsayılan ve gerekçe: [IDLE_TIMEOUT_MS].
+     */
+    private val idleTimeoutMs: Long,
+    /**
+     * Loopback'ten (`127.0.0.1`) gelen bağlantıya da hizmet verilsin mi.
+     *
+     * Yalnızca `debuggable` derlemelerde açılıyor ([com.nibbl4.proxcell.engine.ProxcellEngine]
+     * `FLAG_DEBUGGABLE`'a bakıyor). Sebebi ölçüm yolu: `adb forward tcp:1080 tcp:1080` ile
+     * MacBook kendi Wi-Fi'ında kalarak proxy'yi USB üzerinden test edebiliyor — gruba
+     * katılmak laptop'u (ve coding oturumunu) internetsiz bırakıyor. Yayın
+     * derlemesinde kapalı: eş filtresi tek geçit olarak kalıyor.
+     */
+    private val allowLoopback: Boolean,
     private val onState: (ProxyState) -> Unit,
 ) {
 
@@ -53,6 +70,15 @@ class BlockingSocksServer(
     private var running = false
 
     private val nextId = AtomicLong(0)
+
+    /**
+     * Açık tüneller, id → röle.
+     *
+     * İki şey için gerekiyor: boşta süpürücüsü ([sweepIdle]) ve [stop]. İkisi de "dışarıdan
+     * kapat" işi, yani röleye erişim şart; bloklayan bir `read()`'i uyandırmanın tek yolu
+     * soketini kapatmak.
+     */
+    private val relays = ConcurrentHashMap<Long, ConnectionRelay>()
 
     /**
      * [boundAddress]'in /24 öneki, ctor'da bir kez.
@@ -86,6 +112,18 @@ class BlockingSocksServer(
         // accept() bloklayan bir çağrı; uyandırmanın tek yolu soketi kapatmak.
         runCatching { server?.close() }
         server = null
+
+        // Dinleyiciyi kapatmak açık tünellere dokunmuyor: her biri kendi thread'inde
+        // bloklayan read()'te duruyor. Eskiden burada kapatılmıyorlardı ve durdurulmuş bir
+        // proxy'nin tünelleri yaşamaya devam ediyordu — `Engine.stop()` yolunda yalnızca
+        // `CellularBinder.stop()`un closeAllUpstream()'i tesadüfen temizliyordu, ama
+        // `ensureProxy()` grup adresi değiştiği için yeniden kurduğunda o yol hiç
+        // çalışmıyor: eski tüneller sızıyordu.
+        val doomed = relays.values.toList()
+        relays.clear()
+        if (doomed.isNotEmpty()) Log.i(TAG, "${doomed.size} tünel kapatılıyor (proxy durduruldu)")
+        doomed.forEach { runCatching { it.abort("proxy durduruldu", idle = false) } }
+
         onState(ProxyState.Stopped)
     }
 
@@ -100,7 +138,11 @@ class BlockingSocksServer(
         }
 
         server = listener
-        Log.i(TAG, "SOCKS5 dinliyor: $boundAddress:$port (tavan $maxConnections)")
+        Log.i(
+            TAG,
+            "SOCKS5 dinliyor: $boundAddress:$port (tavan $maxConnections," +
+                " boşta ${idleTimeoutMs / 1000}s${if (allowLoopback) ", loopback açık" else ""})",
+        )
         onState(ProxyState.Listening(boundAddress, port))
         Thread(::statsLoop, "proxcell-stats").start()
 
@@ -232,7 +274,14 @@ class BlockingSocksServer(
             client.soTimeout = 0
             Log.i(TAG, "[c$id] $peer → ${target.label} açıldı (${binder.interfaceName ?: "?"})")
 
-            ConnectionRelay(id, target.label, client, input, output, socket, counters).run()
+            // Kayıt röleden ÖNCE: süpürücü ve stop() ancak kayıtlı tüneli kapatabiliyor.
+            val relay = ConnectionRelay(id, target.label, client, input, output, socket, counters)
+            relays[id] = relay
+            try {
+                relay.run()
+            } finally {
+                relays.remove(id)
+            }
         } catch (e: Socks5Exception) {
             if (e.rep >= 0) {
                 runCatching { handshake.reply(e.rep) }
@@ -277,6 +326,16 @@ class BlockingSocksServer(
         } catch (e: NoCellularException) {
             throw Socks5Exception(Socks5Handshake.REP_NETWORK_UNREACHABLE, "hücresel ağ yok (DNS)")
         } catch (e: UnknownHostException) {
+            // Ölçüldü (Adım 5): hücresel yeni geldiğinde `network` dolu ama DNS henüz
+            // çalışmıyor — `svc data disable` sonrası sistem 1-3 sn'de yeni PDN kaldırıyor
+            // ve o pencerede her hostname `UnknownHostException` alıyor. "Çözümlenemedi"
+            // demek dürüst ama yanlış teşhis: hedef değil ağ henüz hazır değil.
+            if (binder.readyForMs() < DNS_WARMUP_MS) {
+                throw Socks5Exception(
+                    Socks5Handshake.REP_NETWORK_UNREACHABLE,
+                    "hücresel yeni geldi, DNS henüz hazır değil (${binder.readyForMs()} ms)",
+                )
+            }
             // RFC 1928'de "DNS başarısız" diye bir REP yok; host unreachable en yakını.
             throw Socks5Exception(Socks5Handshake.REP_HOST_UNREACHABLE, "çözümlenemedi: ${target.host}")
         } catch (e: IOException) {
@@ -306,6 +365,10 @@ class BlockingSocksServer(
      * (ölçüldü: sahip `192.168.49.1`, istemci `192.168.49.201`).
      */
     private fun isGroupClient(peer: InetAddress?): Boolean {
+        if (peer == null) return false
+        // Ölçüm yolu (yalnız debuggable): adb forward ile gelen bağlantı telefonun kendi
+        // loopback'inden görünüyor. Dışarıdan erişilemez — adb'si olan biri zaten cihazda.
+        if (allowLoopback && peer.isLoopbackAddress) return true
         val prefix = groupPrefix ?: return false
         if (peer !is Inet4Address) return false
         val a = peer.address
@@ -382,10 +445,15 @@ class BlockingSocksServer(
         while (running) {
             runCatching { Thread.sleep(STATS_INTERVAL_MS) }
             if (!running) break
+            // Süpürme burada, kendi thread'inde değil: 5 sn'lik tik zaten dönüyor ve boşta
+            // tünel için saniye hassasiyeti anlamsız. §7'nin CPU disiplini — uyanan thread
+            // sayısını artırmamak.
+            sweepIdle()
             val line = "[stats] live=${counters.live.get()} peak=${counters.peakLive.get()}" +
                 " relaying=${counters.relaying.get()} total=${counters.total.get()}" +
                 " up=${counters.bytesUp.get()} down=${counters.bytesDown.get()}" +
-                " redCap=${counters.rejectedCap.get()} redForeign=${counters.rejectedForeign.get()}"
+                " redCap=${counters.rejectedCap.get()} redForeign=${counters.rejectedForeign.get()}" +
+                " closedIdle=${counters.closedIdle.get()}"
             if (line != previous) {
                 Log.i(TAG, line)
                 previous = line
@@ -395,8 +463,33 @@ class BlockingSocksServer(
         Log.i(
             TAG,
             "[stats] bitti: peak=${counters.peakLive.get()} total=${counters.total.get()}" +
-                " live=${counters.live.get()} redCap=${counters.rejectedCap.get()}",
+                " live=${counters.live.get()} redCap=${counters.rejectedCap.get()}" +
+                " closedIdle=${counters.closedIdle.get()}",
         )
+    }
+
+    /**
+     * Boşta kalan tünelleri toplar — **Aşama 3 / Adım 0.**
+     *
+     * Ölçülen borç: trafik bittikten 60 sn sonra 20 tünel hâlâ açıktı. Tarayıcı keep-alive
+     * bağlantısını dakikalarca tutuyor ve rölede `soTimeout = 0` (tünelde sessizlik normal,
+     * bir tarafın ölümünü soketin kapanması haber veriyor). Sonuç: tavanın bir kısmı oturum
+     * boyunca dolu ve §7'nin "boşta soket temizliği" kalemi hiç çalışmıyor.
+     *
+     * Yarı kapanmış tüneller de buradan toplanıyor: bir yön FIN alıp `shutdownOutput`
+     * yaptıktan sonra karşı taraf hiç kapatmazsa `remaining` 1'de kalıyor ve tünel süresiz
+     * yaşıyordu — bunu kapatan başka bir şey yok.
+     *
+     * `ConcurrentHashMap.values` zayıf tutarlı: süpürme sırasında eklenen/çıkarılan tünel
+     * sorun değil, bir sonraki tikte görülür.
+     */
+    private fun sweepIdle() {
+        if (relays.isEmpty()) return
+        val now = System.currentTimeMillis()
+        for (relay in relays.values) {
+            val idle = relay.idleMs(now)
+            if (idle >= idleTimeoutMs) relay.abort("boşta ${idle / 1000}s", idle = true)
+        }
     }
 
     companion object {
@@ -442,6 +535,25 @@ class BlockingSocksServer(
         const val MAX_CONNECTIONS = 128
 
         /**
+         * Sessiz bir tünel kaç ms sonra toplanır — **5 dakika.**
+         *
+         * Alt sınırı ölçüm veriyor: trafik bittikten 60 sn sonra 20 tünel hâlâ açıktı
+         * (tarayıcı keep-alive'ı), yani 60 sn'nin altına inmeyen bir eşik bu birikmeyi
+         * toplar. Üst sınırı amaç veriyor: tavanın bir kısmının oturum boyunca dolu
+         * kalmaması ve §7'nin "boşta soket temizliği" kaleminin gerçekten çalışması.
+         *
+         * **Daha agresif olmamasının sebebi:** tünelde sessizlik normaldir. SSH, IMAP IDLE,
+         * websocket dakikalarca tek bayt taşımadan açık durur ve §6 "TCP kullanan her şey
+         * geçer" diyor. 30 sn'lik bir eşik tarayıcıyı hiç rahatsız etmezken SSH oturumunu
+         * sessizce düşürürdü — tam olarak bu projenin önlemeye çalıştığı arıza sınıfı.
+         * Daha kısası ancak ölçümle savunulabilir.
+         *
+         * Not: bu tünel başına boşta zaman aşımı, §7'nin "boşta otomatik kapanma"sı (10-15
+         * dk trafiksizlikte grubu kapatmak) değil — o Aşama 4'ün `IdleShutdownWatcher`'ı.
+         */
+        const val IDLE_TIMEOUT_MS = 300_000L
+
+        /**
          * Tavan reddi için el sıkışma zaman aşımı — normalin ($HANDSHAKE_TIMEOUT_MS ms)
          * beşte biri. Bu thread röle açmayacak; konuşmayan bir istemci için slot tutmanın
          * anlamı yok.
@@ -455,6 +567,12 @@ class BlockingSocksServer(
         private const val ACCEPT_BACKOFF_MS = 100L
 
         private const val STATS_INTERVAL_MS = 5_000L
+
+        /**
+         * Hücresel ağ bu süreden daha yeni geldiyse DNS hatası ağın hazır olmamasına
+         * yazılır. Ölçülen pencere 1-3 sn (netId 123→124 arası 3.4 sn, 124→125 arası 1.2 sn).
+         */
+        private const val DNS_WARMUP_MS = 3_000L
 
         private const val STREAM_BUFFER = 8192
         private const val TAG = "Proxcell"

@@ -64,6 +64,22 @@ class CellularBinder(context: Context) {
 
     val isReady: Boolean get() = network != null
 
+    /** [network]'ün geldiği an. 0 ise ağ yok. */
+    @Volatile
+    private var readySinceMs: Long = 0L
+
+    /**
+     * Hücresel ağ kaç ms önce geldi; ağ yoksa 0.
+     *
+     * Teşhis için: taze bir PDN'de `network` dolu ama DNS henüz çalışmıyor (ölçüldü,
+     * pencere 1-3 sn). Bu değer sayesinde proxy "çözümlenemedi" (`REP 0x04`) yerine
+     * "ağ hazır değil" (`REP 0x03`) diyebiliyor.
+     */
+    fun readyForMs(): Long {
+        val since = readySinceMs
+        return if (since == 0L) 0L else System.currentTimeMillis() - since
+    }
+
     /** `rmnet_data0` gibi. Teşhis için: "internet yok" yerine "hücresel arayüz yok". */
     val interfaceName: String? get() = link?.interfaceName
 
@@ -105,6 +121,7 @@ class CellularBinder(context: Context) {
 
             override fun onAvailable(net: Network) {
                 network = net
+                readySinceMs = System.currentTimeMillis()
                 capabilities = cm.getNetworkCapabilities(net)
                 link = cm.getLinkProperties(net)
                 Log.i(TAG, "hücresel ağ hazır: ${describe()} (netId=$net)")
@@ -123,6 +140,7 @@ class CellularBinder(context: Context) {
                 // Eski bir referansın kaybı ilgilendirmiyor.
                 if (net != network) return
                 network = null
+                readySinceMs = 0L
                 capabilities = null
                 link = null
                 Log.w(TAG, "hücresel ağ kayboldu (netId=$net) — açık soketler kapatılıyor")
@@ -166,6 +184,7 @@ class CellularBinder(context: Context) {
             }
         }
         network = null
+        readySinceMs = 0L
         capabilities = null
         link = null
         closeAllUpstream()

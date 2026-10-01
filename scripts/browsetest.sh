@@ -17,12 +17,16 @@
 # yeniden üretiliyor ve dumpsys vermiyor — ekrandan okunacak:
 #   adb exec-out screencap -p > /tmp/s.png
 #
+# Geri dönüş scripts/lib/macnet.sh'de (trap EXIT + mac_guard bekçisi). Eski sürüm eski
+# SSID'yi `ipconfig getsummary`'den okuyordu; macOS 15 SSID'yi gizlediği için değişkene
+# `<redacted>` yazılıyordu ve geri dönüş sessizce başarısız oluyordu — Mac grupta kalıyor,
+# bu makine internetsiz kalıyordu. Ağ yine de kopuk kalırsa: scripts/netfix.sh
+#
 # Çıktılar: /tmp/proxcell-browse.log (logcat), /tmp/proxcell-browse.samples (örnekler)
 set -u
-
-SSID="DIRECT-px-Proxcell"
 PASS="${1:?parola gerekli — telefon ekranından oku}"
 WINDOW="${2:-240}"
+. "$(dirname "$0")/lib/macnet.sh"
 PROXY="192.168.49.1:1080"
 P="socks5h://$PROXY"
 PKG="com.nibbl4.proxcell"
@@ -52,42 +56,26 @@ if [ "$(sock_count 0A)" -lt 1 ]; then
   exit 1
 fi
 
-ORIG=$(ipconfig getsummary en0 | awk -F' SSID : ' '/ SSID : /{print $2; exit}')
 LOGCAT_PID=""
 SAMPLER_PID=""
 
+# Ölçüm süreçlerini durdur, ağı tek geri dönüş yoluna (lib/macnet.sh) bırak.
 restore() {
   [ -n "$SAMPLER_PID" ] && kill "$SAMPLER_PID" 2>/dev/null
-  # Sistem SOCKS'ı açık bırakmak makineyi internetsiz bırakır.
-  networksetup -setsocksfirewallproxystate Wi-Fi off >/dev/null 2>&1
-  # networksetup -setairportnetwork SSID'yi tercih edilen ağların BAŞINA ekliyor:
-  # silinmezse telefon grubu her açıldığında Mac kendiliğinden ona katılır.
-  networksetup -removepreferredwirelessnetwork en0 "$SSID" >/dev/null 2>&1
-  [ -n "$ORIG" ] && networksetup -setairportnetwork en0 "$ORIG" >/dev/null 2>&1
-  for i in $(seq 1 20); do route -n get default >/dev/null 2>&1 && break; sleep 1; done
+  mac_restore
   [ -n "$LOGCAT_PID" ] && kill "$LOGCAT_PID" 2>/dev/null
 }
 trap restore EXIT
+# Son sigorta: betik SIGKILL'lense bile süre dolunca scripts/netfix.sh koşuyor.
+mac_guard $((WINDOW + 150))
 
 : > "$SAMPLES"
 "$ADB" logcat -c
 "$ADB" logcat -s Proxcell:V > "$LOG" 2>&1 &
 LOGCAT_PID=$!
 
-# Tarama bayatsa "Could not find network" gelir; birkaç deneme yetiyor.
-for try in 1 2 3 4 5; do
-  OUT_NS=$(networksetup -setairportnetwork en0 "$SSID" "$PASS" 2>&1)
-  case "$OUT_NS" in *"Could not find"*) sleep 4; continue;; esac
-  break
-done
-
-for i in $(seq 1 25); do
-  IP=$(ifconfig en0 | awk '/inet 192\.168\.49\./{print $2}')
-  [ -n "${IP:-}" ] && break
-  sleep 1
-done
-echo "mac ip: ${IP:-ALINAMADI}"
-[ -z "${IP:-}" ] && exit 1
+mac_join_group "$PASS" || exit 1
+IP=$(mac_group_ip)
 
 echo "### duman testi (tarayıcı açmadan önce SOCKS yolu ayakta mı)"
 curl -s -x "$P" https://api.ipify.org --max-time 30 -w ' <- hücresel IP\n'
@@ -137,6 +125,7 @@ echo "### boşta bekleme (keep-alive tünelleri kapanıyor mu) — 60s"
 sleep 60
 
 restore
+mac_guard_off
 trap - EXIT
 
 echo

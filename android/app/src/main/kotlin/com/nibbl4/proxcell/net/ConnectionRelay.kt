@@ -51,6 +51,14 @@ class TrafficCounters {
 
     /** Grup alt ağı dışından geldiği için hizmet almadan kapatılan. */
     val rejectedForeign = AtomicLong(0)
+
+    /**
+     * Boşta kaldığı için süpürücünün kapattığı tünel — Aşama 3 / Adım 0'ın ölçüm kalemi.
+     *
+     * Aşama 2'de ölçüldü: trafik bittikten 60 sn sonra 20 tünel hâlâ açıktı, yani tavanın
+     * bir kısmı oturum boyunca doluydu. Bu sayaç o birikmenin toplandığının kanıtı.
+     */
+    val closedIdle = AtomicLong(0)
 }
 
 /**
@@ -81,6 +89,37 @@ class ConnectionRelay(
     private val up = AtomicLong(0)
     private val down = AtomicLong(0)
 
+    /**
+     * Son baytın taşındığı an — boşta süpürücüsünün (`BlockingSocksServer.sweepIdle`) tek
+     * girdisi. İki yön de yazıyor.
+     *
+     * Maliyet: yön başına 16 KiB'de bir `currentTimeMillis` + volatile yazma. Ölçülen tepe
+     * hızda (645 KB/s) saniyede ~40 yazma; röle döngüsünde ölçülebilir bir etkisi yok.
+     */
+    private val lastActivity = AtomicLong(System.currentTimeMillis())
+
+    /** Süpürücü ya da `stop()` kapattıysa true — kapanış log satırını dürüst tutuyor. */
+    @Volatile
+    private var abortReason: String? = null
+
+    fun idleMs(now: Long): Long = now - lastActivity.get()
+
+    /**
+     * Tüneli dışarıdan kapat: boşta kaldığı için ya da proxy durduruluyor diye.
+     *
+     * Soketi kapatmak bloklayan `read()`'i uyandırmanın tek yolu (bu dosyanın her yerinde
+     * geçerli kural); iki pump thread'i `IOException` görüp normal kapanış yolundan çıkıyor
+     * ve sayaçlar tek yerde düşüyor.
+     *
+     * @param idle sayaca boşta kapatma olarak yazılsın mı — `stop()` yolunda hayır.
+     */
+    fun abort(reason: String, idle: Boolean) {
+        abortReason = reason
+        if (idle) counters.closedIdle.incrementAndGet()
+        Log.i(TAG, "[c$id] $label $reason — kapatılıyor")
+        closeBoth()
+    }
+
     /** Çağıran thread'de çalışır; dönerken iki soket de kapalıdır. */
     fun run() {
         val startedAt = System.currentTimeMillis()
@@ -102,7 +141,8 @@ class ConnectionRelay(
         val ms = System.currentTimeMillis() - startedAt
         // Bağlantı başına iki log satırı: açılış ve kapanış. Parça başına loglamak
         // 5 GHz hızlarında kendisi darboğaz olur ve ölçtüğün her şeyi bozar.
-        Log.i(TAG, "[c$id] $label kapandı up=${up.get()} down=${down.get()} ms=$ms")
+        val why = abortReason?.let { " ($it)" } ?: ""
+        Log.i(TAG, "[c$id] $label kapandı up=${up.get()} down=${down.get()} ms=$ms$why")
     }
 
     /**
@@ -136,6 +176,8 @@ class ConnectionRelay(
                 dst.flush()
                 local.addAndGet(n.toLong())
                 global.addAndGet(n.toLong())
+                // Boşta süpürücüsünün saati: bayt taşındıkça ileri gidiyor.
+                lastActivity.set(System.currentTimeMillis())
             }
         } catch (e: IOException) {
             // SocketException("Socket closed") beklenen: diğer yön ya da CellularBinder.onLost

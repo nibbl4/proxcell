@@ -3,9 +3,10 @@
 > Bu dosya "neredeyiz" sorusunun tek cevabı. Mimari ve kararlar için `ARCHITECTURE.md`.
 > Her adım tamamlandığında güncellenir. Kural (ARCHITECTURE.md §11): her oturumda tek aşama.
 
-**Şu an:** **Aşama 2 tamamlandı ve cihazda doğrulandı (01.10).** Tünel çalışıyor, tavan
-ret yolu ateş etti, dört hata yolu geçti, durum arayüze taşındı, geçici prob silindi.
-Sıradaki: **Aşama 3 — proxy'yi ciddileştir.**
+**Şu an:** **Aşama 3 / Adım 0 tamamlandı ve cihazda doğrulandı (01.10 akşam).** Boşta
+tüneller toplanıyor (300 sn, ölçüldü), `stop()` artık tünelleri kapatıyor, ölçüm yolu USB'ye
+taşındı — **MacBook artık test sırasında ağdan düşmüyor.** Sıradaki: **Adım 1, selector
+döngüsü.**
 
 ---
 
@@ -22,16 +23,15 @@ sorunsuz.*
 
 Sıra ölçüme göre dizildi: en çok acıtan borç önce, en riskli yeniden yazım sonra.
 
-- **Adım 0 — Boşta zaman aşımı.** Aşama 2'nin en somut borcu ve **mevcut bloklayan
-  sunucuda yapılabilir** — selector'ı beklemesi gerekmiyor. Ölçüldü: trafik bittikten
-  60 sn sonra **20 tünel hâlâ açık** (tarayıcı keep-alive'ı, rölede `soTimeout = 0`),
-  yani tavanın bir kısmı oturum boyunca sürekli dolu. §7'nin "boşta soket temizliği"
-  kalemi de bu. Önce bunu yapmak, selector'a geçerken ölçülecek bir taban bırakır.
+- [x] **Adım 0 — Boşta zaman aşımı.** ✅ **01.10 akşam, cihazda doğrulandı.** Ölçümler
+  aşağıdaki "Aşama 3" bölümünde. Yanında iki hata düzeltmesi (`stop()` tünelleri
+  kapatmıyordu, ölü proxy yeniden kurulmuyordu) ve ölçüm altyapısı (USB yolu).
 - **Adım 1 — `NioProxyServer.kt` + selector döngüsü.** Aşamanın asıl işi ve en riskli
   parçası. Şu an bağlantı başına 2 thread; 128 tavanda tepe 256+ thread demek (Adım 4a'da
   91 thread ölçüldü, 51 tünelde). `BlockingSocksServer.kt` bu adımda silinir.
-  **Regresyon ölçütü:** `scripts/mactest.sh` + `scripts/browsetest.sh` eskisi gibi geçmeli,
-  tepe thread sayısı düşmeli.
+  **Regresyon ölçütü:** `scripts/usbtest.sh` + `scripts/idletest.sh 60` + `scripts/mactest.sh`
+  eskisi gibi geçmeli, tepe thread sayısı düşmeli. Boşta süpürücüsü selector'da da
+  yaşamalı: röle kaydı (`relays`) ve 5 sn'lik tik selector döngüsüne taşınacak.
 - **Adım 2 — Tampon havuzu (`BufferPool.kt`).** Selector'dan sonra anlamlı; önce yapmak
   neyi optimize ettiğini bilmemek olur (§9'un uyarısı).
 - **Adım 3 — HTTP CONNECT, ikinci portta** (§10 "çift port"). Bayt taşıma kodu hazır,
@@ -41,16 +41,20 @@ Sıra ölçüme göre dizildi: en çok acıtan borç önce, en riskli yeniden ya
   fd'sine public API olmadığı için Aşama 2'de yapılmadı. Şu an eş filtresi koruyor,
   yani **acil değil** — selector zaten `ServerSocketChannel` kullanacağı için fd'ye
   erişim o zaman doğal olarak gelir. Adım 1 ile birleştirilebilir.
+  **Not:** o değişiklikte `allowLoopback` dalı korunmalı, yoksa USB ölçüm yolu ölür.
 
 ### Küçük borçlar (herhangi bir adıma iliştirilebilir)
 
-- **Hostname dalında `REP 0x03` tercihi.** Ölçüldü: hücresel yeni geldiğinde DNS henüz
-  çalışmıyorsa hostname hedefi `REP 0x04` alıyor. Dürüst bir cevap ama `isReady` yeni
-  döndüyse `0x03` daha iyi teşhis.
+- ~~**Hostname dalında `REP 0x03` tercihi.**~~ ✅ Adım 0'da yazıldı: hücresel
+  `readyForMs() < 3000` ise DNS hatası `REP 0x03` oluyor. **Cihazda tetiklenmedi** —
+  pencere 1-3 sn ve deterministik değil; kod yolu okunarak doğrulandı, ölçülmedi.
 - **Firefox hiçbir sayfa açmıyor.** Şüpheli `network.proxy.socks_remote_dns` + DoH.
-  Doğrulanmadı; §6'nın istemci tablosuna aday. Tek `about:config` denemesi yeter.
+  Doğrulanmadı; §6'nın istemci tablosuna aday. **Çözüm istemci ayarı olmayacak** (kullanıcı
+  kuralı): telefonda DNS rölesi gerekiyor, yani ayrı bir tasarım kararı.
 - **`getState`i çağıran yok.** Sayaçlar Kotlin'de servis ediliyor, Dart'ta çağıran yok.
   Canlı gösterim (timer + coalescing) Aşama 5'in kalemi — Aşama 3'te dokunulmayabilir.
+- **Ölü proxy düzeltmesi ölçülmedi.** `Failed` → `proxy = null` (Adım 0) yalnızca bind
+  başarısızlığında ateş ediyor; cihazda üretilemedi, kod okumasıyla kaldı.
 
 ### §10'un hâlâ cevaplanmamış sorusu
 
@@ -64,6 +68,8 @@ test edilmeli — bu, projenin iki hedef istemcisinden henüz hiç denenmemiş o
 
 Ölçüme girmeden önce, bu sırayla. Aşama 2'de her maddeyi **en az bir kez** ihlal ettik.
 
+0. **`scripts/precheck.sh`'i koş** — aşağıdaki 1-4. maddelerin hepsini okuyup rapor eder
+   ve **hiçbir ayarı değiştirmez**; düzeltmesi gereken varsa komutu basar, kararı sana bırakır.
 1. **`adb devices` cihazı gösteriyor mu?** Boşsa kabloyu çıkar-tak, telefondaki USB
    hata ayıklama iznini onayla. (İki oturum bu yüzden yarım kaldı.)
 2. **Hücresel veri gerçekten çalışıyor mu?** `dumpsys connectivity | grep "Active default"`
@@ -88,7 +94,11 @@ Aşama 2'de kaybedilen zamanın **tamamı** bu listede. Hepsi ortam, hiçbiri ko
 | Ping geçiyor + dinleyici `/proc/net/tcp6`'da açık + **logcat tamamen sessiz** | Uygulama arka plana düştü, sistem dondurdu, `accept()` durdu. Sebep launcher ya da **gelen arama** (`incallui`) olabilir | `dumpsys activity activities \| grep topResumedActivity`. **Ağ hata ayıklamasına girme.** Çözüm: `am start -n com.nibbl4.proxcell/.MainActivity` (force-stop **değil** — sayaçları kaybedersin) |
 | Proxy her hedefte `REP 0x04`/zaman aşımı veriyor | Telefonun **kendi** interneti yok | `dumpsys connectivity`'de `validated`. Proxy suçsuzsa mühürlü ve mühürsüz soket aynı hatayı verir |
 | `svc data disable` sonrası hücresel hâlâ çalışıyor | Uygulama `requestNetwork` tuttuğu için sistem **1–3 sn'de yeni PDN kaldırıyor** | Kesinti penceresi saniyeler. Ölçümü `disable`'dan hemen sonra yap, yoksa taze PDN'i ölçersin |
-| Mac'te her şey internetsiz (terminal araçları dahil) | Mac gruba katıldı, grupta upstream yok | Testler **tek betikte**: `scripts/mactest.sh` katıl → ölç → eski ağa dön. İnteraktif test yapma |
+| Mac'te her şey internetsiz (terminal araçları dahil) | Mac gruba katıldı, grupta upstream yok | **Önce `scripts/usbtest.sh` dene** — `adb forward` ile Mac hiç ağdan düşmüyor. Wi-Fi yolu gerekiyorsa tek betikte: `scripts/mactest.sh`. Ağ kopuk kaldıysa: **`scripts/netfix.sh`** |
+| Test bitti ama Mac eski ağına dönmedi, elle bağlanmak gerekiyor | Betik eski SSID'yi `ipconfig getsummary`'den okuyordu; **macOS 15 SSID'yi gizliyor**, değişkene `<redacted>` yazılıyordu ve geri dönüş komutu onunla çağrılıyordu. Hatalar `>/dev/null 2>&1` ile yutulduğu için görünmüyordu | Düzeltildi: SSID `scripts/macnet.conf`'ta yazılı, geri dönüş `scripts/lib/macnet.sh`'de ve hiçbir hatayı yutmuyor. `networksetup -getairportnetwork` de çalışmıyor ("You are not associated") — SSID bu makinede **okunamaz** |
+| Geri dönüş "AG GERI DONDU" diyor ama Mac hâlâ grupta | **P2P grubu da bir varsayılan rota veriyor** (gw `192.168.49.1`), upstream'i olmadığı halde. Yalnız `route -n get default`'a bakan kontrol kanıyor | `mac_at_home`: grup IP'si gitmiş **ve** rota gelmiş olacak. Çift koşul |
+| Hiç bayt taşımamış tünel ~15 sn'de kopuyor | Operatör tarafı: hedef ne olursa olsun aynı (example.com 15.7s, Cloudflare 15.0s, tcpbin 15.3s). PEP'in sıfır bayt akışları toplaması | Boşta ölçümü yaparken tüneli **gerçek bir istekle ısıt** (`scripts/idletest.sh` TLS + GET yapıyor), yoksa kendi süpürücünü hiç test etmezsin |
+| Shell betiği çıplak `wait` ile kilitleniyor | Ayık tutma döngüsü de bir arka plan işi ve hiç bitmiyor | Yalnız ilgili pid'leri bekle (`for pid in $PIDS; do wait "$pid"; done`) |
 | `networksetup` sonrası telefon grubu açılınca Mac kendiliğinden katılıyor | SSID tercih edilen ağların **başına** eklendi | `mactest.sh`'in `trap restore`'u siliyor; betik dışında elle bağlanma |
 | `ps -T \| grep -c proxcell` fazla sayıyor | Süreç satırını da sayıyor (`nibbl4.proxcell`) | `grep -c 'proxcell-'` |
 | `adb shell ss` boş/hatalı | "Cannot open netlink socket: Permission denied" + AF_INET6 wildcard listelenmiyor | `/proc/net/tcp6`: port 1080 = hex `0438`, `st` `0A`=LISTEN, `01`=ESTABLISHED |
@@ -711,7 +721,158 @@ kutuya tamamlanıyor. Sonuçları:
 | **`requestNetwork` start/stop dengesi doğrulandı** | `dumpsys connectivity` olay günlüğünde temiz REGISTER/RELEASE çifti (aynı `id=10356`, Durdur'a basınca bırakıldı). Bırakıldıktan sonra `rmnet0` bir süre ayakta kalıyor — modemin PDN'i oyalaması, sızıntı değil. §7 açısından önemli: boşta hücresel isteği tutulmuyor. Ayrıca istek yetenekleri `INTERNET&NOT_RESTRICTED&TRUSTED&NOT_VPN` olarak görünüyor, yani `Builder()`'ın varsayılanları plandaki gibi |
 | **Hücresel ağ flap'inden kendi kendine iyileşme** | Wi-Fi kapanırken hücresel de düştü: `onLost(netId=121)` → açık soketler kapatıldı → **0.9 s sonra** `onAvailable(netId=123)`, uygulama yeniden başlatılmadan. `onLost`'ta callback'i unregister **etmeme** kararı (plan kuralı 7) doğrulandı. Bu, Adım 5'in 2 numaralı testinin erken ve bedava geçmesi demek |
 
-## Aşama 3 — Proxy'yi ciddileştir  [0/?]
+## Aşama 3 — Proxy'yi ciddileştir  [1/5]
+
+Selector döngüsü, tampon havuzu, çoklu bağlantı, zaman aşımı yönetimi, HTTP CONNECT.
+Başarı ölçütü: *normal gezinme akıcı, birden fazla sekme sorunsuz.*
+
+- [x] **Adım 0** — Boşta zaman aşımı + ölçüm yolunun USB'ye taşınması
+      · **doğrulandı: test device ↔ MacBook / 01.10 akşam**
+      · `net/ConnectionRelay.kt` (boşta takibi + `abort`), `net/BlockingSocksServer.kt`
+        (röle kaydı, süpürücü, `stop()` düzeltmesi, loopback izni),
+        `net/CellularBinder.kt` (`readyForMs`), `engine/ProxcellEngine.kt` (iki düzeltme)
+      · Yeni betikler: `usbtest.sh`, `idletest.sh`, `netfix.sh`, `precheck.sh`,
+        `lib/macnet.sh`; `mactest.sh` ve `browsetest.sh` ortak kütüphaneye bağlandı
+- [ ] **Adım 1** — Selector döngüsü (`NioProxyServer.kt`) + belirli adrese bind
+- [ ] **Adım 2** — Tampon havuzu (`BufferPool.kt`)
+- [ ] **Adım 3** — HTTP CONNECT, ikinci portta → ardından Windows dizüstü testi
+- [ ] **Adım 4** — (Adım 1'e iliştirilebilir) wildcard bind'den dönüş
+
+### Adım 0 ölçümü — boşta tünel toplama (01.10, test device)
+
+Ölçüm **USB üzerinden** (`adb forward`) koşuldu: MacBook kendi Wi-Fi'ında kaldığı için
+pencere dakikalarca sürebildi. Gruba katılarak ölçmek 6 dakikalık bir kopma demekti.
+
+| Ölçüm | 30 sn'lik eşik | 300 sn'lik eşik (üretim) |
+| --- | --- | --- |
+| Toplanan tünel | **4/4** | **3/3** |
+| Toplanma anı (telefon tarafı `boşta Ns`) | 30 / 31 / 33 / 33 sn | 300 / 301 / 303 sn |
+| Erken toplama | **yok** | **yok** |
+| `closedIdle` sayacı | 4 | 3 |
+| Başka sebeple kapanan | 0 | 0 |
+| Fan-out sonrası `live` | 0 | 0 |
+
+Granülasyon 5 sn: süpürme `statsLoop`'un mevcut tikinde koşuyor, yeni thread yok. Yani
+"eşik + 0-5 sn" beklenen davranış, sapma değil.
+
+**Erken toplama olmaması ölçümün asıl kalemi.** Boşta zaman aşımının riski tarayıcıyı
+rahatsız etmek değil, sessiz ama canlı bir oturumu (SSH, IMAP IDLE) kesmek; 300 sn'lik
+eşikte hiçbir tünel 300 sn dolmadan kapanmadı.
+
+#### Beklenmedik: hiç bayt taşımamış tünel ~15 sn'de kopuyor
+
+İlk ölçüm turu geçersiz çıktı: 5 sessiz tünelin hepsi **15.7 sn**'de kapandı ve
+`closedIdle=0` idi — yani kapatan biz değildik. Hedef değiştirince de değişmedi:
+
+| Hedef | Sıfır baytlı tünelin ömrü |
+| --- | --- |
+| example.com:443 | 15.7 sn |
+| one.one.one.one:443 | 15.0 sn |
+| tcpbin.com:4242 | 15.3 sn |
+| github.com:22 (banner gönderiyor) | 24.1 sn |
+| smtp.gmail.com:25 | 0.2 sn (operatör engeli) |
+
+Hedeften bağımsız ~15 sn, operatör tarafını işaret ediyor — Adım 3'te bulunan PEP'in
+sıfır baytlı akışları toplaması. **Sonuç ölçüm yöntemine ait:** boşta testinde tünel
+gerçek bir istekle ısıtılmalı. `scripts/idletest.sh` artık TLS + GET koşup gövdeyi
+boşaltıyor, sonra susuyor — tarayıcı keep-alive'ının birebir taklidi. Isıtılmış tünel
+example.com'da 5 dakika boyunca ayakta kaldı, yani süpürücüyü gerçekten test etti.
+
+### Adım 0 — `stop()` düzeltmesi (01.10, cihazda)
+
+3 ısıtılmış tünel açıkken Durdur'a basıldı:
+
+```
+3 tünel kapatılıyor (proxy durduruldu)
+[c35] example.com:443 proxy durduruldu — kapatılıyor     (×3)
+[c35] … kapandı up=1679 down=6608 ms=13766 (proxy durduruldu)
+[stats] bitti: peak=13 total=36 live=0 redCap=0 closedIdle=3
+```
+
+İstemci tarafı üç tünelde de **aynı saniyede** EOF gördü. Eskiden `stop()` yalnızca
+dinleyiciyi kapatıyordu; tüneller kendi thread'lerinde bloklayan `read()`'te yaşamaya
+devam ediyordu. `Engine.stop()` yolunda `CellularBinder.closeAllUpstream()` tesadüfen
+temizliyordu ama `ensureProxy()` grup adresi değişince yeniden kurduğunda o yol hiç
+çalışmıyor — eski tüneller sızıyordu.
+
+### Adım 0 — ölçüm yolu: USB (`adb forward`)
+
+**Problem:** MacBook Proxcell grubuna katıldığı an bu makineden çıkan her şey kesiliyor,
+the coding assistant oturumu dahil; uzun ölçüm pencereleri oturumu kesiyordu.
+
+**Çözüm:** fonksiyonel testlerin gruba katılmaya ihtiyacı yok. `adb forward tcp:1080
+tcp:1080` ile Mac'in `127.0.0.1:1080`'i USB üzerinden telefonun dinleyicisine bağlanıyor;
+SOCKS el sıkışması, hücresel mühürleme, röle, tavan ve zaman aşımı **aynı kod yolu**.
+Ölçmediği tek şey Wi-Fi Direct L2/L3 yolu — onun için kısa `mactest.sh` turu var.
+
+Tek gereken: eş filtresinin loopback'e geçit vermesi. `allowLoopback` yalnızca
+`debuggable` derlemede açık (`ApplicationInfo.FLAG_DEBUGGABLE`), yayında kapalı.
+
+| Doğrulanan | Sonuç |
+| --- | --- |
+| USB duman testi | HTTP 200 / HTTPS 200 / çıkış IP'si `198.51.100.203` (hücresel) |
+| USB paralel tur | 12/12 `200`, hata yok |
+| **Mac ağ durumu** | **Hiç değişmedi** — oturum boyunca `gw 192.168.1.1` |
+| Wi-Fi yolu (`mactest.sh`) | Mac `192.168.49.201`, HTTP 200 / HTTPS 200 / çıkış IP'si `203.0.113.9` |
+| Wi-Fi sonrası geri dönüş | **Otomatik** — üç turda da `AG GERI DONDU (gw=192.168.1.1)`, elle bağlanma yok |
+| `netfix.sh` idempotans | Ağ normalken koşuldu: "zaten ev ağındaydı", zarar yok |
+
+#### Geri dönüşün neden bozuk olduğu — kök sebep
+
+`mactest.sh` eski ağa dönmek için SSID'yi `ipconfig getsummary en0`'dan okuyordu.
+**macOS 15 SSID'yi terminalden gizliyor:**
+
+```
+ipconfig getsummary en0 | grep SSID   →   SSID : <redacted>
+networksetup -getairportnetwork en0   →   "You are not associated with an AirPort network."
+```
+
+Yani değişkene `<redacted>` dizesinin kendisi yazılıyor ve geri dönüş
+`networksetup -setairportnetwork en0 "<redacted>"` çağırıyordu. Üstüne her komutun çıktısı
+`>/dev/null 2>&1` ile yutulduğu için **hata hiç görünmüyordu**: Mac grupta kalıyor,
+kullanıcı Wi-Fi'ı elle bağlıyordu.
+
+Düzeltme `scripts/lib/macnet.sh`'de, üç bağımsız yol + iki sigorta:
+
+1. Grup SSID'si tercih edilen ağlardan silinir (silinmezse Mac gruba kendiliğinden katılıyor)
+2. macOS'un kendiliğinden katılması beklenir — **ölçüldü: asıl çalışan yol bu**
+3. Olmazsa açık katılma (bu makinede `Error: -3900` ile başarısız, artık görünür)
+4. Olmazsa Wi-Fi radyosu kapat/aç — SSID bilgisi hiç gerekmeyen yol
+
+Sigortalar: `trap EXIT` + `mac_guard` (kopmuş bekçi süreç, betik SIGKILL'lense bile süre
+dolunca `netfix.sh` koşuyor). Ayrıca `mac_at_home` çift koşul istiyor: **grup IP'si gitmiş
+ve rota gelmiş**. Tek koşul yetmiyordu — P2P grubu da varsayılan rota veriyor
+(gw `192.168.49.1`) ve kontrol "döndüm" diyordu.
+
+### Adım 0 — yazılan kod
+
+| Dosya | Değişiklik |
+| --- | --- |
+| `net/ConnectionRelay.kt` | `lastActivity` (her başarılı `read()`'te), `idleMs()`, `abort(reason, idle)`, `TrafficCounters.closedIdle`; kapanış satırı sebebi yazıyor |
+| `net/BlockingSocksServer.kt` | `relays` kaydı, `sweepIdle()` (statsLoop'un tikinde), `idleTimeoutMs` + `allowLoopback` parametreleri, `stop()` tünelleri kapatıyor, `IDLE_TIMEOUT_MS = 300_000` |
+| `net/CellularBinder.kt` | `readySinceMs` / `readyForMs()` |
+| `engine/ProxcellEngine.kt` | `allowLoopback` (FLAG_DEBUGGABLE), idle parametresi, **`Failed` → `proxy = null`** |
+
+**`IDLE_TIMEOUT_MS = 300_000` gerekçesi.** Alt sınır ölçümden: trafik bittikten 60 sn
+sonra 20 tünel hâlâ açıktı. Üst sınır amaçtan: tavanın bir kısmı oturum boyunca dolu
+kalmasın. Daha agresif olmamasının sebebi SSH/IMAP: tünelde sessizlik normaldir ve §6
+"TCP kullanan her şey geçer" diyor. Bu, §7'nin "boşta otomatik kapanma"sı (10-15 dk
+trafiksizlikte **grubu** kapatmak) değil — o Aşama 4'ün `IdleShutdownWatcher`'ı.
+
+**Yan kazanç:** yarı kapanmış tüneller de toplanıyor. Bir yön FIN alıp `shutdownOutput`
+yaptıktan sonra karşı taraf hiç kapatmazsa `remaining` 1'de kalıyordu ve tünel süresiz
+yaşıyordu; bunu kapatan başka bir şey yoktu.
+
+### Adım 0 — bu oturumun ortam arızası
+
+Üçüncü kez aynı sınıf: **telefon ekranı kapanınca sistem uygulamayı donduruyor**, `accept()`
+duruyor, logcat tamamen sessiz kalıyor. İki ölçüm turu bu yüzden boşa gitti. Çözüm, hiçbir
+sistem ayarı değiştirmeden: ölçüm betikleri pencere boyunca 15 sn'de bir `KEYCODE_WAKEUP`
+gönderiyor (kullanıcı etkinliği sayılıyor, zaman aşımını sıfırlıyor). `screen_off_timeout`
+veya "stay awake" **değiştirilmedi** — `precheck.sh` de hiçbir şeyi değiştirmiyor, yalnız
+rapor ediyor. Kalıcı çözüm Aşama 4'ün ön plan servisi.
+
+
 ## Aşama 4 — Servise taşı  [0/?]
 ## Aşama 5 — Arayüz  [0/?]
 
@@ -737,6 +898,23 @@ kutuya tamamlanıyor. Sonuçları:
   öneriyor ve android-37 platformu kurulu değil. İzin native tarafa alındı
   (`permission/NearbyWifiPermission.kt` + köprüde 3 metot), UI Flutter'da kaldı.
   **Sonuç: Flutter tarafı sıfır bağımlılık.** |
+
+## Betikler
+
+Hepsi `scripts/` altında. **Varsayılan yol USB'dir**: Mac ağdan düşmez, oturum kopmaz.
+
+| Betik | Ne yapar | Mac ağdan düşer mi |
+| --- | --- | --- |
+| `precheck.sh` | Oturum öncesi ortam kontrolü — **salt okunur, hiçbir ayarı değiştirmez** | hayır |
+| `usbtest.sh` | `adb forward` ile duman testi + paralel tur; argüman verilirse kendi komutların (`$P`) | **hayır** |
+| `idletest.sh <sn> [tünel]` | Isıtılmış sessiz tüneller açıp boşta toplanmayı ölçer | **hayır** |
+| `mactest.sh <parola>` | Gerçek Wi-Fi yolu, kısa (~60-90 sn), katıl → ölç → dön | evet, kısa |
+| `browsetest.sh <parola> [sn]` | İnsan gezinmesi penceresi + telefon tarafı örnekleme | evet, pencere boyunca |
+| `netfix.sh` | **Ağ kopuk kaldıysa bu.** İdempotent, her an koşulabilir | geri getirir |
+| `lib/macnet.sh` | Ortak Mac ağ yardımcıları (katıl / geri dön / bekçi) — `source` edilir | — |
+
+`macnet.conf` ev ağının SSID'sini tutuyor ve **gitignore'da** (depo açık kaynak). Örnek:
+`macnet.conf.example`. SSID yazılı olmak zorunda — macOS 15 terminalden okutmuyor.
 
 ## Ortam
 
