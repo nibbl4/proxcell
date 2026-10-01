@@ -67,6 +67,12 @@ _(yok)_
 
 ### MacBook test notları (Aşama 2'de öğrenildi)
 
+> **Test koşucusu depoda: [scripts/mactest.sh](scripts/mactest.sh).**
+> `scripts/mactest.sh <parola>` duman testini koşar (HTTP + HTTPS + çıkış IP'si),
+> `scripts/mactest.sh <parola> 'komutlar'` kendi komutlarını koşar — ikisi de
+> katıl → ölç → eski ağa dön kalıbında, `$P` değişkeni `socks5h://192.168.49.1:1080`.
+> Parola her `start()`'ta değişiyor, telefon ekranından okunacak.
+
 - **`networksetup -setairportnetwork` SSID'yi tercih edilen ağlar listesinin başına
   ekliyor.** Sonuç: telefonun grubu açıkken Mac kendiliğinden ona katılıp internetini
   kaybediyor — Spotify dahil her şey kopuyor. Test bitince
@@ -87,7 +93,8 @@ _(yok)_
 
 - Ekran kapalıyken `adb exec-out screencap` siyah gelir; önce
   `adb shell input keyevent KEYCODE_WAKEUP`, ardından kaydırarak kilit açılıyor (PIN yok).
-- Buton koordinatları (1080x2340): Başlat `539 2048`, Durdur `539 2204`.
+- Buton koordinatları (1080x2340): **Başlat ve Durdur aynı yerde — `540 2174`.**
+  (Eski not `539 2048` / `539 2204` diyordu; 01.10'da ölçüldü, tek koordinat yetiyor.)
 - Ekran zaman aşımı test için 30000 → 600000 ms yapıldı. **Test bitince geri alınacak:**
   `adb shell settings put system screen_off_timeout 30000`
 - Gözlem: uygulama arka plana düşünce (Ayarlar öne geldi) grup ayakta kaldı.
@@ -149,7 +156,14 @@ Aşama 1'den devralınan zemin:
       · **`curl -x socks5h://192.168.49.1:1080 https://api.ipify.org` → `203.0.113.62`**
         — Adım 1'de mühürlü soketin ölçülen hücresel public IP'sinin aynısı. Proje tek satırda
       · Sürpriz: operatör her TCP SYN'i cevaplıyor — aşağıdaki PEP bulgusu
-- [ ] **Adım 4** — Accept döngüsü, tarayıcıda sayfa
+- [ ] **Adım 4** — Bağlantı tavanı, tarayıcıda sayfa
+      · Accept döngüsü ve bağlantı başına thread **Adım 3'te geldi**; kalan iş tavan +
+        sayaçların kullanılması + tarayıcı doğrulaması
+      · **Açık soru:** plan tavanı 64 koyuyor ("bir sayfa ~50 soket"). Adım 2b ölçümü
+        bu tahmini aşıyor: macOS sistem SOCKS'ı açıkken **12 saniyede 54 bağlantı**
+        geldi ve bunların çoğu Safari değil arka plan uygulamalarıydı (iCloud, Spotify,
+        OCSP). Tavan tarayıcıyla birlikte arka planı da karşılamalı — 64 ölçülmeden
+        kabul edilmemeli
 - [ ] **Adım 5** — Hata yolları (uçak modu, yeniden başlatma, blackhole)
 - [ ] **Adım 6** — Durumu arayüze taşı, probu sil, ölçümleri yaz
 
