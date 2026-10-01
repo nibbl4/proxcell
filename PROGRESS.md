@@ -91,7 +91,8 @@ Aşama 1'den devralınan zemin:
 
 | Soru | Karar |
 | --- | --- |
-| SOCKS5 portu | **1080** — IANA SOCKS portu. §10'un "NetShare hangi portu kullanıyor" sorusu **kapandı**: istemci ayarını biz giriyoruz, uyumluluk aranmıyor. HTTP CONNECT Aşama 3'te ikinci porta gider |
+| SOCKS5 portu | **1080** — IANA SOCKS portu. HTTP CONNECT Aşama 3'te ikinci porta gider |
+| §10 soru 1: NetShare ne kullanıyor | **Cevaplandı** (MacBook'un ayarlarından okundu): **HTTP proxy, `192.168.49.1:8282`**, üstüne bir PAC dosyası. SOCKS yok. Uyumluluk gerekmiyor — istemci ayarını biz giriyoruz — ama §10 soru 2'yi (PAC gerekli mi) destekliyor: NetShare de PAC yoluna gitmiş |
 | Aşama 2'de arayüz | Sadece proxy kartı (adres + port + hücresel hazır mı). Canlı sayaç yok — bayt sayaçları `getState` ile çekilir (§7 "seyrek arayüz güncellemesi") |
 | İlk adım | İzole hücresel prob — §4.4 proxy kodundan **önce** ve ondan bağımsız ölçüldü |
 
