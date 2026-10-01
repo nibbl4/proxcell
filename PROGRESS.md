@@ -63,6 +63,24 @@ _(yok)_
 
 _(yok)_
 
+### MacBook test notları (Aşama 2'de öğrenildi)
+
+- **`networksetup -setairportnetwork` SSID'yi tercih edilen ağlar listesinin başına
+  ekliyor.** Sonuç: telefonun grubu açıkken Mac kendiliğinden ona katılıp internetini
+  kaybediyor — Spotify dahil her şey kopuyor. Test bitince
+  `networksetup -removepreferredwirelessnetwork en0 "DIRECT-px-Proxcell"` ile temizlenmeli.
+- **Mac gruba bağlıyken bu makineden çıkan her şey internetsiz kalıyor** (the coding assistant
+  oturumu dahil). Laptop testleri tek betikte yapılıyor: katıl → ölç → `home-wifi`'e dön.
+  Betik `porttest.sh` kalıbında, parolayı parametre alıyor.
+- **Grup her `start()`'ta yeni parola üretiyor**, `dumpsys wifip2p` parolayı vermiyor
+  (`<empty>`) — ekran görüntüsünden okunuyor.
+- **NetShare'den kalan `com.nibbl4.netshare-proxy` LaunchAgent'ı devre dışı bırakıldı**
+  (01.10). 30 sn'de bir koşup macOS'un PAC dosyasını yeniden yazıyordu ve SSID kalıbı
+  (`DIRECT-NS-*`) büyük/küçük harfe duyarlı olduğu için Aşama 1'in `DIRECT-ns-NetShare`
+  SSID'sini yakalayamıyordu: hotspot'tayken PAC'i `DIRECT` yazıyor, yani internet yokken
+  proxy'siz bırakıyordu. macOS proxy ayarları da temizlendi (`ProxyAutoConfigEnable: 0`).
+  Plist silinmedi: `~/.config/netshare/disabled-backup/`.
+
 ### Cihaz notları
 
 - Ekran kapalıyken `adb exec-out screencap` siyah gelir; önce
