@@ -107,6 +107,12 @@ while :; do
 done &
 SAMPLER_PID=$!
 
+# Betiğin stdout'u sıklıkla boruya gidiyor ve pencere sessizce açılıyor. Sesli uyarı
+# tek güvenilir sinyal: kullanıcının ekrana bakıyor olması gerekmiyor.
+cue() { command -v say >/dev/null 2>&1 && say -r 200 "$1" >/dev/null 2>&1 & }
+
+cue "Pencere açıldı. Şimdi gezinmeye başla."
+printf '\a'
 echo
 echo "### PENCERE AÇIK — $WINDOW saniye"
 echo "    1) Safari: birkaç sekme, ağır bir site, bir video"
@@ -115,10 +121,15 @@ echo "    Pencere kapanınca ağ eski haline dönecek, dokunmaya gerek yok."
 LEFT="$WINDOW"
 while [ "$LEFT" -gt 0 ]; do
   echo "    kalan ${LEFT}s"
+  case "$LEFT" in
+    "$((WINDOW / 2))") cue "Yarısı bitti. Chrome'a geç." ;;
+    60) cue "Son bir dakika." ;;
+  esac
   STEP=$(( LEFT > 15 ? 15 : LEFT ))
   sleep "$STEP"
   LEFT=$(( LEFT - STEP ))
 done
+cue "Gezinme bitti. Ellerini çek, ağ geri dönüyor."
 
 # Trafik bittikten sonra bir tur daha: keep-alive tünelleri kapanıyor mu, live sıfıra
 # dönüyor mu? Dönmüyorsa boşta tünel birikiyor — Aşama 3'ün boşta zaman aşımı maddesi.

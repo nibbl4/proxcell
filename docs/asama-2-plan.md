@@ -447,9 +447,15 @@ Kapanış satırı `up=` / `down=` / `ms=` taşır.
 
 ---
 
-### Adım 4 — Accept döngüsü, tarayıcı
+### Adım 4 — Accept döngüsü, tarayıcı  ✅ ölçüldü (01.10)
 
-Accept döngüsü + 64 bağlantı tavanı + sayaçlar.
+> **Tavan sayısı ölçümle değişti: 64 değil 128.** Plan 64 diyordu ("bir sayfa ~50 soket");
+> ölçüm tarayıcı hiç açılmadan, yalnız arka plan uygulamalarıyla **46 eşzamanlı** bağlantı
+> gösterdi, Safari + Chrome + YouTube ile tepe **51** oldu. 51 × 2 → 128. Ayrıca boşta
+> 60 sn sonra 20 tünel hâlâ açık (tarayıcı keep-alive'ı), yani tavanın bir kısmı sürekli
+> dolu — boşta zaman aşımı Aşama 3'e yazıldı. Bütün sayılar PROGRESS.md'de.
+
+Accept döngüsü + bağlantı tavanı + sayaçlar.
 
 §9'un "tek bağlantı"sı havuz ve selector yok demek, literal tek soket demek değil: bir
 sayfa ~50 bağlantı, yani "laptop'ta bir sayfa açılıyor" ölçütü döngüyü **zorunlu** kılıyor.

@@ -420,14 +420,26 @@ class BlockingSocksServer(
         private const val CONNECT_TIMEOUT_MS = 10_000
 
         /**
-         * **Ölçüm turunun (4a) tavanı, üretim değeri değil.**
+         * Eşzamanlı bağlantı tavanı — **ölçülen tepeden türetildi, tahminden değil.**
          *
          * Plan 64 öneriyordu ("bir sayfa ~50 soket") ama o sayı *12 saniyeye yayılmış
-         * toplam* bir ölçümden türetilmişti; tavanın umursadığı şey eşzamanlı sayı.
-         * Buradaki 256 ateş etmemek için seçildi: önce [TrafficCounters.peakLive] gerçek
-         * tepeyi söylesin, tavan 4b'de ondan türetilsin.
+         * toplam* bir ölçümden geliyordu; tavanın umursadığı şey eşzamanlı sayı. Adım 4a
+         * ateş etmeyen bir tavanla (256) gerçek tepeyi ölçtü: MacBook'ta sistem SOCKS'ı
+         * açık, Safari + Chrome + YouTube + arka plan uygulamaları → **tepe 51 eşzamanlı**
+         * (189 bağlantı, 15 MB). Yalnız arka plan gürültüsü bile 46'ya çıkıyordu, yani 64
+         * bir sayfalık pay bırakmazdı.
+         *
+         * 51 × 2 = 102, ikinin kuvvetine yuvarlanınca 128. Çarpan keyfi değil: ölçüm tek
+         * bir gezinme profili ve tek laptop; ikinci bir istemci ya da daha ağır bir site
+         * tepeyi ikiye katlayabilir. Tavan **istemciyi bozmamak** için var, trafiği
+         * şekillendirmek için değil.
+         *
+         * Ayrıca ölçüldü: boşta 60 saniye sonra ~20 tünel hâlâ açık kalıyor (tarayıcı
+         * keep-alive'ı). Yani tavanın bir kısmı oturum boyunca sürekli dolu. Boşta zaman
+         * aşımı Aşama 3'ün kalemi (§9); Adım 4'ün cevabı tavanı birikmeyi karşılayacak
+         * kadar yüksek koymak.
          */
-        const val MAX_CONNECTIONS = 256
+        const val MAX_CONNECTIONS = 128
 
         /**
          * Tavan reddi için el sıkışma zaman aşımı — normalin ($HANDSHAKE_TIMEOUT_MS ms)

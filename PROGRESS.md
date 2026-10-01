@@ -3,10 +3,10 @@
 > Bu dosya "neredeyiz" sorusunun tek cevabı. Mimari ve kararlar için `ARCHITECTURE.md`.
 > Her adım tamamlandığında güncellenir. Kural (ARCHITECTURE.md §11): her oturumda tek aşama.
 
-**Şu an:** Aşama 2 — en basit proxy. Adım 0–3 tamamlandı. **Tünel çalışıyor:** laptop'ta
-sayfa açılıyor ve çıkış IP'si telefonun hücresel IP'si. Adım 4'ün **kodu yazıldı ve
-sayaç/tavan tarafı cihazda doğrulandı; tarayıcı ölçümü hücresel veri arızası yüzünden
-bekliyor** — ayrıntı aşağıda.
+**Şu an:** Aşama 2 — en basit proxy. Adım 0–3 tamamlandı. **Adım 4'ün ölçümü alındı:**
+Safari'de ve Chrome'da sayfa açılıyor, tepe eşzamanlı bağlantı **51**, tavan ölçümden
+**128** olarak sabitlendi. Kalan tek iş: tavanın ret yolunun (`REP 0x01`) kasten
+tetiklenerek doğrulanması.
 
 ---
 
@@ -167,7 +167,7 @@ Aşama 1'den devralınan zemin:
       · **`curl -x socks5h://192.168.49.1:1080 https://api.ipify.org` → `203.0.113.62`**
         — Adım 1'de mühürlü soketin ölçülen hücresel public IP'sinin aynısı. Proje tek satırda
       · Sürpriz: operatör her TCP SYN'i cevaplıyor — aşağıdaki PEP bulgusu
-- [~] **Adım 4** — Bağlantı tavanı, tarayıcıda sayfa · **4a kodu yazıldı, ölçüm bekliyor**
+- [~] **Adım 4** — Bağlantı tavanı, tarayıcıda sayfa · **ölçüldü, ret yolu doğrulanmadı**
       · Accept döngüsü ve bağlantı başına thread **Adım 3'te geldi**; kalan iş tavan +
         sayaçların kullanılması + tarayıcı doğrulaması
       · **Açık soru:** plan tavanı 64 koyuyor ("bir sayfa ~50 soket"). Adım 2b ölçümü
@@ -182,6 +182,80 @@ Aşama 1'den devralınan zemin:
         görülürse **boşta zaman aşımı Aşama 3'e** yazılır, Adım 4 ölçüm adımı olarak kalır
 - [ ] **Adım 5** — Hata yolları (uçak modu, yeniden başlatma, blackhole)
 - [ ] **Adım 6** — Durumu arayüze taşı, probu sil, ölçümleri yaz
+
+### Adım 4 ölçümü — tarayıcı penceresi (01.10, test device ↔ MacBook)
+
+`scripts/browsetest.sh` ile: Mac gruba katıldı, sistem SOCKS'ı açıldı, 180 saniye insan
+gezinmesi (Safari → Chrome, YouTube dahil), ardından 60 saniye boşta bekleme.
+
+| Ölçüm | Değer |
+| --- | --- |
+| **Tepe eşzamanlı bağlantı (`peakLive`)** | **51** — tavanın kaynağı |
+| Yalnız arka plan gürültüsü (gezinmesiz ilk koşu) | **46** — tarayıcı hiç açılmadan |
+| Toplam bağlantı / bu penceredeki tünel | 189 / 105 açıldı, **105 kapandı** |
+| Hata, ret, REP kodu | **sıfır** — `redCap=0 redForeign=0`, tek hata satırı yok |
+| Taşınan veri | ↓ 15.0 MB / ↑ 1.17 MB |
+| Tepe thread sayısı | 91 (tünel başına 2 + accept + stats) |
+| OS tarafı soket sayımı (`/proc/net/tcp6`) | tepe 43 ↔ uygulamanın `peak=46`'sı; fark 5 sn'lik örnekleme aralığı |
+| Boşta 60 sn sonra `live` | **20** — sıfıra dönmüyor |
+| Eşzamanlılık eğrisi | 20 → 46 tırmanış, boşta 20–22'ye oturuyor |
+
+**Tavan kararı: 128.** 51 × 2 = 102, ikinin kuvvetine yuvarlandı. Planın 64'ü **ölçümle
+çürüdü**: tarayıcı hiç açılmadan, yalnız arka plan uygulamaları 46 eşzamanlı bağlantı
+tutuyor — 64 bir sayfaya pay bırakmazdı. §10 soru "64 ölçülmeden kabul edilmemeli"
+**kapandı**.
+
+**Keep-alive birikmesi doğrulandı.** Trafik bittikten 60 saniye sonra 20 tünel hâlâ açık;
+tarayıcı bağlantıyı dakikalarca tutuyor ve rölede `soTimeout = 0`. Yani tavanın bir kısmı
+oturum boyunca sürekli dolu. **Boşta zaman aşımı Aşama 3'e yazıldı** (§9 zaman aşımı
+yönetimini zaten oraya koyuyor); Adım 4'ün cevabı tavanı birikmeyi karşılayacak kadar
+yüksek tutmak.
+
+#### İstemci tarafı gözlemleri
+
+| İstemci | Sonuç |
+| --- | --- |
+| Safari | Sayfa açılıyor — **§9'un başarı ölçütü karşılandı** |
+| Chrome | Açılıyor; QUIC'i kapatmak **gerekmedi** |
+| **Firefox** | **Hiçbir sayfa açılmadı.** Şüpheli `network.proxy.socks_remote_dns` ve Firefox'un kendi DoH'u: grupta DNS yok, yerel çözümleme yapan istemci tek SOCKS baytı gitmeden ölüyor. §6 tablosuna aday; doğrulanmadı |
+
+#### Hız: radyoya bağlı, proxy'ye değil
+
+Gezinme "çok yavaş" hissettirdi. Kısa tünellerde ölçülen hız **108–119 KB/s**, oysa Adım 3
+sabah aynı kod yoluyla **645 KB/s** ölçmüştü. Aradaki fark telefonun radyosunda:
+
+| | Adım 3 (sabah) | Adım 4 (akşam) |
+| --- | --- | --- |
+| Radyo | 5G | LTE |
+| Sinyal | — | `rsrp=-108 rsrq=-13 rssnr=2` — LTE'nin kenarı |
+| Ölçülen hız | 645 KB/s | 108–119 KB/s |
+
+Proxy kod yolu değişmedi ve bu pencerede tek bir hata üretmedi. **Doğrulanmadı:** aynı anda
+telefonun kendi hücresel hızı ölçülmedi (cihazda `curl` yok), yani radyo açıklaması güçlü
+ama kontrollü bir karşılaştırmaya dayanmıyor.
+
+### Bulgu: uygulama arka plana düşünce `accept()` donuyor
+
+Bu oturumda yarım saat yiyen hata. Belirtiler yanıltıcıydı:
+
+- Mac gruba katılıyor, IP alıyor, **ping 3/3 geçiyor** — L3 sağlam
+- `nc 192.168.49.1 1080` **TCP seviyesinde zaman aşımına uğruyor**
+- Telefonda dinleyici `/proc/net/tcp6`'da `st=0A` ile duruyor, uygulama süreci canlı,
+  `proxcell-accept` thread'i `ps -T`'de görünüyor, çökme yok
+- Logcat'te **tek satır yok** — bağlantı `accept()`'e hiç ulaşmıyor
+- Daha önce kurulmuş bir bağlantı `st=08` (CLOSE_WAIT) ile kuyrukta donup kalıyor
+
+Sebep: `dumpsys activity activities` → ön plandaki uygulama **launcher**. Proxcell arka
+plana düşmüş, sistem dondurmuş, accept döngüsü durmuş. Kuyruk dolunca sonraki SYN'ler
+sessizce düşürülüyor — bu yüzden *yeni* bağlantılar hiç soket durumu bile üretmiyor.
+
+Uygulama öne getirilir getirilmez accept canlandı: kuyrukta 16 dakikadır bekleyen bağlantı
+`[c1]` olarak işlendi, yenisi normal servis aldı.
+
+**Aşama 2 hatası değil, Aşama 2'nin sınırı** — ön plan servisi Aşama 4'ün konusu
+(ARCHITECTURE.md §7). Ama imzası not edilmeye değer: *ping geçiyor + dinleyici açık + logcat
+sessiz* üçlüsünü bir daha görürsek önce `topResumedActivity`'ye bakılacak, ağ hata
+ayıklamasına girilmeyecek.
 
 ### Adım 4a — yazılan kod ve cihazda doğrulanan kısmı (01.10)
 
