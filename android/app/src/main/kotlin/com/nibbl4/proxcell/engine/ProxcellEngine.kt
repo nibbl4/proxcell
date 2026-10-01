@@ -6,8 +6,10 @@ import android.os.Looper
 import android.util.Log
 import com.nibbl4.proxcell.bridge.DebugProbe
 import com.nibbl4.proxcell.bridge.GroupController
+import com.nibbl4.proxcell.net.BlockingSocksServer
 import com.nibbl4.proxcell.net.CellularBinder
 import com.nibbl4.proxcell.net.DebugCellularProbe
+import com.nibbl4.proxcell.net.ProxyState
 import com.nibbl4.proxcell.p2p.P2pGroupManager
 import com.nibbl4.proxcell.p2p.P2pState
 
@@ -42,6 +44,12 @@ class ProxcellEngine(
     private val main = Handler(Looper.getMainLooper())
 
     @Volatile
+    private var proxy: BlockingSocksServer? = null
+
+    @Volatile
+    private var proxyState: ProxyState = ProxyState.Stopped
+
+    @Volatile
     private var cellularReady = false
 
     /** [start] çağrıldı mı — geçici prob, kendi açtığı hücresel isteği geri kapatsın diye. */
@@ -64,6 +72,7 @@ class ProxcellEngine(
         // Boştayken hücresel isteği tutulmuyor: §7, boşta bir requestNetwork(CELLULAR)
         // modemin uyumasını engelliyor.
         running = false
+        shutdownProxy()
         p2p.stop()
         binder.stop()
         cellularReady = false
@@ -73,6 +82,7 @@ class ProxcellEngine(
 
     override fun dispose() {
         running = false
+        shutdownProxy()
         p2p.dispose()
         binder.stop()
     }
@@ -105,7 +115,44 @@ class ProxcellEngine(
     // ------------------------------------------------------------------ durum
 
     private fun onP2pState(next: P2pState) {
+        when (next) {
+            // Grup ayakta ve adres yapılandırılmış: proxy'yi ayağa kaldır.
+            // ownerAddress null olabiliyor — grup kurulduktan sonra bağlantı bilgisi
+            // birkaç yüz ms gecikiyor; null'ken bind edilmez.
+            is P2pState.Active -> next.ownerAddress?.let(::ensureProxy)
+            is P2pState.Idle, is P2pState.Failed -> shutdownProxy()
+            else -> Unit
+        }
         publish(next)
+    }
+
+    /**
+     * İdempotans zorunlu: `refreshGroupInfo()` **her** `WIFI_P2P_CONNECTION_CHANGED_ACTION`'da
+     * çalışıyor — yani istemci her girip çıktığında. [P2pState.Active] tekrar tekrar,
+     * değişen `deviceCount` ile geliyor.
+     */
+    private fun ensureProxy(address: String) {
+        if (proxy?.boundAddress == address) return
+        shutdownProxy()
+        val next = BlockingSocksServer(
+            boundAddress = address,
+            port = BlockingSocksServer.SOCKS_PORT,
+            binder = binder,
+            onState = ::onProxyState,
+        )
+        proxy = next
+        next.start()
+    }
+
+    private fun shutdownProxy() {
+        proxy?.stop()
+        proxy = null
+    }
+
+    private fun onProxyState(next: ProxyState) {
+        proxyState = next
+        Log.i(TAG, "proxy durumu: $next")
+        // Adım 6'da proxyStatus/proxyPort durum akışına girecek.
     }
 
     private fun onCellularChanged(ready: Boolean) {

@@ -3,7 +3,7 @@
 > Bu dosya "neredeyiz" sorusunun tek cevabı. Mimari ve kararlar için `ARCHITECTURE.md`.
 > Her adım tamamlandığında güncellenir. Kural (ARCHITECTURE.md §11): her oturumda tek aşama.
 
-**Şu an:** Aşama 2 — en basit proxy. Adım 0 ve Adım 1 tamamlandı, Adım 2a sırada.
+**Şu an:** Aşama 2 — en basit proxy. Adım 0, 1 ve 2a tamamlandı, Adım 2b sırada.
 
 ---
 
@@ -75,7 +75,7 @@ _(yok)_
 
 ---
 
-## Aşama 2 — En basit proxy  [2/7]
+## Aşama 2 — En basit proxy  [3/7]
 
 Tek bağlantı, tek hedef, tünel. Başarı: laptop'ta bir sayfa açılıyor.
 **En riskli aşama** — ARCHITECTURE.md §4.4'teki yanlış arayüz problemi burada çıkacak.
@@ -107,7 +107,12 @@ Aşama 1'den devralınan zemin:
         `engine/ProxcellEngine.kt`, `bridge/DebugProbe.kt` (geçici)
       · `P2pGroupManager` artık `GroupController` değil: `(P2pState) -> Unit` sink
         alıyor, köprüyü tanımıyor. Birleştirme motorda, tek yerde
-- [ ] **Adım 2a** — Sadece dinle (`ServerSocket`, `192.168.49.1:1080`, SOCKS yok)
+- [x] **Adım 2a** — Sadece dinle · **doğrulandı: test device ↔ MacBook / 01.10**
+      · `net/BlockingSocksServer.kt` + `net/ProxyState.kt`
+      · Grup kuruldu → dinliyor: **605 ms**. `BindException` retry'ına hiç gerek olmadı
+      · MacBook'tan iki bağlantı kabul edildi (`[c1]`, `[c2]` — `192.168.49.201`)
+      · Eş filtresi ret dalı da doğrulandı: `[c3] 127.0.0.1 grup dışından — reddedildi`
+      · **Bu adımda bir tasarım kararı ölçümle değişti — aşağıya bak**
 - [ ] **Adım 2b** — SOCKS5 el sıkışması, her zaman hata cevabı
 - [ ] **Adım 3** — Tam tünel, tek bağlantı (`curl --socks5-hostname`)
 - [ ] **Adım 4** — Accept döngüsü, tarayıcıda sayfa
@@ -141,6 +146,47 @@ grup ayakta. Radyoyu kapatmak işe yaramıyor (bkz. aşağıdaki bulgu), `cmd wi
 Wi-Fi ayarlarından `home-wifi` → "Bağlantıyı kes" ile alınacak. C zaten daha zor vaka olduğu
 için engelleyici değil; Adım 5'te (hata yolları) doğal olarak tekrar karşımıza çıkacak._
 
+### Adım 2a'nın bulgusu — dinleyici neden wildcard'a bind ediliyor
+
+Plan, dinleyiciyi `192.168.49.1`'e **açıkça** bind etmeyi "stil değil güvenlik kararı"
+diye yazıyordu: `0.0.0.0` hücresel arayüzde de dinlemek demek. **Cihazda çalışmadı.**
+
+Belirti: MacBook gruba bağlı, ping 4/4 geçiyor (ort. 18 ms) ama `192.168.49.1:1080`'e
+gelen TCP SYN'i `accept()`'i hiç tetiklemiyor — istemci zaman aşımına uğruyor, telefonda
+tek satır log yok. Yani L3 sağlam, TCP el sıkışması tamamlanmıyor.
+
+Ayrıştırma — hepsi aynı anda, aynı arayüzde ölçüldü:
+
+| Dinleyici | UID | Soket | Sonuç |
+| --- | --- | --- | --- |
+| `192.168.49.1:53` (sistem DNS) | system | AF_INET, belirli adres | ✅ |
+| `192.168.49.1:9999` (toybox nc) | shell | AF_INET, belirli adres | ✅ |
+| `*:9997` (toybox nc) | shell | AF_INET6, wildcard | ✅ |
+| `[::ffff:192.168.49.1]:1080` (Proxcell) | **app** | AF_INET6, belirli adres | ❌ zaman aşımı |
+| `*:1080` (Proxcell) | **app** | AF_INET6, wildcard | ✅ |
+
+İki hipotez elendi: IP ailesi değil (çift yığınlı `*:9997` çalışıyor), arayüz filtresi
+değil (sistem/shell dinleyicileri aynı arayüzde cevap veriyor). Geriye kalan tek fark
+**uygulama UID'si + belirli adrese bind**: app soketleri Android'in ağ başına `fwmark`'ıyla
+işaretleniyor, belirli adrese bind edilmiş bir app soketinin cevabı P2P arayüzü yerine
+uygulamanın varsayılan ağına çıkıyor. **§4.4'ün aynadaki görüntüsü** — orada giden soketi
+mühürlemek gerekiyordu, burada dinleyen soketin ağı.
+
+**Karar: wildcard bind + accept anında eş filtresi.** Grup alt ağından (`boundAddress`'in
+/24'ü) gelmeyen bağlantı hizmet almadan kapatılıyor.
+
+**Kalan risk ve ölçümü:** wildcard hücresel arayüzde de dinliyor.
+
+| Yol | Sonuç |
+| --- | --- |
+| Hücresel IPv4 dışarıdan (`203.0.113.62:1080`) | **Erişilemiyor** — CGNAT, zaman aşımı |
+| Hücresel IPv6 (`2a00:1880:a157:...:1080`) | **Sonuçsuz** — test ortamında global IPv6 yoktu |
+
+Eş filtresi sayesinde dışarıdan gelen bir bağlantı açık proxy bulmuyor, el sıkışıp
+kapanan bir port buluyor. **Açık iş (Aşama 3):** `Os.socket` + P2P ağına
+`Network.bindSocket(FileDescriptor)` ile belirli adrese dönülebilir; `ServerSocket`'in
+dosya tanıtıcısına public API olmadığı için Aşama 2'de yapılmadı.
+
 ### Adım 1'in yan bulguları
 
 | Bulgu | Önemi |
@@ -152,6 +198,8 @@ için engelleyici değil; Adım 5'te (hata yolları) doğal olarak tekrar karş�
 | `cmd netpolicy get restrict-background` | `disabled`. Aşama 4'te tekrar bakılacak: Data Saver açıkken ön planda olmayan uygulamanın **mühürlü soketi bile** engellenir |
 | `ConnectivityManager.TooManyRequestsException` public SDK'da **yok** (`@hide`) | Tipiyle yakalanamıyor; sınıf adını loglayan `RuntimeException` dalına çevrildi |
 | **Wi-Fi radyosunu kapatmak P2P grubunu öldürüyor** | Planın uyarısı cihazda doğrulandı. Senaryo B bu yolla ölçülemez. Uygulama durumu doğru yakaladı: ekran `Hata — Wi-Fi Direct kapalı` gösterdi (Aşama 1'in hata yolu çalışıyor) |
+| **macOS sessizce bilinen ağa kaçıyor** | Planın uyarısı doğrulandı: MacBook gruba katılıp IP aldıktan sonra, "internet yok" tespit edilince `home-wifi`'e geri döndü ve test ortasında gruptan çıktı. İlk `nc` zaman aşımı bundandı. Laptop testleri artık tek betikte yapılıyor: katıl → ölç → `home-wifi`'e dön |
+| **Grup her `start()`'ta yeni parola üretiyor** | Doğru davranış ama test döngüsünü yavaşlatıyor: uygulama yeniden başlayınca betikteki parola geçersiz kalıyor, `dumpsys wifip2p` parolayı vermiyor (`<empty>`), ekran görüntüsünden okunuyor |
 | **Hücresel ağ flap'inden kendi kendine iyileşme** | Wi-Fi kapanırken hücresel de düştü: `onLost(netId=121)` → açık soketler kapatıldı → **0.9 s sonra** `onAvailable(netId=123)`, uygulama yeniden başlatılmadan. `onLost`'ta callback'i unregister **etmeme** kararı (plan kuralı 7) doğrulandı. Bu, Adım 5'in 2 numaralı testinin erken ve bedava geçmesi demek |
 
 ## Aşama 3 — Proxy'yi ciddileştir  [0/?]
