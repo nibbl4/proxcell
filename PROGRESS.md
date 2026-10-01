@@ -124,18 +124,22 @@ Prob aynı bağlantıyı iki kez kuruyor: biri **mühürsüz** (varsayılan ağ)
 | **A** | kapalı | evet (`home-wifi`) | `wlan0` | `198.51.100.22` | **`203.0.113.62`** |
 | **B** | açık | hayır | — | — | — |
 | **C** | **açık** | evet (`home-wifi`) | `wlan0` | `198.51.100.22` | **`203.0.113.62`** |
+| **D** | ölü | Wi-Fi radyosu kapalı | `rmnet0` | `203.0.113.62` | `203.0.113.62` |
 
-**Sonuç: mühürleme çalışıyor.** İki satırda da iki farklı public IP — mühürsüz soket
-Wi-Fi'den, mühürlü soket hücreselden çıkıyor.
+**Sonuç: mühürleme çalışıyor.** A ve C'de iki farklı public IP — mühürsüz soket Wi-Fi'den,
+mühürlü soket hücreselden çıkıyor. D'de ikisi aynı: hücresel zaten varsayılanken mühürleme
+güvenli bir no-op, yani bileşen hiçbir durumda zarar vermiyor.
 
 **Beklenmedik ve iyi haber:** Senaryo C'de P2P grubu ayaktayken bile aktif varsayılan ağ
 `wlan0` olarak kaldı — **grup varsayılan ağı ele geçirmedi.** §4.4'ün korktuğu "sistem P2P
 grubunu varsayılan ağ sanıyor" hali bu cihazda görülmedi. Mühürleme yine de doğru karar:
 onsuz trafik hücreselden değil Wi-Fi'den çıkardı, ki projenin amacı tam tersi.
 
-_Satır B eksik: AP bağlantısını radyoyu kapatmadan düşürmek gerekiyor, `cmd wifi`'de tek
-yol `forget-network` (kayıtlı ağı siler). Üretim hali bu satır; C zaten daha zor vaka
-olduğu için engelleyici değil._
+_Satır B (üretim hali) eksik. Gereken: Wi-Fi radyosu **açık**, hiçbir AP'ye bağlı değil,
+grup ayakta. Radyoyu kapatmak işe yaramıyor (bkz. aşağıdaki bulgu), `cmd wifi`'de
+`disconnect` komutu yok — tek adb yolu `forget-network`, o da kayıtlı ağı siliyor. Telefonun
+Wi-Fi ayarlarından `home-wifi` → "Bağlantıyı kes" ile alınacak. C zaten daha zor vaka olduğu
+için engelleyici değil; Adım 5'te (hata yolları) doğal olarak tekrar karşımıza çıkacak._
 
 ### Adım 1'in yan bulguları
 
@@ -147,6 +151,8 @@ olduğu için engelleyici değil._
 | Hücresel DNS | `203.0.113.6/8` + IPv6 `2a00:1880:201:c::1/3` — `Network.getAllByName` bunları kullanacak |
 | `cmd netpolicy get restrict-background` | `disabled`. Aşama 4'te tekrar bakılacak: Data Saver açıkken ön planda olmayan uygulamanın **mühürlü soketi bile** engellenir |
 | `ConnectivityManager.TooManyRequestsException` public SDK'da **yok** (`@hide`) | Tipiyle yakalanamıyor; sınıf adını loglayan `RuntimeException` dalına çevrildi |
+| **Wi-Fi radyosunu kapatmak P2P grubunu öldürüyor** | Planın uyarısı cihazda doğrulandı. Senaryo B bu yolla ölçülemez. Uygulama durumu doğru yakaladı: ekran `Hata — Wi-Fi Direct kapalı` gösterdi (Aşama 1'in hata yolu çalışıyor) |
+| **Hücresel ağ flap'inden kendi kendine iyileşme** | Wi-Fi kapanırken hücresel de düştü: `onLost(netId=121)` → açık soketler kapatıldı → **0.9 s sonra** `onAvailable(netId=123)`, uygulama yeniden başlatılmadan. `onLost`'ta callback'i unregister **etmeme** kararı (plan kuralı 7) doğrulandı. Bu, Adım 5'in 2 numaralı testinin erken ve bedava geçmesi demek |
 
 ## Aşama 3 — Proxy'yi ciddileştir  [0/?]
 ## Aşama 4 — Servise taşı  [0/?]
