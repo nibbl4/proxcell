@@ -32,6 +32,14 @@ class P2pGroupManager(
     private var channel: WifiP2pManager.Channel? = null
     private var receiver: P2pBroadcastReceiver? = null
 
+    /**
+     * Son yayınlanan durum.
+     *
+     * `@Volatile`: yazan taraf ana looper (P2P broadcast'leri), ama Aşama 2 / Adım 6'dan
+     * beri `ProxcellEngine` bunu `CellularBinder`'ın callback'inden de okuyor — o çağrı
+     * ConnectivityService'in kendi thread'inden geliyor.
+     */
+    @Volatile
     private var state: P2pState = P2pState.Idle
 
     /** Kullanıcı grubu istiyor mu. Broadcast'ler bunu görerek davranır. */

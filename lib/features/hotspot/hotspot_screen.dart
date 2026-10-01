@@ -38,13 +38,13 @@ class _HotspotScreenState extends State<HotspotScreen> {
                   _StatusBadge(state: state),
                   const SizedBox(height: 20),
                   if (state.hasCredentials) _Credentials(state: state),
+                  if (state.isActive) ...[
+                    const SizedBox(height: 12),
+                    _ProxyCard(state: state),
+                  ],
                   if (state.status == EngineStatus.failed)
                     _ErrorCard(message: state.errorMessage),
                   const Spacer(),
-                  const _NoInternetNote(),
-                  const SizedBox(height: 8),
-                  _DebugProbeButton(bridge: _bridge),
-                  const SizedBox(height: 16),
                   _Actions(state: state, bridge: _bridge),
                 ],
               ),
@@ -206,74 +206,98 @@ class _ErrorCard extends StatelessWidget {
   }
 }
 
-/// Aşama 1'de internet gelmiyor — ve gelmemeli (§9). Bunu yazmazsak
-/// "bozuk" sanılır.
-class _NoInternetNote extends StatelessWidget {
-  const _NoInternetNote();
-
-  @override
-  Widget build(BuildContext context) => Text(
-    'Aşama 1: dizüstü bu ağa bağlanır ama internet gelmez. '
-    'Trafiği taşıyacak proxy henüz yok.',
-    textAlign: TextAlign.center,
-    style: Theme.of(context).textTheme.bodySmall,
-  );
-}
-
-/// GEÇİCİ — Aşama 2 / Adım 6'da silinecek.
+/// Tünel hazır mı — ve hazır değilse **neden**.
 ///
-/// §4.4 ölçümünü telefonda, adb kablosu olmadan almak için: sonuç ekranda görünür,
-/// ekran görüntüsü PROGRESS.md'ye gider. Üç senaryo için ayrı ayrı çalıştırılır
-/// (grup kapalı/açık × telefon bir AP'ye bağlı/değil).
-class _DebugProbeButton extends StatefulWidget {
-  const _DebugProbeButton({required this.bridge});
+/// ARCHITECTURE.md §7 uygulamanın işini "sessiz başarısızlığı önlemek" diye tanımlıyor:
+/// proxy ölünce dizüstü internetini kaybeder ama kullanıcı anında anlamaz. Aşama 2'nin
+/// o borcu ödediği yer bu kart.
+///
+/// Üç koşulun hepsi gerekiyor (`isTunnelReady`): grup ayakta + dinleyici açık +
+/// hücresel referans geçerli. Biri düştüyse kart hangisi olduğunu söylüyor — "çalışmıyor"
+/// demek teşhis değil.
+class _ProxyCard extends StatelessWidget {
+  const _ProxyCard({required this.state});
 
-  final NativeBridge bridge;
+  final EngineState state;
 
   @override
-  State<_DebugProbeButton> createState() => _DebugProbeButtonState();
-}
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final ready = state.isTunnelReady;
+    final fault = _fault;
 
-class _DebugProbeButtonState extends State<_DebugProbeButton> {
-  bool _running = false;
-
-  Future<void> _run() async {
-    setState(() => _running = true);
-    Map<Object?, Object?> result;
-    try {
-      result = await widget.bridge.debugProbeCellular();
-    } on PlatformException catch (e) {
-      result = {'fatal': '${e.code}: ${e.message}'};
-    } finally {
-      if (mounted) setState(() => _running = false);
-    }
-    if (!mounted) return;
-    await showDialog<void>(
-      context: context,
-      builder: (context) => AlertDialog(
-        title: const Text('§4.4 probu'),
-        content: SingleChildScrollView(
-          child: SelectableText(
-            result.entries.map((e) => '${e.key}: ${e.value}').join('\n'),
-            style: const TextStyle(fontFamily: 'monospace', fontSize: 12),
-          ),
+    return Card(
+      color: ready ? null : scheme.errorContainer,
+      child: Padding(
+        padding: const EdgeInsets.all(16),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                Icon(
+                  ready ? Icons.vpn_lock_rounded : Icons.error_outline_rounded,
+                  size: 18,
+                  color: ready ? null : scheme.onErrorContainer,
+                ),
+                const SizedBox(width: 8),
+                Text(
+                  ready ? 'Tünel hazır' : 'Tünel hazır değil',
+                  style: Theme.of(context).textTheme.titleSmall?.copyWith(
+                    color: ready ? null : scheme.onErrorContainer,
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 12),
+            if (ready)
+              // Dizüstüne elle girilecek satır. Adres ve port ikisi de köprüden
+              // geliyor, hardcode değil.
+              _CopyRow(
+                label: 'SOCKS5 proxy',
+                value: '${state.ownerAddress}:${state.proxyPort}',
+                mono: true,
+              )
+            else
+              Text(
+                fault,
+                style: TextStyle(color: scheme.onErrorContainer),
+              ),
+            const SizedBox(height: 12),
+            Text(
+              ready
+                  // §6: proxy ayarlanmadan internet gelmemesi doğru davranış.
+                  // Yazılmazsa regresyon gibi okunur.
+                  ? 'Dizüstünde sistem SOCKS ayarına bu adresi gir. '
+                        'Proxy ayarlanmadan internet gelmez.'
+                  : 'Bu haldeyken dizüstü internete çıkamaz.',
+              style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                color: ready ? null : scheme.onErrorContainer,
+              ),
+            ),
+          ],
         ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(context).pop(),
-            child: const Text('Kapat'),
-          ),
-        ],
       ),
     );
   }
 
-  @override
-  Widget build(BuildContext context) => TextButton.icon(
-    onPressed: _running ? null : _run,
-    icon: const Icon(Icons.network_check_rounded, size: 18),
-    label: Text(_running ? 'Ölçülüyor…' : 'Hücresel mühürlemeyi ölç (geçici)'),
-  );
+  /// Üç koşuldan **hangisi** düştü. Sıra teşhis sırası: dinleyici yoksa hücresel
+  /// referansın durumu zaten önemsiz.
+  String get _fault {
+    if (state.proxyStatus == ProxyStatus.failed) {
+      return 'Dinleyici açılamadı: ${state.proxyErrorMessage ?? "bilinmeyen hata"}';
+    }
+    if (state.proxyStatus != ProxyStatus.listening) {
+      return 'Dinleyici henüz açık değil.';
+    }
+    if (!state.cellularReady) {
+      // cellularInterface'in asıl işi bu satır: "internet çalışmıyor"u adb kablosu
+      // olmadan, ekranda okunabilir bir şeye çeviriyor (§4.4).
+      return 'Hücresel ağ yok — dış bağlantılar açılamıyor.'
+          '${state.cellularInterface == null ? "" : " Arayüz: ${state.cellularInterface}."}';
+    }
+    return 'Grup ayakta değil.';
+  }
 }
 
 class _Actions extends StatelessWidget {

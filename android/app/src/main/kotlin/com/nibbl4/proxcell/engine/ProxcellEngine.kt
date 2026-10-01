@@ -1,14 +1,11 @@
 package com.nibbl4.proxcell.engine
 
 import android.content.Context
-import android.os.Handler
-import android.os.Looper
 import android.util.Log
-import com.nibbl4.proxcell.bridge.DebugProbe
+import com.nibbl4.proxcell.bridge.Channels
 import com.nibbl4.proxcell.bridge.GroupController
 import com.nibbl4.proxcell.net.BlockingSocksServer
 import com.nibbl4.proxcell.net.CellularBinder
-import com.nibbl4.proxcell.net.DebugCellularProbe
 import com.nibbl4.proxcell.net.ProxyState
 import com.nibbl4.proxcell.p2p.P2pGroupManager
 import com.nibbl4.proxcell.p2p.P2pState
@@ -24,7 +21,7 @@ import com.nibbl4.proxcell.p2p.P2pState
  *
  * **Aşama 4'ü ucuza getiren kural:** bu paket ve `net/` paketi `io.flutter`'dan hiçbir şey
  * import etmez ve `bridge/` içinden yalnızca Flutter'dan bağımsız *port*'ları kullanır
- * ([GroupController], [DebugProbe], anahtar sabitleri). `StateEventStreamer`,
+ * ([GroupController], anahtar sabitleri). `StateEventStreamer`,
  * `MethodChannel`, `EventChannel` buraya girmez — durum `(Map) -> Unit` olarak dışarı
  * verilir. Aşama 4'te `ProxyForegroundService` bu sınıfın gövdesini devralacak ve sink,
  * bildirime + bağlı Activity'ye dağıtan bir servis callback'i olacak.
@@ -32,16 +29,11 @@ import com.nibbl4.proxcell.p2p.P2pState
 class ProxcellEngine(
     context: Context,
     private val onState: (Map<String, Any?>) -> Unit,
-) : GroupController, DebugProbe {
+) : GroupController {
 
     private val p2p = P2pGroupManager(context, ::onP2pState)
 
     private val binder = CellularBinder(context)
-
-    /** GEÇİCİ — Adım 6'da [DebugCellularProbe] ile birlikte silinecek. */
-    private val probe = DebugCellularProbe(context, binder)
-
-    private val main = Handler(Looper.getMainLooper())
 
     @Volatile
     private var proxy: BlockingSocksServer? = null
@@ -52,16 +44,11 @@ class ProxcellEngine(
     @Volatile
     private var cellularReady = false
 
-    /** [start] çağrıldı mı — geçici prob, kendi açtığı hücresel isteği geri kapatsın diye. */
-    @Volatile
-    private var running = false
-
     // ---------------------------------------------------------------- komutlar
 
     override fun start() {
         // Paralel tetikleniyor: radyo boştaysa hücresel ayağa kalkma saniyeler sürebiliyor,
         // ~345 ms'lik grup kurulumuyla eşzamanlı koşturmak o gecikmeyi tamamen gizler.
-        running = true
         if (!binder.start(::onCellularChanged)) {
             Log.e(TAG, "hücresel ağ isteği dosyalanamadı — dış bağlantılar çalışmayacak")
         }
@@ -71,45 +58,43 @@ class ProxcellEngine(
     override fun stop() {
         // Boştayken hücresel isteği tutulmuyor: §7, boşta bir requestNetwork(CELLULAR)
         // modemin uyumasını engelliyor.
-        running = false
         shutdownProxy()
         p2p.stop()
         binder.stop()
         cellularReady = false
+        // `binder.stop()` listener'ı null'layarak kaldırıyor, yani onCellularChanged bir
+        // daha çağrılmıyor: bu satır olmadan son yayın `cellularReady: true` ile kalır ve
+        // durdurulmuş motor ekranda hücresel hazır görünürdü.
+        publishCurrent()
     }
 
-    override fun currentState(): Map<String, Any?> = snapshot(p2p.currentState())
+    /**
+     * `getState`in cevabı — **çekilen** durum: [snapshot] üstüne sayaçlar.
+     *
+     * Sayaçlar bilerek burada, [publish] yolunda değil. Bir sayfa yüklemede binlerce kez
+     * değişiyorlar; olay başına yayın ARCHITECTURE.md §7'nin "seyrek arayüz güncellemesi"
+     * maddesini doğrudan ihlal ederdi. Throttle'lı basmak timer + coalescing tasarımı
+     * ister ve o Aşama 5'in işi.
+     */
+    override fun currentState(): Map<String, Any?> = buildMap {
+        putAll(snapshot(p2p.currentState()))
+
+        // Proxy yokken üçü de sıfır: "bilinmiyor" diye bir hal yok, dinleyici yoksa
+        // taşınan bayt da yok.
+        val counters = proxy?.counters
+        // `live` (kabulden kapanışa), `relaying` değil: tavanın saydığı sayaç bu ve
+        // bağımsız olarak doğrulandı (aynı anda /proc/net/tcp6'da est=5 ↔ live=5).
+        put(Channels.StateKey.ACTIVE_CONNECTIONS, counters?.live?.get() ?: 0)
+        put(Channels.StateKey.BYTES_UP, counters?.bytesUp?.get() ?: 0L)
+        put(Channels.StateKey.BYTES_DOWN, counters?.bytesDown?.get() ?: 0L)
+    }
 
     override fun dispose() {
-        running = false
         shutdownProxy()
         p2p.dispose()
         binder.stop()
-    }
-
-    // ------------------------------------------------------- GEÇİCİ: §4.4 probu
-
-    override fun probeCellular(onResult: (Map<String, Any?>) -> Unit) {
-        // DNS ve iki TCP bağlantısı bloklar; main thread'de NetworkOnMainThreadException.
-        // Sonuç main thread'e geri postalanıyor: MethodChannel.Result sadece oradan
-        // çağrılabilir.
-        // Prob grup kapalıyken de ölçebilmeli (matris satırı A), o yüzden gerekirse
-        // hücresel isteği kendisi dosyalar — ve motor çalışmıyorsa geri kapatır, yoksa
-        // boşta bir requestNetwork(CELLULAR) modemin uyumasını engeller (§7).
-        val ownsRequest = !running
-        if (ownsRequest) binder.start(::onCellularChanged)
-
-        Thread({
-            val result = try {
-                probe.run()
-            } catch (e: Throwable) {
-                Log.e(TAG, "prob çöktü", e)
-                mapOf<String, Any?>("fatal" to "${e.javaClass.simpleName}: ${e.message}")
-            } finally {
-                if (ownsRequest && !running) binder.stop()
-            }
-            main.post { onResult(result) }
-        }, "proxcell-probe").start()
+        // Yayın yok: Activity gidiyor, dinleyen sink de yok. Alan yine de doğru kalsın.
+        cellularReady = false
     }
 
     // ------------------------------------------------------------------ durum
@@ -153,26 +138,49 @@ class ProxcellEngine(
     private fun onProxyState(next: ProxyState) {
         proxyState = next
         Log.i(TAG, "proxy durumu: $next")
-        // Adım 6'da proxyStatus/proxyPort durum akışına girecek.
+        publishCurrent()
     }
 
+    /**
+     * Hücresel ağ geldi/gitti. **ConnectivityService'in thread'inden çağrılıyor**, ana
+     * looper'dan değil — [P2pGroupManager.currentState] bu yüzden `@Volatile` okuyor ve
+     * `StateEventStreamer.emit` zaten ana looper'a postalıyor.
+     */
     private fun onCellularChanged(ready: Boolean) {
         cellularReady = ready
         Log.i(TAG, "hücresel hazır: $ready (${binder.describe()})")
-        // Adım 6'da cellularReady durum akışına girecek; şimdilik sadece log + prob.
+        publishCurrent()
     }
+
+    /**
+     * P2P durumu değişmeden yayın yap — proxy ve hücresel değişimlerinin yolu.
+     *
+     * Adım 6'ya kadar `publish()` yalnızca [onP2pState]'ten çağrılıyordu, yani
+     * `cellularReady` ekrana **hiç ulaşmıyordu**: hücresel ağın düşmesi bir P2P olayı
+     * üretmiyor. Adım 5'in "indirme ortasında uçak modu → ekran hücresel hazır değil
+     * diyor" ölçütünün dayandığı yol bu.
+     */
+    private fun publishCurrent() = publish(p2p.currentState())
 
     private fun publish(p2pState: P2pState) {
         onState(snapshot(p2pState))
     }
 
     /**
-     * P2P + proxy + hücresel durumunu tek haritaya katlar.
+     * P2P + proxy + hücresel durumunu tek haritaya katlar — **basılan** durum.
      *
-     * Adım 6'da `proxyStatus` / `proxyPort` / `cellularReady` anahtarları buraya eklenecek.
+     * Harita yama değil **tam durum**: her yayın eksiksiz olmalı. Bu yüzden
+     * `ProxyState.Stopped` bile `proxyStatus` anahtarını yazıyor, yoksa bir önceki
+     * yayının "listening" değeri Dart tarafında ayakta kalırdı.
+     *
+     * Buradaki anahtarların hepsi olay güdümlü ve nadir: başlat, durdur, ağ flap'i.
+     * Sayaçlar burada **değil** — gerekçesi [currentState]'te.
      */
     private fun snapshot(p2pState: P2pState): Map<String, Any?> = buildMap {
         putAll(p2pState.toMap())
+        putAll(proxyState.toMap())
+        put(Channels.StateKey.CELLULAR_READY, cellularReady)
+        put(Channels.StateKey.CELLULAR_IFACE, binder.interfaceName)
     }
 
     private companion object {

@@ -3,59 +3,37 @@
 > Bu dosya "neredeyiz" sorusunun tek cevabı. Mimari ve kararlar için `ARCHITECTURE.md`.
 > Her adım tamamlandığında güncellenir. Kural (ARCHITECTURE.md §11): her oturumda tek aşama.
 
-**Şu an:** Aşama 2 — en basit proxy. Adım 0–3 tamamlandı. **Adım 4'ün ölçümü alındı:**
-Safari'de ve Chrome'da sayfa açılıyor, tepe eşzamanlı bağlantı **51**, tavan ölçümden
-**128** olarak sabitlendi. Kalan tek iş: tavanın ret yolunun (`REP 0x01`) doğrulanması.
+**Şu an:** **Aşama 2 tamamlandı ve cihazda doğrulandı (01.10).** Tünel çalışıyor, tavan
+ret yolu ateş etti, dört hata yolu geçti, durum arayüze taşındı, geçici prob silindi.
+Sıradaki: **Aşama 3 — proxy'yi ciddileştir.**
 
 ---
 
-## Sıradaki oturum — buradan devam
+## Sıradaki oturum — Aşama 3
 
-Adım 4'ün kodu yazıldı, ölçümü alındı, tavanı 128'e çekildi ve **derlendi ama cihaza
-kurulamadı**: telefon oturumun sonunda adb'den düştü (`adb devices` boş). Kalan iş
-bir doğrulama, kod yazmak değil.
+Aşama 2 bitti; §9'un sırası Aşama 3'ü **selector döngüsü, tampon havuzu, çoklu bağlantı,
+zaman aşımı yönetimi ve HTTP CONNECT** olarak tanımlıyor. Aşama 2'nin bıraktığı somut
+borçlar, öncelik sırasıyla:
 
-1. **Telefonu adb'ye geri bağla.** `adb devices` cihazı göstermeli; göstermezse kabloyu
-   çıkar-tak ve telefondaki USB hata ayıklama iznini onayla.
-2. **Tavan 128'lik derlemeyi kur:**
-   `adb install -r build/app/outputs/flutter-apk/app-debug.apk`
-   (depodaki kod zaten `MAX_CONNECTIONS = 128`; gerekirse `flutter build apk --debug`)
-3. **Uygulamayı aç, Başlat'a bas, parolayı ekrandan oku.**
-   `adb exec-out screencap -p > /tmp/s.png`. Logcat `SOCKS5 dinliyor: … (tavan 128)`
-   demeli. **Uygulama ön planda kalmalı** — arka plana düşerse `accept()` donuyor
-   (aşağıdaki "uygulama arka plana düşünce" bulgusu).
-4. **Regresyon:** `scripts/mactest.sh <parola>` → üç satır da geçmeli, çıkış IP'si
-   telefonun hücresel IP'si.
-5. **Ret yolunu tetikle** — tavan ateş etmeden yazılmış kod doğrulanmış sayılmaz.
-   Harici servise bağımlı olmayan yol, operatörün PEP'inden yararlanıyor (her SYN
-   cevaplanıyor, bağlantı ~7 sn asılı kalıyor — "operatör her TCP SYN'i cevaplıyor"):
+1. **Boşta zaman aşımı.** Ölçüldü: trafik bittikten 60 sn sonra **20 tünel hâlâ açık**
+   (tarayıcı keep-alive'ı, rölede `soTimeout = 0`). Tavanın bir kısmı oturum boyunca
+   sürekli dolu. §7'nin "boşta soket temizliği" kalemi de bu.
+2. **`NioProxyServer.kt` + selector döngüsü.** Şu an bağlantı başına 2 thread; 128
+   tavanda tepe 256+ thread demek. `BlockingSocksServer.kt` o zaman silinecek.
+3. **HTTP CONNECT, ikinci portta** (§10 "çift port"). Bayt taşıma kodu hazır.
+4. **Belirli adrese bind.** `Os.socket` + P2P ağına `Network.bindSocket(FileDescriptor)`
+   ile wildcard'dan dönülebilir; `ServerSocket`'in fd'sine public API olmadığı için
+   Aşama 2'de yapılmadı. Şu an eş filtresi koruyor.
+5. **Hostname dalında REP 0x03 tercihi.** Aşağıdaki Adım 5 ölçümünde görüldü: hücresel
+   yeni geldiğinde DNS henüz çalışmıyorsa hostname hedefi `REP 0x04` alıyor. Dürüst ama
+   `isReady` yeni döndüyse `0x03` daha iyi teşhis.
 
-   ```
-   scripts/mactest.sh <parola> 'for i in $(seq 1 170); do
-       curl -s -o /dev/null -m 20 -x "$P" http://192.0.2.1/ -w "%{exitcode} " &
-     done; wait; echo'
-   ```
-
-   Beklenen: logcat'te `[cN] … tavan dolu (128) — REP 0x01` satırları ve `[stats]`
-   içinde `redCap` sıfırdan büyük, `peakLive` 128'de sabit. curl tarafında fazladan
-   açılanlar SOCKS hatası (`exitcode 97`) dönmeli.
-6. **Sızıntı kontrolü:** fan-out bittikten sonra `scripts/mactest.sh <parola>` tekrar
-   geçmeli (tavan sayacı sızdırmıyor, `live` 0'a dönmüş olmalı).
-7. **Kapat:** PROGRESS.md'de Adım 4 kutusunu `[x]` yap, `docs/asama-2-plan.md`'nin
-   Adım 4 bölümüne ret yolu ölçümünü ekle, commit.
-8. **Ekran zaman aşımını geri al** — test için 1800000 ms yapıldı:
-   `adb shell settings put system screen_off_timeout 30000`
-
-Sonra **Adım 5** (hata yolları). Not: planın dört testinden ikisi bu operatörde
-geçersiz (PEP her SYN'i cevaplıyor) ve ikisi Adım 1–3'te bedavaya geçti — Adım 5
-yeniden tasarlanmalı, ayrıntı aşağıdaki PEP bölümünde.
-
-Açık kalan, Adım 4'ün kapsamı dışındaki iki soru:
+Aşama 2'den devralınan, kapsamı dışında kalmış iki soru:
 
 - **Firefox hiçbir sayfa açmıyor.** Şüpheli `network.proxy.socks_remote_dns` + DoH.
   Doğrulanmadı; §6'nın istemci tablosuna aday.
-- **Hız 645 KB/s → 108–119 KB/s.** Sinyal de 5G'den `rsrp=-108` LTE'ye düşmüş.
-  Radyo açıklaması güçlü ama kontrollü karşılaştırma yapılamadı (cihazda `curl` yok).
+- **`getState`i çağıran yok.** Sayaçlar Kotlin'de servis ediliyor ama Dart tarafında
+  çağıran yok — canlı gösterim (timer + coalescing) Aşama 5'in kalemi.
 
 ---
 
@@ -162,7 +140,7 @@ _(yok)_
 
 ---
 
-## Aşama 2 — En basit proxy  [5/7]
+## Aşama 2 — En basit proxy  [7/7] ✅ TAMAMLANDI
 
 > **Tasarım ayrıntısı `docs/asama-2-plan.md`'de:** SOCKS5 bayt düzeni (RFC 1928), REP kod
 > eşlemesi, röle ve yarı kapanma kuralları, istemci davranışları, tuzaklar. Bu dosya
@@ -216,7 +194,9 @@ Aşama 1'den devralınan zemin:
       · **`curl -x socks5h://192.168.49.1:1080 https://api.ipify.org` → `203.0.113.62`**
         — Adım 1'de mühürlü soketin ölçülen hücresel public IP'sinin aynısı. Proje tek satırda
       · Sürpriz: operatör her TCP SYN'i cevaplıyor — aşağıdaki PEP bulgusu
-- [~] **Adım 4** — Bağlantı tavanı, tarayıcıda sayfa · **ölçüldü, ret yolu doğrulanmadı**
+- [x] **Adım 4** — Bağlantı tavanı, tarayıcıda sayfa · **doğrulandı: test device ↔ MacBook / 01.10**
+      · Ret yolu ateş etti: 170 paralel bağlantının **128'i servis edildi, 42'si
+        `REP 0x01` ile reddedildi** (aşağıdaki Adım 4b ölçümü)
       · Accept döngüsü ve bağlantı başına thread **Adım 3'te geldi**; kalan iş tavan +
         sayaçların kullanılması + tarayıcı doğrulaması
       · **Açık soru:** plan tavanı 64 koyuyor ("bir sayfa ~50 soket"). Adım 2b ölçümü
@@ -229,8 +209,162 @@ Aşama 1'den devralınan zemin:
       · Kararlar: tavan dolduğunda **`REP 0x01` + kapat** (sessiz kapatma reddedildi —
         tavanın ateş ettiği an teşhise en çok ihtiyaç duyulan andır); keep-alive birikmesi
         görülürse **boşta zaman aşımı Aşama 3'e** yazılır, Adım 4 ölçüm adımı olarak kalır
-- [ ] **Adım 5** — Hata yolları (uçak modu, yeniden başlatma, blackhole)
-- [ ] **Adım 6** — Durumu arayüze taşı, probu sil, ölçümleri yaz
+- [x] **Adım 5** — Hata yolları · **doğrulandı: test device ↔ MacBook / 01.10**
+      · Yeniden tasarlandı (planın dört testinden ikisi bu operatörde üretilemiyor);
+        T1–T4'ün dördü de geçti, `REP 0x03` iki dalıyla da görüldü
+- [x] **Adım 6** — Durumu arayüze taşı, probu sil, ölçümleri yaz
+      · **doğrulandı: test device / 01.10** — proxy kartı ekranda, hücresel düşünce kırmızıya
+        dönüyor; geçici prob altı yerden silindi, `--debug` ve `--release` geçiyor
+
+### Adım 4b ölçümü — tavanın ret yolu (01.10, test device ↔ MacBook)
+
+170 paralel `curl` TEST-NET'e (`192.0.2.1`). Hedef bilerek blackhole: operatörün PEP'i
+her SYN'i cevaplayıp bağlantıyı ~7 sn asılı tuttuğu için 170 soket aynı anda canlı kalıyor.
+**Adım 3'te testi öldüren özellik, burada tavanı tetikleyen araç oldu.**
+
+| Ölçüm | Değer |
+| --- | --- |
+| Servis edilen | **128** — curl `exitcode 52` (boş cevap: tünel açıldı, hedef veri vermedi) |
+| Reddedilen | **42** — curl `exitcode 97` (SOCKS proxy hatası) |
+| Toplam | 128 + 42 = **170**, kayıp yok |
+| Telefon tarafı ret satırı | **42 adet** `[cN] … tavan dolu (128) — REP 0x01` — curl'ün sayısıyla birebir |
+| Tepe `[stats]` | `live=128 peak=156 relaying=128 total=131 redCap=42 redForeign=0` |
+| Fan-out sonrası | `live=0` — **sayaç sızdırmıyor** |
+| Thread sızıntısı | Yok: geriye `proxcell-accept` + `proxcell-stats` kaldı |
+| Sızıntı sonrası duman testi | HTTP 200 / HTTPS 200 / hücresel çıkış IP'si — proxy tam çalışıyor |
+
+**`peakLive` tavanı aşıyor ve bu doğru.** `peak=156`, tavan 128. Sebep: `live` sayacı
+tavan kontrolünden **önce** artıyor (el sıkışma penceresi de tavana dahil olsun diye) ve
+reddedilen bağlantıda `rejectOverCap`'in `finally`'sinde düşüyor. Yani `peakLive` "tepe
+servis edilen" değil "tepe kabul edilmiş ve henüz kapanmamış". Adım 4a'nın tavan türetmesi
+etkilenmiyor: o ölçümde hiç ret yoktu (`redCap=0`).
+
+### Adım 5 ölçümü — hata yolları (01.10, test device ↔ MacBook)
+
+Dördü de geçti. Sıra bilerek: ucuz ve risksiz olan (T4) ilk, radyoya dokunanlar sonra.
+
+| # | Test | Sonuç |
+| --- | --- | --- |
+| **T4** | Durdur → Başlat ×3 | **Geçti.** Tek bind hatası veya `bind denemesi` retry'ı yok (`reuseAddress`), thread sayısı 2'de sabit, `dumpsys connectivity`'de **1 canlı istek** ve olay günlüğünde üç kusursuz RELEASE/REGISTER çifti (1968→1998→2000→2002). Her turda yeni netId, grup 5 GHz'de yeniden kuruldu, durdur→dinliyor ~450 ms |
+| **T1** | İndirme ortasında hücresel kesme | **Geçti.** 100 MB indirme 8.16 sn'de 19.5 MB taşımışken veri kapatıldı: `onLost` → `1 dış soket kapatılıyor` → röle **3 ms sonra** kapandı (`[c7] … kapandı ms=7927`). curl `exitcode 18` (kısmi dosya) ile **aynı saniyede** döndü — dakikalarca asılmadı. `closeAllUpstream()` bağlı |
+| **T2** | Hücresel yokken yeni bağlantı | **Geçti, iki dalda birden.** `[c5] REP 0x03: hücresel ağ yok` (IP literal → `openSocket`) ve `[c6] REP 0x03: hücresel ağ yok (DNS)` (hostname → `resolve`). Bu, kodda yazılı olup **doğrulanmamış son REP koduydu** |
+| **T3** | Hücresel geri gelince | **Geçti.** Yeni netId ile `onAvailable` → `hücresel hazır: true` → sonraki `curl` hücresel çıkış IP'sini döndürdü, **uygulama yeniden başlatılmadan**. Plan kuralı 7 (`onLost`'ta unregister etmeme) üçüncü kez doğrulandı |
+| — | ~~blackhole → connect zaman aşımı `REP 0x04`~~ | **ölü** (PEP). Kod yolu duruyor; Adım 4b'de araç olarak kullanıldı |
+| — | ~~kapalı port → `REP 0x05`~~ | **ölü** (PEP). Kod yolu duruyor |
+
+#### Ekran ölçütü — Adım 6'nın Adım 5'ten önce yazılmasının sebebi
+
+Hücresel düşünce proxy kartı kırmızıya dönüp **"Tünel hazır değil — Hücresel ağ yok,
+dış bağlantılar açılamıyor"** yazdı; geri gelince kendiliğinden düzeldi. Planın T1 ölçütü
+buydu ve ters sırada logcat'ten okunmak zorunda kalınırdı.
+
+#### Beklenmedik: `svc data disable` hücreseli kapalı **tutmuyor**
+
+Uygulama `requestNetwork(CELLULAR)` tuttuğu için sistem veriyi kapattıktan **1–3 saniye
+sonra yeni bir PDN kaldırıyor** (ölçüldü: netId 123→124 arası 3.4 sn, 124→125 arası 1.2 sn).
+İlk T2 denemesi bu yüzden `REP 0x04` verdi: taze PDN'de `network` dolu ama DNS henüz
+çalışmıyordu, yani proxy dürüstçe "çözümlenemedi" dedi. Kontrollü tekrarda (veri kapatıldıktan
+1 sn sonra, null penceresi içinde) **iki dal da `REP 0x03`** verdi.
+
+Sonuç ikili: ölçüm yöntemi için uyarı (hücresel kesinti penceresi saniyeler, dakikalar değil),
+kod için Aşama 3 adayı (hostname dalında `isReady` yeni döndüyse `0x03` tercih edilebilir).
+
+#### Uçak modu — tam radyo kaybı
+
+Ayrı bir gözlem olarak koşuldu (Wi-Fi'ı da kapattığı için hücresel kaybını izole etmez;
+T1–T3 bu yüzden mobil veriyle ölçüldü). Motor doğru davrandı: `hücresel ağ kayboldu` →
+grup öldü → `proxy durumu: Stopped` → `dinleyici kapandı` → `[stats] bitti: … live=0`.
+Ekran **"Hata — Wi-Fi Direct kapalı"** gösterdi, buton "Başlat"a döndü, proxy kartı gizlendi.
+Çökme ve sızıntı yok. Uçak modu kapatılınca modem **EDGE'e düşmedi** (`rsrp=-77`), geçen
+oturumun arızası tekrarlamadı.
+
+### Adım 6 — doğrulama (01.10, test device)
+
+| Doğrulanan | Sonuç |
+| --- | --- |
+| Proxy kartı, tünel hazırken | "Tünel hazır" + kopyalanabilir `192.168.49.1:1080` + sistem SOCKS notu |
+| Proxy kartı, hücresel yokken | Kırmızı: "Hücresel ağ yok — dış bağlantılar açılamıyor" |
+| Kart grup yokken | Gizli (`state.isActive` false) — uçak modunda doğrulandı |
+| `cellularReady` akışa basılıyor | Evet: `onCellularChanged` → `publishCurrent()` — kartın rengi P2P olayı olmadan değişiyor |
+| Prob silindi | Altı yer + ölü kalan `running`/`main` alanları; depoda tek `probeCellular` izi yok |
+| `flutter analyze` / `--debug` / `--release` | Üçü de temiz |
+| Release izinleri (§4.5 değişmezi) | `INTERNET` var, `NEARBY_WIFI_DEVICES`+`neverForLocation` yerinde, `ACCESS_FINE_LOCATION` **yok** |
+| Probsuz derlemeyle uçtan uca | HTTP 200 / HTTPS 200 / çıkış IP'si `203.0.113.23` (hücresel) |
+
+**Ölçülmeyen:** `getState` yolu — Kotlin servis ediyor ama Dart'ta çağıran yok, cihazda
+tetiklenmedi. Sayaç değerleri `[stats]` üzerinden doğrulandı (aynı `Atomic*` nesneleri).
+
+### Bu oturumun ortam arızası — telefonda açık arama
+
+Yarım saat yiyen ikinci olay, yine kod değil ortam. Telefonda oturum boyunca **aktif bir
+arama** vardı (ekran görüntülerindeki yeşil sayaç) ve Samsung'un `incallui`'si aralıklarla
+öne geçip Proxcell'i arka plana attı. Belirti bilinen üçlüydü: ping geçiyor, dinleyici
+açık, **logcat sessiz** — ve bu kez teşhis doğrudan `topResumedActivity`'den geldi
+(`com.samsung.android.incallui`), ağ hata ayıklamasına hiç girilmedi. PROGRESS'in önceki
+oturumda yazdığı not **tam olarak işe yaradı.**
+
+İki test turu (ilk sızıntı kontrolü ve ilk T1/T2/T3) bu yüzden geçersiz çıktı ve
+uygulama öne alınıp tekrarlandı. Aşama 4'ün ön plan servisi bu sınıfı tamamen kaldıracak.
+
+### Adım 6 — yazılan kod (01.10)
+
+Durum artık proxy ve hücresel katmanı da taşıyor. Hepsi **eklemeli**: Aşama 1'in yedi
+anahtarı ve ekranı bozulmadı. `flutter analyze` temiz, `flutter build apk --debug` ve
+`--release` geçiyor.
+
+**Tasarım kararı — push/pull ayrımı.** `snapshot()` hem akışa basılan hem `getState`in
+çektiği harita olduğu için sayaçları oraya koymak olay başına yayın demekti: bir sayfa
+yüklemede binlerce olay, §7'nin "seyrek arayüz güncellemesi" maddesinin doğrudan ihlali.
+İkiye ayrıldı:
+
+| | İçerik | Yön |
+| --- | --- | --- |
+| `snapshot(p2pState)` | p2p + `proxyState.toMap()` + `cellularReady` + `cellularInterface` | **basılır** (EventChannel) |
+| `currentState()` | `snapshot(...)` + `activeConnections` / `bytesUp` / `bytesDown` | **çekilir** (`getState`) |
+
+`activeConnections` olarak `live` seçildi, `relaying` değil: tavanın saydığı sayaç o ve
+Adım 4a'da bağımsız doğrulandı (aynı anda `/proc/net/tcp6`'da est=5 ↔ `live=5`).
+
+**İki hata yakalandı ve düzeltildi — ikisi de kod okunurken, cihazda değil:**
+
+| Bulgu | Neden önemli |
+| --- | --- |
+| `publish()` yalnızca `onP2pState`'ten çağrılıyordu | Hücresel ağın düşmesi bir P2P olayı üretmiyor — yani `cellularReady` ekrana **hiç ulaşmayacaktı**. Adım 5'in 1. testinin dayandığı yol tam olarak bu. `onProxyState` ve `onCellularChanged` artık `publishCurrent()` çağırıyor |
+| `stop()` sonunda `cellularReady = false` yazılıyor ama yayın yok | `binder.stop()` listener'ı null'ladığı için callback geri gelmiyor: son yayın `cellularReady: true` ile kalıyordu, yani **durdurulmuş motor ekranda hücresel hazır görünüyordu.** Belgelenmiş `proxy → p2p → binder` sırası bozulmadı, sonuna açık bir `publishCurrent()` eklendi |
+
+Ayrıca `P2pGroupManager.state` `@Volatile` yapıldı: Adım 6 onu ilk kez başka thread'den
+okutuyor (`onCellularChanged` ConnectivityService'in thread'inden geliyor). `publish()`
+zaten `state`'i `onState`'ten **önce** yazıyor, yani callback içinden okunan değer bayat
+değil — doğrulandı, varsayılmadı.
+
+**Ekran:** `_NoInternetNote` silindi (Aşama 1 metniydi, artık yanlış bilgi veriyordu),
+yerine `_ProxyCard` geldi. Kart `isTunnelReady`'ye bakıyor — grup ayakta + dinleyici açık
++ hücresel geçerli — ve hazır değilse **hangi koşulun düştüğünü** yazıyor. "Çalışmıyor"
+demek teşhis değil; §7 uygulamanın işini "sessiz başarısızlığı önlemek" diye tanımlıyor.
+Hazırken macOS'a girilecek satırı mevcut `_CopyRow` ile gösteriyor.
+
+**Canlı sayaç render edilmiyor** — akış olayları sayaç taşımadığı için UI'da null'a
+düşüp titrerdi. Alanlar modelde duruyor, `getState` servis ediyor; canlı gösterim timer +
+coalescing tasarımı ister ve o Aşama 5'in işi.
+
+Hepsi cihazda doğrulandı — yukarıdaki "Adım 6 — doğrulama" tablosu.
+
+### Adım 5 — yeniden tasarımın gerekçesi
+
+Planın dört testinden **ikisi bu operatörde geçersiz**: operatör ağındaki TCP hızlandırıcı
+(PEP) her SYN'i cevaplıyor, yani `connect()` hedefe değil araya giren kutuya tamamlanıyor
+(aşağıdaki Adım 3 bulgusu). Blackhole hedefi bağlanıyor, kapalı port da cevap veriyor —
+`REP 0x04`'ün connect-zaman-aşımı dalı ve `REP 0x05` tetiklenemiyor.
+
+Yerine konan: **uçak modu/veri kesintisi açıkken yeni bağlantı → `REP 0x03`.** Seçimin
+sebebi sadece boşluk doldurmak değildi; `REP 0x03` kodda yazılı olup hiç görülmemiş **tek**
+REP koduydu (`0x01` Adım 2b'de, `0x04`'ün DNS dalı Adım 3'te zaten görülmüştü).
+
+İki ölü yol **koddan silinmedi**: doğru yazılmışlar, yalnızca bu operatörde tetiklenemiyorlar.
+Başka bir operatörde ya da Wi-Fi upstream'de üretilebilirler. Silmek, çalışan kodu ölçüm
+kolaylığı için atmak olurdu.
+
+Sonuçlar yukarıdaki "Adım 5 ölçümü" bölümünde.
 
 ### Adım 4 ölçümü — tarayıcı penceresi (01.10, test device ↔ MacBook)
 

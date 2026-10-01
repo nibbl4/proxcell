@@ -21,6 +21,19 @@ enum EngineStatus {
   };
 }
 
+/// Kotlin tarafındaki `Channels.ProxyStatus` karşılığı — `ProxyState` alt tipleri.
+enum ProxyStatus {
+  stopped,
+  listening,
+  failed;
+
+  static ProxyStatus parse(Object? raw) => switch (raw) {
+    'listening' => ProxyStatus.listening,
+    'failed' => ProxyStatus.failed,
+    _ => ProxyStatus.stopped,
+  };
+}
+
 class EngineState {
   const EngineState({
     required this.status,
@@ -30,11 +43,21 @@ class EngineState {
     this.connectedDeviceCount = 0,
     this.band,
     this.errorMessage,
+    this.proxyStatus = ProxyStatus.stopped,
+    this.proxyPort,
+    this.proxyErrorMessage,
+    this.cellularReady = false,
+    this.cellularInterface,
+    this.activeConnections = 0,
+    this.bytesUp = 0,
+    this.bytesDown = 0,
   });
 
   /// Köprüden ilk durum gelene kadar geçerli olan varsayım.
   static const EngineState initial = EngineState(status: EngineStatus.idle);
 
+  /// Kotlin `Long` → Dart `int`: `StandardMessageCodec` int64 taşıyor, yani
+  /// `as int?` doğru — `num`'a uzanmak gerekmiyor.
   factory EngineState.fromMap(Map<Object?, Object?> map) => EngineState(
     status: EngineStatus.parse(map['status']),
     ssid: map['ssid'] as String?,
@@ -43,6 +66,14 @@ class EngineState {
     connectedDeviceCount: (map['connectedDeviceCount'] as int?) ?? 0,
     band: map['band'] as String?,
     errorMessage: map['errorMessage'] as String?,
+    proxyStatus: ProxyStatus.parse(map['proxyStatus']),
+    proxyPort: map['proxyPort'] as int?,
+    proxyErrorMessage: map['proxyErrorMessage'] as String?,
+    cellularReady: (map['cellularReady'] as bool?) ?? false,
+    cellularInterface: map['cellularInterface'] as String?,
+    activeConnections: (map['activeConnections'] as int?) ?? 0,
+    bytesUp: (map['bytesUp'] as int?) ?? 0,
+    bytesDown: (map['bytesDown'] as int?) ?? 0,
   );
 
   final EngineStatus status;
@@ -53,11 +84,11 @@ class EngineState {
 
   /// Grup sahibinin adresi — pratikte `192.168.49.1`, ama varsayılmıyor:
   /// Kotlin tarafında `WifiP2pInfo.groupOwnerAddress`'ten okunuyor. Aşama 2'de
-  /// proxy'nin bind edeceği adres bu (ARCHITECTURE.md §2).
+  /// proxy'nin bind ettiği adres bu (ARCHITECTURE.md §2).
   final String? ownerAddress;
 
-  /// P2P katmanının verdiği bağlı cihaz sayısı. IP vermez — o bilgi Aşama 2'de
-  /// proxy katmanından gelecek (§4.3).
+  /// P2P katmanının verdiği bağlı cihaz sayısı. IP vermez — o bilgi proxy
+  /// katmanından gelir (§4.3).
   final int connectedDeviceCount;
 
   /// Grubun kurulduğu band: `5GHz`, `auto`. Ölçüm için — §7'de 5 GHz tercih
@@ -66,14 +97,52 @@ class EngineState {
 
   final String? errorMessage;
 
+  // --- proxy katmanı (Aşama 2 / Adım 6) ---
+
+  final ProxyStatus proxyStatus;
+
+  /// Dinlenen port — `listening` değilken null. Hardcode edilmiyor: tavan ve port
+  /// Kotlin tarafının kararı, ekran onu rapor ediyor.
+  final int? proxyPort;
+  final String? proxyErrorMessage;
+
+  /// Hücresel ağ referansı geçerli mi (ARCHITECTURE.md §4.4).
+  ///
+  /// Bu `false`ken grup ayakta ve proxy dinliyor olabilir ama dış bağlantı
+  /// açılamaz — §7'nin "sessiz başarısızlık"ı tam olarak bu hal.
+  final bool cellularReady;
+
+  /// `rmnet0` gibi. Teşhis için: "internet çalışmıyor"u adb kablosu olmadan
+  /// ekranda görünür kılıyor.
+  final String? cellularInterface;
+
+  // --- sayaçlar: yalnızca `getState` taşıyor ---
+  //
+  // Durum akışı bunları taşımıyor (§7, "seyrek arayüz güncellemesi"): bir sayfa
+  // yüklemede binlerce kez değişiyorlar. Akıştan gelen bir olayda üçü de 0 okunur,
+  // o yüzden ekranda canlı gösterilmiyorlar — canlı sayaç Aşama 5'in işi.
+
+  final int activeConnections;
+  final int bytesUp;
+  final int bytesDown;
+
   bool get isActive => status == EngineStatus.active;
   bool get isBusy => status == EngineStatus.starting;
 
   /// Grup ayakta ve paylaşılabilir bilgi eksiksiz mi.
   bool get hasCredentials => ssid != null && passphrase != null;
 
+  /// Laptop'ın gerçekten internete çıkabileceği hal — üç koşulun **hepsi**.
+  ///
+  /// Grup ayakta + dinleyici açık yetmiyor: hücresel referans yoksa her dış soket
+  /// `REP 0x03` ile reddedilir. Ekranın "hazır" demesi bu üçlüye bağlı.
+  bool get isTunnelReady =>
+      isActive && proxyStatus == ProxyStatus.listening && cellularReady;
+
   @override
   String toString() =>
       'EngineState(${status.name}, ssid: $ssid, owner: $ownerAddress, '
-      'devices: $connectedDeviceCount, band: $band, error: $errorMessage)';
+      'devices: $connectedDeviceCount, band: $band, error: $errorMessage, '
+      'proxy: ${proxyStatus.name}:$proxyPort, cellular: $cellularReady '
+      '($cellularInterface))';
 }

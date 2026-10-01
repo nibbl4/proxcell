@@ -35,7 +35,7 @@ class MainActivity : FlutterActivity() {
         controller = engine
 
         MethodChannel(messenger, Channels.CONTROL)
-            .setMethodCallHandler(ControlChannelHandler(engine, permissions, engine))
+            .setMethodCallHandler(ControlChannelHandler(engine, permissions))
 
         EventChannel(messenger, Channels.STATE)
             .setStreamHandler(streamer)

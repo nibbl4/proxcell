@@ -1,6 +1,9 @@
 # Aşama 2 — En basit proxy
 
-> **Durum:** Adım 0, 1, 2a, 2b ve 3 **tamamlandı ve cihazda doğrulandı.** Sıradaki: Adım 4.
+> **Durum: Aşama 2 tamamlandı ve cihazda doğrulandı (01.10, test device ↔ MacBook).**
+> Altı adımın hepsi geçti; tavan ret yolu 170 bağlantıyla ateşlendi (128 servis / 42
+> `REP 0x01`), Adım 5'in dört geçerli testi geçti, durum arayüze taşındı, geçici prob
+> silindi. Bütün ölçümler PROGRESS.md'de. Sıradaki: **Aşama 3.**
 > Tünel çalışıyor: `curl -x socks5h://… https://api.ipify.org` telefonun hücresel public
 > IP'sini döndürüyor.
 >
@@ -447,7 +450,7 @@ Kapanış satırı `up=` / `down=` / `ms=` taşır.
 
 ---
 
-### Adım 4 — Accept döngüsü, tarayıcı  ✅ ölçüldü (01.10)
+### Adım 4 — Accept döngüsü, tarayıcı  ✅ ölçüldü ve ret yolu doğrulandı (01.10)
 
 > **Tavan sayısı ölçümle değişti: 64 değil 128.** Plan 64 diyordu ("bir sayfa ~50 soket");
 > ölçüm tarayıcı hiç açılmadan, yalnız arka plan uygulamalarıyla **46 eşzamanlı** bağlantı
@@ -474,25 +477,58 @@ hatalı istemci thread bombası demek: teşhis edilebilir bir ret yerine OOM al�
 
 ---
 
-### Adım 5 — Hata yolları
+### Adım 5 — Hata yolları  ✅ yeniden tasarlandı ve geçti (01.10)
 
-**Aşama 4 hatalarının doğduğu yer burası.** Dört test:
+**Aşama 4 hatalarının doğduğu yer burası.** Planın dört testinden **ikisi bu operatörde
+üretilemiyor**: operatör ağındaki TCP hızlandırıcı (PEP) her SYN'i cevaplıyor, yani
+`connect()` hedefe değil araya giren kutuya tamamlanıyor (ölçüm: PROGRESS.md, "operatör
+her TCP SYN'i cevaplıyor"). Biri de Adım 1'de bedavaya geçti. Kalan tasarım:
 
-> 1. İndirme ortasında uçak modu → `curl` **saniyeler içinde** hata veriyor (dakikalar
->    değil), arayüz `cellularReady: false`. Asılıyorsa Adım 1'in `closeAllUpstream()`'i
->    bağlanmamış.
-> 2. Uçak modu kapat → logcat'te yeni netId ile `onAvailable`, sonraki `curl` uygulamayı
->    yeniden başlatmadan çalışıyor.
-> 3. "Durdur" → "Başlat" ×3 → `Address already in use` yok, thread artışı yok,
->    `adb shell dumpsys connectivity` istek sayısı sabit.
-> 4. ~~`curl -x socks5h://... http://192.0.2.1/` (TEST-NET, blackhole) → connect zaman
->    aşımından sonra `REP 0x04`.~~ **Adım 3'te geçersizleşti:** operatörün TCP
->    hızlandırıcısı her SYN'i cevaplıyor, bu hedef bağlanıyor. Ölçüm ve yerine ne
->    konacağı PROGRESS.md'de ("operatör her TCP SYN'i cevaplıyor").
+> **T4 — idempotans.** "Durdur" → "Başlat" ×3 → `Address already in use` yok, thread
+> artışı yok, `adb shell dumpsys connectivity` istek sayısı sabit.
+> `reuseAddress` + `bindWithRetry` bunun için yazıldı. **Oturumda ilk koşan test:**
+> ucuz, risksiz, uçak moduna dokunmuyor.
+>
+> **T1 — indirme ortasında uçak modu.** `curl` **saniyeler içinde** hata veriyor
+> (dakikalar değil) ve **ekranda proxy kartı "Hücresel ağ yok — Arayüz: rmnet0"** diyor.
+> Asılıyorsa Adım 1'in `closeAllUpstream()`'i bağlanmamış. Ekran ölçütü Adım 6'nın
+> `cellularReady` yayınına dayanıyor — bu yüzden Adım 6'nın kodu Adım 5'ten **önce**
+> yazıldı.
+>
+> **T2 — uçak modu açıkken yeni bağlantı → `REP 0x03`.** Ölen blackhole testinin yerine
+> gelen bu. `NoCellularException` → `REP_NETWORK_UNREACHABLE` yolu, ve **tek
+> doğrulanmamış REP kodu** o (`0x01` Adım 2b + 4b'de, `0x04` DNS dalıyla Adım 3'te
+> görüldü).
+>
+> **T3 — uçak modu kapat.** Logcat'te yeni netId ile `onAvailable`, sonraki `curl`
+> uygulamayı yeniden başlatmadan çalışıyor. Veri kapat/aç turuyla **iki kez bedavaya
+> geçti** (Adım 1 ve 4a); uçak moduyla teyit ediliyor.
+
+**Ölü iki test — koddan silinmiyor:**
+
+| Test | Neden ölü |
+| --- | --- |
+| ~~`http://192.0.2.1/` (TEST-NET, blackhole) → connect zaman aşımı `REP 0x04`~~ | PEP bu hedefe **bağlanıyor** (~50 ms). Adım 4b'de tam bu özellik tavanın ret yolunu tetiklemek için *araç* olarak kullanılıyor: 170 bağlantı ~7 sn asılı kalıyor |
+| ~~Kapalı porta bağlan → `REP 0x05` (connection refused)~~ | Kapalı porta da PEP cevap veriyor (`example.com:81` → ~100 ms'de bağlandı) |
+
+Kod yolları doğru yazılmış, yalnızca bu operatörde tetiklenemiyorlar — başka bir
+operatörde ya da Wi-Fi upstream'de üretilebilirler. Silmek, çalışan kodu ölçüm
+kolaylığı için atmak olurdu.
+
+**Uçak modu riski biliniyor.** Geçen oturumda tur modemi `EDGE`'de bıraktı
+(`mLte=Invalid`, sinyal güçlü ama ping 0.7–4 s). Bu yüzden T1–T3 oturumun **en
+sonunda** koşuyor: modem bozulsa bile Adım 4b ve Adım 6 doğrulamaları kurtarılmış olur.
+Çözüm telefonu yeniden başlatmak.
 
 ---
 
-### Adım 6 — Durumu arayüze taşı + ölçümleri yaz
+### Adım 6 — Durumu arayüze taşı + ölçümleri yaz  ✅ doğrulandı (01.10)
+
+> **Sıra bilerek değişti: Adım 6 Adım 5'ten önce yazıldı.** Adım 5'in T1 testinin
+> başarı ölçütü "arayüz `cellularReady: false` gösteriyor" ve o alan burada doğuyor;
+> ters sırada o test logcat'ten okunmak zorunda kalırdı. Yazılan kodun dökümü ve
+> kod okunurken yakalanan iki hata PROGRESS.md'de ("Adım 6 — yazılan kod").
+> **Prob henüz silinmedi** — Adım 5'in teşhis aleti, en sonda gidiyor.
 
 `debugProbeCellular`'ı sil (metot sabiti, handler dalı, engine implementasyonu).
 
@@ -654,7 +690,7 @@ Her adımın kendi doğrulaması yukarıda. Aşama bitti demek için, sıfırdan
 4. `networksetup -setsocksfirewallproxy Wi-Fi 192.168.49.1 1080` +
    `-setsocksfirewallproxystate Wi-Fi on` → Safari'de sayfa render ediyor.
 5. Chrome'da sayfa render ediyor (gerekiyorsa `chrome://flags/#enable-quic` → Disabled).
-6. Adım 5'in dört hata yolu testi geçiyor.
+6. Adım 5'in dört **geçerli** hata yolu testi geçiyor (ikisi PEP yüzünden ölü).
 7. PROGRESS.md ölçüm tablosu dolu, `debugProbeCellular` silinmiş,
    `flutter build apk --release` geçiyor.
 
