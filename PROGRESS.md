@@ -3,7 +3,7 @@
 > Bu dosya "neredeyiz" sorusunun tek cevabı. Mimari ve kararlar için `ARCHITECTURE.md`.
 > Her adım tamamlandığında güncellenir. Kural (ARCHITECTURE.md §11): her oturumda tek aşama.
 
-**Şu an:** Aşama 2 — en basit proxy. Adım 0, 1 ve 2a tamamlandı, Adım 2b sırada.
+**Şu an:** Aşama 2 — en basit proxy. Adım 0, 1, 2a ve 2b tamamlandı, Adım 3 (tam tünel) sırada.
 
 ---
 
@@ -93,7 +93,7 @@ _(yok)_
 
 ---
 
-## Aşama 2 — En basit proxy  [3/7]
+## Aşama 2 — En basit proxy  [4/7]
 
 > **Tasarım ayrıntısı `docs/asama-2-plan.md`'de:** SOCKS5 bayt düzeni (RFC 1928), REP kod
 > eşlemesi, röle ve yarı kapanma kuralları, istemci davranışları, tuzaklar. Bu dosya
@@ -136,7 +136,11 @@ Aşama 1'den devralınan zemin:
       · MacBook'tan iki bağlantı kabul edildi (`[c1]`, `[c2]` — `192.168.49.201`)
       · Eş filtresi ret dalı da doğrulandı: `[c3] 127.0.0.1 grup dışından — reddedildi`
       · **Bu adımda bir tasarım kararı ölçümle değişti — aşağıya bak**
-- [ ] **Adım 2b** — SOCKS5 el sıkışması, her zaman hata cevabı
+- [x] **Adım 2b** — SOCKS5 el sıkışması, her zaman hata cevabı
+      · **doğrulandı: test device ↔ MacBook / 01.10** — ölçümler aşağıda
+      · `net/Socks5Handshake.kt` (yeni), `BlockingSocksServer.handle()` yeniden yazıldı
+      · 54 bağlantı, 51 el sıkışma tamamlandı, 3 hata dalının **her biri tam bir kez**
+      · Tek sürpriz yok: ilk derlemede ilk çalıştırmada geçti
 - [ ] **Adım 3** — Tam tünel, tek bağlantı (`curl --socks5-hostname`)
 - [ ] **Adım 4** — Accept döngüsü, tarayıcıda sayfa
 - [ ] **Adım 5** — Hata yolları (uçak modu, yeniden başlatma, blackhole)
@@ -209,6 +213,49 @@ Eş filtresi sayesinde dışarıdan gelen bir bağlantı açık proxy bulmuyor, 
 kapanan bir port buluyor. **Açık iş (Aşama 3):** `Os.socket` + P2P ağına
 `Network.bindSocket(FileDescriptor)` ile belirli adrese dönülebilir; `ServerSocket`'in
 dosya tanıtıcısına public API olmadığı için Aşama 2'de yapılmadı.
+
+### Adım 2b ölçümü — el sıkışma ve uzak DNS
+
+Mac gruba katılınca internetini kaybettiği için testler tek betikte: katıl → ölç →
+eski ağa dön (betik scratchpad'de, depoya girmedi).
+
+| # | Ne denendi | İstemci tarafı | Logcat |
+| --- | --- | --- | --- |
+| 1 | `curl -x socks5h://…  http://example.com` | `Can't complete SOCKS5 connection … (1)` — **(1) bizim yazdığımız REP 0x01** | `[c1] ATYP=0x03 example.com:80` |
+| 2 | `curl -x socks5h://… http://93.184.215.14/` | aynı, `(1)` | `[c2] ATYP=0x01 93.184.215.14:80` |
+| 3 | `curl -x http://…` (HTTP istemci SOCKS portuna) | `Empty reply from server` | `[c3] cevapsız kapatıldı: HTTP istemci … ('G')` |
+| 4 | Bağlan, hiçbir şey gönderme | — | `[c4] el sıkışma zaman aşımı (10000 ms)` — 11:33:12.589 → 11:33:22.596, **tam 10 007 ms** |
+| 5 | `curl -x socks5://…` (h yok) | `Could not resolve host` | `[c5] istemci el sıkışma ortasında kapattı` (EOF dalı bedavaya doğrulandı) |
+
+**Ana çıktı — uzak DNS çalışıyor.** `[c1]`'in `ATYP=0x03 example.com:80` satırı, hostname'in
+çözülmeden proxy'ye geldiğinin kanıtı. Bu kanıt röle yazılmadan alındı: Adım 3'te bir şey
+patlarsa parser'ın temiz olduğu biliniyor.
+
+**5 numaralı test planda "yerel DNS ölü" kanıtıydı, ikisini birden verdi.** curl proxy'ye
+bağlanıp *sonra* yerel çözümlemede patlıyor, yani soketi el sıkışma ortasında kapatıyor —
+`EOFException` dalı planlanmadan doğrulandı.
+
+#### macOS sistem SOCKS ölçümü (plan testi 5)
+
+`networksetup -setsocksfirewallproxy Wi-Fi 192.168.49.1 1080` + Safari.
+
+| Ölçüm | Sonuç |
+| --- | --- |
+| CFNetwork hostname mi gönderiyor | **Evet — 50/51 el sıkışmanın hepsi `ATYP=0x03`.** Varsayılmadı, görüldü |
+| Tek `ATYP=0x01` | Bizim IP literal testimiz (`[c2]`), sistemden değil |
+| 12 saniyede kaç bağlantı | **54** — 20 benzersiz host |
+| Sistem proxy'nin kapsamı | Safari'yle sınırlı değil: `ocsp2.apple.com`, `p157-quota.icloud.com`, `*.spotify.com`, `example.org` — **makinedeki her TCP uygulaması** aynı sokete geldi |
+
+Son satır Aşama 3 için uyarı: sistem SOCKS'ı açmak laptop'ın *tüm* TCP trafiğini proxy'ye
+yıkıyor. Bir sayfa için ~50 bağlantı tahmini (plan Adım 4) doğru çıktı ama alt sınır —
+Adım 4'ün 64 bağlantı tavanı arka plan uygulamalarıyla birlikte ölçülmeli.
+
+#### Bilinen ve kabul edilen: el sıkışma accept döngüsünü bloklar
+
+4 numaralı testteki 10 saniyede dinleyici başka bağlantı kabul edemez. Bağlantı başına
+thread Adım 3/4'ün kalemi (§9: "havuzları boşver"); Adım 2b'de bu bir **özellik** — zaman
+aşımını gözle görülür kılıyor. 54 bağlantılık sistem SOCKS testinde bile sıkışma olmadı,
+çünkü her el sıkışma ~10 ms sürüyor.
 
 ### Adım 1'in yan bulguları
 

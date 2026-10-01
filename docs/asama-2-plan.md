@@ -1,6 +1,11 @@
 # Aşama 2 — En basit proxy
 
-> **Durum:** Adım 0, 1 ve 2a **tamamlandı ve cihazda doğrulandı.** Sıradaki: Adım 2b.
+> **Durum:** Adım 0, 1, 2a ve 2b **tamamlandı ve cihazda doğrulandı.** Sıradaki: Adım 3.
+>
+> **Adım 2b sürprizsiz geçti** — planın bayt düzeni, REP eşlemesi ve ilk-bayt teşhisi
+> olduğu gibi uygulandı. İki ek bulgu PROGRESS.md'de: macOS sistem SOCKS'ı gerçekten
+> `ATYP 0x03` gönderiyor (ölçüldü, varsayılmadı) ve `socks5://` testi `EOFException`
+> dalını bedavaya doğruladı.
 > Nerede olduğumuz ve bütün ölçümler için `PROGRESS.md`'ye bak — bu dosya *tasarım*,
 > o dosya *durum*. Çelişirlerse PROGRESS.md doğrudur.
 >
@@ -261,7 +266,7 @@ SOCKS parser'ın olmadığını biliyorsun.
 
 ---
 
-### Adım 2b — El sıkışma, her zaman hata cevabı
+### Adım 2b — El sıkışma, her zaman hata cevabı  ✅ (01.10)
 
 Yeni: `net/Socks5Handshake.kt` (§8'deki isim).
 
