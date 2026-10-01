@@ -3,7 +3,9 @@
 > Bu dosya "neredeyiz" sorusunun tek cevabı. Mimari ve kararlar için `ARCHITECTURE.md`.
 > Her adım tamamlandığında güncellenir. Kural (ARCHITECTURE.md §11): her oturumda tek aşama.
 
-**Şu an:** Aşama 2 — en basit proxy. Adım 0, 1, 2a ve 2b tamamlandı, Adım 3 (tam tünel) sırada.
+**Şu an:** Aşama 2 — en basit proxy. Adım 0–3 tamamlandı. **Tünel çalışıyor:** laptop'ta
+sayfa açılıyor ve çıkış IP'si telefonun hücresel IP'si. Sıradaki: Adım 4 (bağlantı tavanı,
+tarayıcı).
 
 ---
 
@@ -93,7 +95,7 @@ _(yok)_
 
 ---
 
-## Aşama 2 — En basit proxy  [4/7]
+## Aşama 2 — En basit proxy  [5/7]
 
 > **Tasarım ayrıntısı `docs/asama-2-plan.md`'de:** SOCKS5 bayt düzeni (RFC 1928), REP kod
 > eşlemesi, röle ve yarı kapanma kuralları, istemci davranışları, tuzaklar. Bu dosya
@@ -141,7 +143,12 @@ Aşama 1'den devralınan zemin:
       · `net/Socks5Handshake.kt` (yeni), `BlockingSocksServer.handle()` yeniden yazıldı
       · 54 bağlantı, 51 el sıkışma tamamlandı, 3 hata dalının **her biri tam bir kez**
       · Tek sürpriz yok: ilk derlemede ilk çalıştırmada geçti
-- [ ] **Adım 3** — Tam tünel, tek bağlantı (`curl --socks5-hostname`)
+- [x] **Adım 3** — Tam tünel · **doğrulandı: test device ↔ MacBook / 01.10**
+      · `net/ConnectionRelay.kt` (+ `TrafficCounters`) yeni; `BlockingSocksServer`
+        bağlantı başına thread'e geçti, `connectUpstream()` REP eşlemesini yapıyor
+      · **`curl -x socks5h://192.168.49.1:1080 https://api.ipify.org` → `203.0.113.62`**
+        — Adım 1'de mühürlü soketin ölçülen hücresel public IP'sinin aynısı. Proje tek satırda
+      · Sürpriz: operatör her TCP SYN'i cevaplıyor — aşağıdaki PEP bulgusu
 - [ ] **Adım 4** — Accept döngüsü, tarayıcıda sayfa
 - [ ] **Adım 5** — Hata yolları (uçak modu, yeniden başlatma, blackhole)
 - [ ] **Adım 6** — Durumu arayüze taşı, probu sil, ölçümleri yaz
@@ -256,6 +263,43 @@ Adım 4'ün 64 bağlantı tavanı arka plan uygulamalarıyla birlikte ölçülme
 thread Adım 3/4'ün kalemi (§9: "havuzları boşver"); Adım 2b'de bu bir **özellik** — zaman
 aşımını gözle görülür kılıyor. 54 bağlantılık sistem SOCKS testinde bile sıkışma olmadı,
 çünkü her el sıkışma ~10 ms sürüyor.
+
+### Adım 3 ölçümü — tünel
+
+| Test | Sonuç |
+| --- | --- |
+| `http://example.com` | HTML gövde tam geldi (`up=74 down=1041 ms=217`) |
+| `https://example.com` | `http=200`, `ssl_verify_result=0` — **kör röle + TLS geçişi**, §2'nin çekirdek iddiası |
+| `https://api.ipify.org` | **`203.0.113.62`** — Adım 1'in mühürlü soket ölçümüyle birebir aynı |
+| 5 MB indirme | 7.75 s, **645 KB/s ≈ 5.2 Mbit/s** (`down=5012484`) |
+| 8 eşzamanlı bağlantı | 8/8 `http=200`, hepsi ~1.9 s |
+| Yarı kapanma (HTTP/1.0 `Connection: close`) | `http=200 boyut=713` — gövde sonu FIN ile geldi, asılma yok |
+| Thread sızıntısı | Yok. Her şey bittikten sonra `ps -T` sadece `proxcell-accept` gösteriyor |
+| Olmayan host (`*.invalid` ve `*.com`) | `REP 0x04` — curl mesajındaki `(4)` bizim yazdığımız kod. Operatör resolver'ı DNS hijack **yapmıyor** |
+
+#### Beklenmedik: operatör her TCP SYN'i cevaplıyor (PEP)
+
+Planın Adım 5 testlerinden ikisi bu cihazda/operatörde **yazıldığı gibi çalışmıyor**.
+
+| Hedef | Normal ağdan (kontrol) | Proxy üzerinden (hücresel) |
+| --- | --- | --- |
+| `192.0.2.1:80` (TEST-NET, blackhole) | 8 sn zaman aşımı, TCP yok (`curl=28`) | **~50 ms'de bağlandı**, `up=72 down=0`, 7.2 s sonra karşı taraf kapattı |
+| `example.com:81` (kapalı port) | 8 sn zaman aşımı (`curl=28`) | **~100 ms'de bağlandı**, `up=77 down=0`, 7.2 s sonra kapandı |
+
+Operatör ağında bir TCP hızlandırıcı (PEP) var: `connect()` hedefe değil, araya giren
+kutuya tamamlanıyor. Sonuçları:
+
+- **`REP 0x05` (connection refused) ve connect zaman aşımı kaynaklı `REP 0x04` bu
+  operatörde üretilemiyor.** Kod yolları yazıldı ve doğru; tetiklenemiyorlar.
+  `REP 0x04`'ün DNS dalı doğrulandı (yukarıdaki tablo), `REP 0x03` Adım 5'te uçak moduyla
+  ölçülecek.
+- **Adım 5'in "blackhole" testi yeniden tasarlanmalı** — plan `192.0.2.1`'i öneriyor,
+  o hedef burada bağlanıyor. Yerine: gerçekten var olan ama cevap vermeyen bir servis,
+  ya da connect zaman aşımını hiç test etmeyip yalnızca `onLost` yolunu ölçmek.
+- Röle açısından sorun yok: her iki vakada da `down=0` ile temiz kapanış, asılma yok.
+- §2'yi değiştirmiyor. PEP telefonun *yukarısında*; TTL argümanı telefonun kendi paketini
+  üretmesiyle ilgili ve o hâlâ geçerli. Ama "bağlantı kuruldu" artık "hedef ulaşılabilir"
+  demek değil — teşhis yaparken akılda tutulacak.
 
 ### Adım 1'in yan bulguları
 

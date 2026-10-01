@@ -10,9 +10,12 @@ import java.net.BindException
 import java.net.Inet4Address
 import java.net.InetAddress
 import java.net.InetSocketAddress
+import java.net.ConnectException
+import java.net.NoRouteToHostException
 import java.net.ServerSocket
 import java.net.Socket
 import java.net.SocketTimeoutException
+import java.net.UnknownHostException
 import java.util.concurrent.atomic.AtomicLong
 
 /**
@@ -22,9 +25,9 @@ import java.util.concurrent.atomic.AtomicLong
  * açıkça Aşama 3'e koyuyor; bloklayan bir sunucuya o adı vermek içeriğiyle çelişen bir
  * dosya adı bırakırdı. Aşama 3 `NioProxyServer.kt`'yi getirip bunu silecek.
  *
- * **Adım 2b kapsamı:** dinle + SOCKS5 el sıkış + hedefi logla, sonra her isteği
- * reddet. Tünel ([ConnectionRelay]) Adım 3'te, accept döngüsünün bağlantı başına
- * thread açması Adım 4'te geliyor.
+ * **Adım 3 kapsamı:** dinle + SOCKS5 el sıkış + hücresele mühürlü upstream aç +
+ * [ConnectionRelay] ile çift yönlü bayt taşı. Bağlantı tavanı ve sayaçların arayüze
+ * taşınması Adım 4 ve 6'nın kalemi.
  */
 class BlockingSocksServer(
     /** Grubun sahibi adres — `P2pState.Active.ownerAddress`'ten gelir, hardcode değil. */
@@ -41,6 +44,9 @@ class BlockingSocksServer(
     private var running = false
 
     private val nextId = AtomicLong(0)
+
+    /** Adım 6'da `getState` ile çekilecek; şimdilik kapanış log satırını besliyor. */
+    val counters = TrafficCounters()
 
     fun start() {
         if (running) return
@@ -86,16 +92,15 @@ class BlockingSocksServer(
     }
 
     /**
-     * Adım 2b: el sıkış, hedefi logla, **kasten** hata cevabı dön.
+     * Accept döngüsünü boşaltır: her bağlantı kendi thread'inde servis edilir.
      *
-     * Tünel Adım 3'ün işi. Bu ara adımın bütün değeri logcat satırında: istemcinin
-     * istediği host + port burada görünüyorsa uzak DNS çalışıyor demektir — ve bu
-     * kanıt röle yazılmadan alındığı için, Adım 3'te bir şey patlarsa parser'ın temiz
-     * olduğunu biliyorsun.
+     * Adım 2b'de el sıkışma accept döngüsünde çalışıyordu; tünel bloklayan ve uzun ömürlü
+     * olduğu için artık mümkün değil. Thread isimleri `adb shell ps -T` ve logcat'in
+     * thread kolonunda görünüyor: `proxcell-accept`, `proxcell-c17`, `proxcell-c17-down`.
      *
-     * **El sıkışma accept döngüsünün kendi thread'inde çalışıyor.** Bağlantı başına
-     * thread Adım 3/4'ün kalemi (§9: "havuzları boşver"). Tek laptop hedefi için
-     * yeterli, ve 10 sn'lik el sıkışma zaman aşımını gözle görülür kılıyor.
+     * **Bağlantı tavanı yok — Adım 4'ün kalemi.** Adım 2b ölçümü gösterdi ki macOS sistem
+     * SOCKS'ı açıldığında makinenin *tüm* TCP trafiği buraya geliyor (12 saniyede 54
+     * bağlantı). Adım 3'ün doğrulaması `curl` ile sınırlı, orada sorun değil.
      */
     private fun handle(client: Socket) {
         val id = nextId.incrementAndGet()
@@ -108,34 +113,42 @@ class BlockingSocksServer(
             runCatching { client.close() }
             return
         }
-        Log.i(TAG, "[c$id] $peer bağlandı")
 
+        Thread({ serve(id, peer, client) }, "proxcell-c$id").start()
+    }
+
+    /** El sıkışma → upstream → röle. Dönerken soketler kapalıdır. */
+    private fun serve(id: Long, peer: String, client: Socket) {
         // Bağlanıp hiçbir şey söylemeyen bir istemci olmasa thread'i süresiz tutardı.
-        // Gerçek zaman aşımı yönetimi Aşama 3'ün; bu tek satır test oturumunu ayakta
-        // tutan iskele. Adım 3 röleden önce bunu 0'layacak.
+        // Gerçek zaman aşımı yönetimi Aşama 3'ün geri kalanının; bu iskele.
         runCatching { client.soTimeout = HANDSHAKE_TIMEOUT_MS }
+        runCatching { client.tcpNoDelay = true }
 
-        // Stream'ler burada, tek yerde kuruluyor: Adım 3'te ConnectionRelay AYNI
-        // nesneleri alacak. Röle Socket'ten yeniden türetirse istemcinin pipeline'ladığı
-        // baytlar atılan tamponda kalır ve sessizce kaybolur.
+        // Stream'ler tek yerde kuruluyor ve AYNI nesneler röleye geçiyor. ConnectionRelay
+        // Socket'ten yeniden türetseydi istemcinin pipeline'ladığı baytlar atılan tamponda
+        // kalır ve sessizce kaybolurdu.
         val input = DataInputStream(BufferedInputStream(client.getInputStream(), STREAM_BUFFER))
         val output = BufferedOutputStream(client.getOutputStream(), STREAM_BUFFER)
         val handshake = Socks5Handshake(input, output)
+        var upstream: Socket? = null
 
         try {
             val target = handshake.negotiate()
             handshake.lastWarning?.let { Log.w(TAG, "[c$id] $it") }
-            Log.i(
-                TAG,
-                "[c$id] ATYP=${handshake.atypLabel} ${target.label} istendi — " +
-                    "Adım 2b: tünel yok, REP 0x01",
-            )
-            handshake.reply(Socks5Handshake.REP_GENERAL_FAILURE)
+
+            val socket = connectUpstream(target)
+            upstream = socket
+            handshake.replySuccess()
+
+            // Röleden önce zaman aşımı kalkar: tünelde sessiz kalmak normaldir.
+            // Bir tarafın ölümünü soketin kapanması haber veriyor, timer değil.
+            client.soTimeout = 0
+            Log.i(TAG, "[c$id] $peer → ${target.label} açıldı (${binder.interfaceName ?: "?"})")
+
+            ConnectionRelay(id, target.label, client, input, output, socket, counters).run()
         } catch (e: Socks5Exception) {
             if (e.rep >= 0) {
                 runCatching { handshake.reply(e.rep) }
-                // Not: format() mesajdan SONRA uygulanmıyor — e.message içinde bir '%'
-                // olursa patlardı. REP ayrı ayrı biçimlendiriliyor.
                 val rep = "0x%02X".format(e.rep)
                 Log.w(TAG, "[c$id] reddedildi (REP $rep): ${e.message}")
             } else {
@@ -143,14 +156,57 @@ class BlockingSocksServer(
                 Log.w(TAG, "[c$id] cevapsız kapatıldı: ${e.message}")
             }
         } catch (e: SocketTimeoutException) {
-            // Ne istediğini bilmiyoruz; yazacak anlamlı bir REP yok.
-            Log.w(TAG, "[c$id] el sıkışma zaman aşımı (${HANDSHAKE_TIMEOUT_MS} ms)")
+            // El sıkışma zaman aşımı: ne istediğini bilmiyoruz, yazacak anlamlı REP yok.
+            Log.w(TAG, "[c$id] el sıkışma zaman aşımı ($HANDSHAKE_TIMEOUT_MS ms)")
         } catch (e: EOFException) {
             Log.w(TAG, "[c$id] istemci el sıkışma ortasında kapattı")
         } catch (e: IOException) {
             Log.w(TAG, "[c$id] el sıkışma hatası: ${e.javaClass.simpleName}: ${e.message}")
         } finally {
+            // Röle kendi soketlerini kapatıyor; buradakiler hata yollarının temizliği.
             runCatching { client.close() }
+            upstream?.let {
+                runCatching { it.close() }
+                // Kayıttan düşmezse CellularBinder.onLost kapalı soketi kapatmaya çalışır:
+                // zararsız ama sızıntı.
+                binder.release(it)
+            }
+        }
+    }
+
+    /**
+     * Hedefe **hücresel ağa mühürlü** yeni bir soket açar — projenin bütün sebebi
+     * (ARCHITECTURE.md §4.4). Hata dallarını SOCKS5 REP kodlarına çevirir.
+     *
+     * Domain geldiyse çözümleme de hücresel resolver'da: `InetAddress.getByName`
+     * varsayılan ağın resolver'ını kullanırdı ve P2P grubu ayaktayken ya asılır ya
+     * `UnknownHostException` atardı.
+     */
+    private fun connectUpstream(target: Socks5Target): Socket {
+        val addresses = try {
+            target.literal?.let { arrayOf(it) } ?: binder.resolve(target.host!!)
+        } catch (e: NoCellularException) {
+            throw Socks5Exception(Socks5Handshake.REP_NETWORK_UNREACHABLE, "hücresel ağ yok (DNS)")
+        } catch (e: UnknownHostException) {
+            // RFC 1928'de "DNS başarısız" diye bir REP yok; host unreachable en yakını.
+            throw Socks5Exception(Socks5Handshake.REP_HOST_UNREACHABLE, "çözümlenemedi: ${target.host}")
+        } catch (e: IOException) {
+            throw Socks5Exception(Socks5Handshake.REP_GENERAL_FAILURE, "DNS hatası: ${e.message}")
+        }
+
+        return try {
+            binder.openSocket(addresses, target.port, CONNECT_TIMEOUT_MS)
+        } catch (e: NoCellularException) {
+            throw Socks5Exception(Socks5Handshake.REP_NETWORK_UNREACHABLE, "hücresel ağ yok")
+        } catch (e: ConnectException) {
+            throw Socks5Exception(Socks5Handshake.REP_CONNECTION_REFUSED, "reddedildi: ${target.label}")
+        } catch (e: NoRouteToHostException) {
+            throw Socks5Exception(Socks5Handshake.REP_NETWORK_UNREACHABLE, "rota yok: ${target.label}")
+        } catch (e: SocketTimeoutException) {
+            // REP 0x06 (TTL expired) YANLIŞ — bağlantı zaman aşımı TTL'le ilgili değil.
+            throw Socks5Exception(Socks5Handshake.REP_HOST_UNREACHABLE, "connect zaman aşımı: ${target.label}")
+        } catch (e: IOException) {
+            throw Socks5Exception(Socks5Handshake.REP_GENERAL_FAILURE, "${e.javaClass.simpleName}: ${e.message}")
         }
     }
 
@@ -238,6 +294,12 @@ class BlockingSocksServer(
          * `soTimeout = 0` yapılacak: tünelde sessiz kalmak normaldir.
          */
         private const val HANDSHAKE_TIMEOUT_MS = 10_000
+
+        /**
+         * Dış bağlantı için üst sınır. Blackhole bir hedefte (TEST-NET 192.0.2.1) istemci
+         * bu kadar bekleyip `REP 0x04` alıyor — sonsuza kadar asılmıyor.
+         */
+        private const val CONNECT_TIMEOUT_MS = 10_000
 
         private const val STREAM_BUFFER = 8192
         private const val TAG = "Proxcell"

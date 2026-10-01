@@ -1,6 +1,8 @@
 # Aşama 2 — En basit proxy
 
-> **Durum:** Adım 0, 1, 2a ve 2b **tamamlandı ve cihazda doğrulandı.** Sıradaki: Adım 3.
+> **Durum:** Adım 0, 1, 2a, 2b ve 3 **tamamlandı ve cihazda doğrulandı.** Sıradaki: Adım 4.
+> Tünel çalışıyor: `curl -x socks5h://… https://api.ipify.org` telefonun hücresel public
+> IP'sini döndürüyor.
 >
 > **Adım 2b sürprizsiz geçti** — planın bayt düzeni, REP eşlemesi ve ilk-bayt teşhisi
 > olduğu gibi uygulandı. İki ek bulgu PROGRESS.md'de: macOS sistem SOCKS'ı gerçekten
@@ -386,7 +388,7 @@ bağımsız olduğunu kanıtlayan hata ayıklama yolu:
 
 ---
 
-### Adım 3 — Tam tünel, tek bağlantı
+### Adım 3 — Tam tünel, tek bağlantı  ✅ (01.10)
 
 Yeni: `net/ConnectionRelay.kt` (§8'deki isim).
 
@@ -477,8 +479,10 @@ hatalı istemci thread bombası demek: teşhis edilebilir bir ret yerine OOM al�
 >    yeniden başlatmadan çalışıyor.
 > 3. "Durdur" → "Başlat" ×3 → `Address already in use` yok, thread artışı yok,
 >    `adb shell dumpsys connectivity` istek sayısı sabit.
-> 4. `curl -x socks5h://... http://192.0.2.1/` (TEST-NET, blackhole) → connect zaman
->    aşımından sonra `REP 0x04`, thread serbest.
+> 4. ~~`curl -x socks5h://... http://192.0.2.1/` (TEST-NET, blackhole) → connect zaman
+>    aşımından sonra `REP 0x04`.~~ **Adım 3'te geçersizleşti:** operatörün TCP
+>    hızlandırıcısı her SYN'i cevaplıyor, bu hedef bağlanıyor. Ölçüm ve yerine ne
+>    konacağı PROGRESS.md'de ("operatör her TCP SYN'i cevaplıyor").
 
 ---
 
