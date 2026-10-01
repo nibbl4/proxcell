@@ -95,6 +95,10 @@ _(yok)_
 
 ## Aşama 2 — En basit proxy  [3/7]
 
+> **Tasarım ayrıntısı `docs/asama-2-plan.md`'de:** SOCKS5 bayt düzeni (RFC 1928), REP kod
+> eşlemesi, röle ve yarı kapanma kuralları, istemci davranışları, tuzaklar. Bu dosya
+> nerede olduğumuzu, o dosya ne yapacağımızı anlatır.
+
 Tek bağlantı, tek hedef, tünel. Başarı: laptop'ta bir sayfa açılıyor.
 **En riskli aşama** — ARCHITECTURE.md §4.4'teki yanlış arayüz problemi burada çıkacak.
 
