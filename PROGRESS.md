@@ -6,9 +6,15 @@
 **Şu an:** **Aşama 3 / Adım 1 tamamlandı ve cihazda doğrulandı (01.10 gece).** Proxy artık
 tek selector thread'inde: **60 eşzamanlı tünelde tepe 5 thread** (eskiden 51 tünelde 91).
 `BlockingSocksServer` silindi, `NioProxyServer` geldi; tavan, boşta süpürücüsü, REP eşlemesi
-ve T1 regresyonsuz geçti. Adım 4 (belirli adrese bind) **ölçümle kapandı**. Sıradaki:
-**tarayıcı penceresi (`browsetest.sh`) — §9'un başarı ölçütü, insan gezinmesi gerektiriyor**,
-sonra Adım 2 (tampon havuzu).
+ve T1 regresyonsuz geçti. Adım 4 (belirli adrese bind) **ölçümle kapandı**.
+
+**Ardından (02.10, kullanıcı isteği — sıra dışı):** ağ adı/parola düzenleme ve veri sayacı
+ekranda. İkisi de §9'un Aşama 5 kalemi; **bilinçli sapma**, aşağıdaki "Aşama 5'ten öne
+çekilenler" bölümünde gerekçesiyle. Yan kazanç: parola artık kalıcı, yani ölçüm betikleri
+parolayı her başlatmada telefon ekranından okumak zorunda değil.
+
+Sıradaki: **tarayıcı penceresi (`browsetest.sh`) — §9'un başarı ölçütü, insan gezinmesi
+gerektiriyor**, sonra Adım 2 (tampon havuzu).
 
 ---
 
@@ -56,8 +62,8 @@ Sıra ölçüme göre dizildi: en çok acıtan borç önce, en riskli yeniden ya
 - **Firefox hiçbir sayfa açmıyor.** Şüpheli `network.proxy.socks_remote_dns` + DoH.
   Doğrulanmadı; §6'nın istemci tablosuna aday. **Çözüm istemci ayarı olmayacak** (kullanıcı
   kuralı): telefonda DNS rölesi gerekiyor, yani ayrı bir tasarım kararı.
-- **`getState`i çağıran yok.** Sayaçlar Kotlin'de servis ediliyor, Dart'ta çağıran yok.
-  Canlı gösterim (timer + coalescing) Aşama 5'in kalemi — Aşama 3'te dokunulmayabilir.
+- ~~**`getState`i çağıran yok.**~~ ✅ 02.10'da kapandı: ekran 2 sn'lik timer'la çekiyor ve
+  veri sayacını besliyor (aşağıdaki "Aşama 5'ten öne çekilenler").
 - ~~**Ölü proxy düzeltmesi ölçülmedi.**~~ ✅ Adım 1'de cihazda üretildi ve doğrulandı
   (`toybox nc` ile port kapma → `Failed` → Mac katılınca kurtarma). Ölçüm aşağıda.
 
@@ -1023,7 +1029,62 @@ rapor ediyor. Kalıcı çözüm Aşama 4'ün ön plan servisi.
 
 
 ## Aşama 4 — Servise taşı  [0/?]
+
 ## Aşama 5 — Arayüz  [0/?]
+
+### Aşama 5'ten öne çekilenler (02.10, cihazda doğrulandı)
+
+§11 "her oturumda tek aşama" diyor ve bu iki kalem §9'a göre Aşama 5'in işi. Kullanıcı
+isteğiyle öne çekildi; sapma bilinçli ve kapsamı dar tutuldu — istemci listesi, canlı hız
+ve QR hâlâ Aşama 5'te.
+
+**Neden zararsız olduğu:** ikisi de yalnız **mevcut** veriyi kullanıyor. Parola zaten
+`P2pGroupManager` tarafından üretiliyordu (`setPassphrase` Aşama 1'den beri çağrılıyor),
+bayt sayaçları zaten `TrafficCounters`'ta duruyor ve `getState` onları zaten servis ediyordu
+— PROGRESS'in "`getState`i çağıran yok" borcu bu oturumda kapandı. Ağ katmanına tek satır
+girmedi.
+
+#### 1. Ağ adı ve parola artık kullanıcının
+
+| Karar | Gerekçe |
+| --- | --- |
+| Ayarların sahibi **native taraf** (`p2p/GroupSettings.kt`, `SharedPreferences`) | §3 Flutter'a yalnız arayüzü veriyor; Aşama 4'te motor servise taşınınca grup, Flutter hiç açılmadan kurulabilmeli |
+| Doğrulama da native tarafta | Kuralı dayatan `WifiP2pConfig` (SSID öneki, 32 bayt, WPA2'nin 8-63 karakteri). Kuralın kopyasını ekranda tutmak iki yerin ayrışması demek; mesaj olduğu gibi forma dönüyor |
+| SSID öneki (`DIRECT-px-`) **sabit**, kullanıcı yalnız kuyruğu yazıyor | Wi-Fi Direct standardı `DIRECT-` şart koşuyor. Tam SSID yazdırmak kaydedilemeyen bir değer üretmeye açık kapı; önek alanın solunda sabit duruyor ve hata yolu hiç oluşmuyor |
+| Kaydetmek grubu **yeniden kuruyor** | Yayındaki bir grubun SSID'si/parolası değiştirilemiyor. Ekran bunu basmadan önce yazıyor: "bağlı dizüstü düşer" |
+| Parola artık **her `start()`'ta değişmiyor** | Eski davranışın iki maliyeti vardı: kullanıcı her başlatmada dizüstüne yeni parola giriyordu, ölçüm betikleri parolayı ekrandan okumak zorundaydı (`dumpsys wifip2p` `<empty>` dönüyor). İlk açılışta bir kez üretilip saklanıyor |
+
+#### 2. Taşınan veri: oturum + kalıcı toplam
+
+`TrafficCounters` proxy nesnesine bağlı ve `ensureProxy()` yeni sunucu kurunca sıfırlanıyor,
+süreç ölünce de gidiyor. Oysa sorulan soru "bugüne kadar ne kadar veri yaktım". Yeni
+`engine/UsageStore.kt` farkı biriktirip `SharedPreferences`'a yazıyor.
+
+| Karar | Gerekçe |
+| --- | --- |
+| Proxy sayaçları **sıfırlanmıyor**, taban (`baseUp/baseDown`) tutuluyor | `[stats]` satırı ve Adım 0-4'ün bütün ölçümleri o sayaçlara dayanıyor. Proxy değişince taban sıfırlanıyor, yoksa fark negatife düşer ve toplam geri giderdi |
+| Diske yazma **dakikada bir** + durdurmada zorla | §7 uygulamanın öldürülebileceğini varsayıyor: yalnız kapanışta yazmak ölümde oturumu kaybetmek olurdu. 2 sn'de bir disk yazmak da gereksiz I/O |
+| Ekran sayaçları **akıştan değil** `getState`ten çekiyor (2 sn'lik timer) | Akış olayları sayaç taşımıyor (§7, "seyrek arayüz güncellemesi"); taşısaydı bir sayfa yüklemede binlerce yayın olurdu. Timer ekran arkaya düşünce duruyor (`WidgetsBindingObserver`) |
+| Ayar değişikliği oturum sayacını **sıfırlamıyor** | Kullanıcı açısından Başlat'tan beri aynı oturum; `startInternal(newSession = false)` |
+| 1000 tabanı (1 GB = 10⁹) | Operatörün ve işletim sistemlerinin veri kotasında kullandığı taban bu |
+
+#### Ölçümler (02.10, test device)
+
+| Doğrulanan | Sonuç |
+| --- | --- |
+| Doğrulama yolu | Kısa parola → native mesaj formda kırmızı: "Parola 8-63 karakter olmalı", kaydedilmedi |
+| Kullanıcı değerleriyle grup | `DIRECT-px-Macbook` / `proxcell2026` ile kuruldu, 5 GHz, ekranda göründü |
+| Veri sayacı | 100 MB indirme → **oturum 105 MB (↓105 MB ↑550 B), toplam 105 MB** (1000 tabanı) |
+| **Grup ayaktayken parola değişimi** | `ayarlar değişti — grup yeniden kuruluyor` → grup 0.3 sn'de yeniden kuruldu, ekranda yeni parola, **oturum sayacı 105 MB'ta korundu** |
+| Yeniden kurulumda dinleyici | **Hiç kapanmadı** — grup aynı adrese (`192.168.49.1`) kurulduğu için `ensureProxy` erken dönüyor. Wildcard bind'in beklenmedik yan faydası: P2P arayüzü gidip gelirken dinleyici etkilenmiyor. Tünel hemen sonra duman testini geçti |
+| **Kalıcılık** | `am force-stop` (sistem öldürmesinin taklidi) → yeniden açılışta **toplam 105 MB korundu**, oturum 0'a döndü |
+| Sıfırla | Onay diyaloğu → `veri sayacı sıfırlandı`, `shared_prefs/proxcell.xml`'de `totalBytesUp/Down = 0`, ad ve parola korundu |
+| `flutter analyze` / `--debug` / `--release` | Üçü de temiz; release izinleri (§4.5) bozulmadı |
+| Selector regresyonu | `usbtest.sh`: HTTP 200 / HTTPS 200 / hücresel çıkış IP'si / 12 paralel 200 |
+
+**Ölçülmeyen:** ekran kapalıyken timer'ın gerçekten durduğu (kod yolu `AppLifecycleState`
+ile yazıldı, cihazda tetiklenmedi); SSID adında ASCII dışı karakter reddi (kural yazıldı,
+Türkçe klavyeyle denenmedi).
 
 ---
 

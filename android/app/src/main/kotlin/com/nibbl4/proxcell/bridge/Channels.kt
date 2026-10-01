@@ -23,6 +23,14 @@ object Channels {
         const val STOP_GROUP = "stopGroup"
         const val GET_STATE = "getState"
 
+        // --- ayarlar ve veri sayacı ---
+        const val GET_SETTINGS = "getSettings"
+
+        /** Ad/parolayı kaydeder; grup ayaktaysa yeni değerlerle yeniden kurar. */
+        const val SAVE_SETTINGS = "saveSettings"
+
+        const val RESET_USAGE = "resetUsage"
+
         // İzin akışı Flutter'da, isteme işi Activity'de (§8).
         const val PERMISSION_STATUS = "permissionStatus"
         const val REQUEST_PERMISSION = "requestPermission"
@@ -64,6 +72,18 @@ object Channels {
         const val ACTIVE_CONNECTIONS = "activeConnections"
         const val BYTES_UP = "bytesUp"
         const val BYTES_DOWN = "bytesDown"
+
+        /**
+         * Bu `start()`'tan beri ve kurulumdan beri taşınan bayt.
+         *
+         * Proxy sayaçları ([BYTES_UP]/[BYTES_DOWN]) proxy nesnesiyle birlikte sıfırlanıyor;
+         * bunlar `UsageStore`'dan geliyor ve grup yeniden kurulsa da süreç ölse de
+         * yaşıyor. Hepsi **çekilen** tarafta: bir sayfa yüklemede binlerce kez değişiyorlar.
+         */
+        const val SESSION_UP = "sessionUp"
+        const val SESSION_DOWN = "sessionDown"
+        const val TOTAL_UP = "totalUp"
+        const val TOTAL_DOWN = "totalDown"
     }
 
     /** [StateKey.STATUS] değerleri. */

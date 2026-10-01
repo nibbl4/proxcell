@@ -1,13 +1,23 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../../core/bridge/native_bridge.dart';
 import '../../core/models/engine_state.dart';
+import '../../core/models/group_settings.dart';
+import '../../shared/format.dart';
+import 'group_settings_sheet.dart';
 
-/// Aşama 1'in kontrol ekranı: başlat/durdur + bağlantı bilgileri.
+/// Kontrol ekranı: başlat/durdur, bağlantı bilgileri, tünel durumu, veri sayacı.
 ///
-/// İstemci listesi, hız ve veri sayacı Aşama 5'e ait — o veriler proxy
-/// katmanından gelecek (ARCHITECTURE.md §4.3), henüz proxy yok.
+/// **İki veri yolu var ve karıştırılmamalı (ARCHITECTURE.md §3, §7).** Durum akışı
+/// ([NativeBridge.state]) olay güdümlü ve nadir: başlat, durdur, ağ flap'i. Bayt
+/// sayaçları akışta **yok** — bir sayfa yüklemede binlerce kez değişiyorlar ve olay
+/// başına yayın §7'nin "seyrek arayüz güncellemesi" maddesini ihlal ederdi. O yüzden
+/// sayaçlar [_pollUsage] ile çekiliyor ve yalnız ekran ön plandayken.
+///
+/// İstemci listesi ve canlı hız hâlâ Aşama 5'e ait.
 class HotspotScreen extends StatefulWidget {
   const HotspotScreen({super.key});
 
@@ -15,8 +25,127 @@ class HotspotScreen extends StatefulWidget {
   State<HotspotScreen> createState() => _HotspotScreenState();
 }
 
-class _HotspotScreenState extends State<HotspotScreen> {
+class _HotspotScreenState extends State<HotspotScreen>
+    with WidgetsBindingObserver {
   final NativeBridge _bridge = NativeBridge();
+
+  Timer? _poll;
+
+  /// `getState`ten gelen son durum — **yalnız sayaçlar için**. Akıştan gelen durumda
+  /// bayt alanları 0 olduğu için ekran onları buradan okuyor; ikisini karıştırmak
+  /// sayacın her olayda sıfıra düşüp titremesi demekti.
+  EngineState? _usage;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    _pollUsage();
+    _startPolling();
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    _poll?.cancel();
+    super.dispose();
+  }
+
+  /// Ekran arkaya düşünce nabız duruyor: §7'nin pil disiplini, ve arka planda zaten
+  /// kimse okumuyor. Kalıcı toplamın sahibi native taraf olduğu için bu sırada veri
+  /// kaybı yok — sayaç orada işliyor.
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) {
+      _pollUsage();
+      _startPolling();
+    } else {
+      _poll?.cancel();
+      _poll = null;
+    }
+  }
+
+  void _startPolling() {
+    _poll?.cancel();
+    _poll = Timer.periodic(_pollInterval, (_) => _pollUsage());
+  }
+
+  Future<void> _pollUsage() async {
+    try {
+      final state = await _bridge.currentState();
+      if (mounted) setState(() => _usage = state);
+    } on PlatformException {
+      // Motor henüz bağlanmadıysa sessiz geç: bir sonraki tik tekrar deneyecek.
+    }
+  }
+
+  Future<void> _openSettings(bool groupLive) async {
+    final GroupSettings settings;
+    try {
+      settings = await _bridge.settings();
+    } on PlatformException catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Ayarlar okunamadı: ${e.message}')),
+      );
+      return;
+    }
+    if (!mounted) return;
+    final saved = await showModalBottomSheet<bool>(
+      context: context,
+      isScrollControlled: true,
+      builder: (_) => GroupSettingsSheet(
+        settings: settings,
+        bridge: _bridge,
+        groupLive: groupLive,
+      ),
+    );
+    if (saved == true && mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            groupLive
+                ? 'Kaydedildi — grup yeniden kuruluyor'
+                : 'Kaydedildi',
+          ),
+        ),
+      );
+    }
+  }
+
+  Future<void> _resetUsage() async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('Veri sayacını sıfırla'),
+        content: const Text(
+          'Kurulumdan beri taşınan toplam sıfırlanacak. Geri alınamaz.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(context).pop(false),
+            child: const Text('Vazgeç'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(context).pop(true),
+            child: const Text('Sıfırla'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true) return;
+    try {
+      // Sıfırlanmış durumu cevabın kendisinden alıyoruz: bir sonraki tiki beklemek
+      // ekranda eski toplamı iki saniye daha gösterirdi.
+      final state = await _bridge.resetUsage();
+      if (mounted) setState(() => _usage = state);
+    } on PlatformException catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Sıfırlanamadı: ${e.message}')),
+      );
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -30,21 +159,43 @@ class _HotspotScreenState extends State<HotspotScreen> {
             final state = snapshot.hasError
                 ? EngineState.initial
                 : (snapshot.data ?? EngineState.initial);
+            final usage = _usage;
             return Padding(
               padding: const EdgeInsets.fromLTRB(20, 8, 20, 20),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  _StatusBadge(state: state),
-                  const SizedBox(height: 20),
-                  if (state.hasCredentials) _Credentials(state: state),
-                  if (state.isActive) ...[
-                    const SizedBox(height: 12),
-                    _ProxyCard(state: state),
-                  ],
-                  if (state.status == EngineStatus.failed)
-                    _ErrorCard(message: state.errorMessage),
-                  const Spacer(),
+                  // Kartlar kaydırılıyor, buton dipte sabit: veri kartı ve ayar
+                  // satırıyla içerik küçük ekranda taşıyordu.
+                  Expanded(
+                    child: SingleChildScrollView(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          _StatusBadge(state: state),
+                          const SizedBox(height: 20),
+                          if (state.hasCredentials)
+                            _Credentials(
+                              state: state,
+                              onEdit: () => _openSettings(true),
+                            )
+                          else
+                            _SettingsRow(onEdit: () => _openSettings(false)),
+                          if (state.isActive) ...[
+                            const SizedBox(height: 12),
+                            _ProxyCard(state: state),
+                          ],
+                          if (state.status == EngineStatus.failed) ...[
+                            const SizedBox(height: 12),
+                            _ErrorCard(message: state.errorMessage),
+                          ],
+                          const SizedBox(height: 12),
+                          _UsageCard(usage: usage, onReset: _resetUsage),
+                        ],
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 12),
                   _Actions(state: state, bridge: _bridge),
                 ],
               ),
@@ -55,6 +206,11 @@ class _HotspotScreenState extends State<HotspotScreen> {
     );
   }
 }
+
+/// `getState` nabzı. İki saniye: sayaç akıcı görünüyor ama köprü çağrısı seyrek kalıyor
+/// (§7, "seyrek arayüz güncellemesi"). Kalıcı toplamın diske yazılması bundan bağımsız ve
+/// daha da seyrek — o native tarafın kararı.
+const Duration _pollInterval = Duration(seconds: 2);
 
 class _StatusBadge extends StatelessWidget {
   const _StatusBadge({required this.state});
@@ -106,9 +262,10 @@ class _StatusBadge extends StatelessWidget {
 
 /// SSID ve parola — dizüstünü bağlamak için gereken her şey.
 class _Credentials extends StatelessWidget {
-  const _Credentials({required this.state});
+  const _Credentials({required this.state, required this.onEdit});
 
   final EngineState state;
+  final VoidCallback onEdit;
 
   @override
   Widget build(BuildContext context) {
@@ -118,7 +275,17 @@ class _Credentials extends StatelessWidget {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            _CopyRow(label: 'Ağ adı', value: state.ssid!),
+            Row(
+              children: [
+                Expanded(child: _CopyRow(label: 'Ağ adı', value: state.ssid!)),
+                const SizedBox(width: 8),
+                IconButton(
+                  onPressed: onEdit,
+                  icon: const Icon(Icons.edit_outlined),
+                  tooltip: 'Ağ adı ve parolayı değiştir',
+                ),
+              ],
+            ),
             const Divider(height: 24),
             _CopyRow(label: 'Parola', value: state.passphrase!, mono: true),
             if (state.ownerAddress != null) ...[
@@ -319,6 +486,145 @@ class _Actions extends StatelessWidget {
       onPressed: state.isBusy ? null : bridge.startGroup,
       icon: const Icon(Icons.play_arrow_rounded),
       label: Text(state.isBusy ? 'Kuruluyor…' : 'Erişim noktasını başlat'),
+    );
+  }
+}
+
+/// Grup yokken ayarlara giden satır.
+///
+/// Ad ve parola grup ayakta değilken de düzenlenebilir olmalı: kullanıcı dizüstünü
+/// bağlamadan önce parolayı belirlemek isteyebilir ve o sırada ekranda bilgi kartı yok.
+class _SettingsRow extends StatelessWidget {
+  const _SettingsRow({required this.onEdit});
+
+  final VoidCallback onEdit;
+
+  @override
+  Widget build(BuildContext context) {
+    return Card(
+      child: ListTile(
+        leading: const Icon(Icons.wifi_password_outlined),
+        title: const Text('Ağ adı ve parola'),
+        subtitle: const Text('Başlatmadan önce değiştirebilirsin'),
+        trailing: const Icon(Icons.chevron_right),
+        onTap: onEdit,
+      ),
+    );
+  }
+}
+
+/// Taşınan veri: bu oturum ve kurulumdan beri toplam.
+///
+/// **Neden iki sayı.** Oturum değeri teşhis için ("şu indirme gerçekten proxy'den mi
+/// geçti"), kalıcı toplam ise projenin asıl sorusu için ("bu pakette ne kadar yaktım").
+/// İkisi ayrı kaynaklardan geliyor: oturum `start()`'ta sıfırlanıyor, toplam
+/// `SharedPreferences`'ta yaşıyor ve süreç ölse de duruyor.
+///
+/// Değerler **akıştan değil** `getState`ten; akış olayları sayaç taşımıyor (§7).
+class _UsageCard extends StatelessWidget {
+  const _UsageCard({required this.usage, required this.onReset});
+
+  final EngineState? usage;
+  final VoidCallback onReset;
+
+  @override
+  Widget build(BuildContext context) {
+    final state = usage;
+    final theme = Theme.of(context);
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.all(16),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                const Icon(Icons.data_usage_rounded, size: 18),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text('Taşınan veri', style: theme.textTheme.titleSmall),
+                ),
+                if (state != null && state.totalBytes > 0)
+                  TextButton(onPressed: onReset, child: const Text('Sıfırla')),
+              ],
+            ),
+            const SizedBox(height: 12),
+            if (state == null)
+              // Motor henüz cevap vermedi. "0 B" yazmak yanlış bilgi olurdu.
+              Text('Ölçülüyor…', style: theme.textTheme.bodySmall)
+            else ...[
+              _UsageRow(
+                label: 'Bu oturum',
+                total: state.sessionBytes,
+                up: state.sessionUp,
+                down: state.sessionDown,
+                emphasize: false,
+              ),
+              const Divider(height: 20),
+              _UsageRow(
+                label: 'Toplam',
+                total: state.totalBytes,
+                up: state.totalUp,
+                down: state.totalDown,
+                emphasize: true,
+              ),
+              if (state.activeConnections > 0) ...[
+                const SizedBox(height: 12),
+                Text(
+                  '${state.activeConnections} açık bağlantı',
+                  style: theme.textTheme.bodySmall,
+                ),
+              ],
+            ],
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _UsageRow extends StatelessWidget {
+  const _UsageRow({
+    required this.label,
+    required this.total,
+    required this.up,
+    required this.down,
+    required this.emphasize,
+  });
+
+  final String label;
+  final int total;
+  final int up;
+  final int down;
+  final bool emphasize;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return Row(
+      crossAxisAlignment: CrossAxisAlignment.end,
+      children: [
+        Expanded(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(label, style: theme.textTheme.bodySmall),
+              const SizedBox(height: 2),
+              Text(
+                formatBytes(total),
+                style: emphasize
+                    ? theme.textTheme.headlineSmall
+                    : theme.textTheme.titleMedium,
+              ),
+            ],
+          ),
+        ),
+        // Yön kırılımı teşhis için: yalnız indirme varsa yükleme yolu çalışmıyor demek.
+        Text(
+          '↓ ${formatBytes(down)}   ↑ ${formatBytes(up)}',
+          style: theme.textTheme.bodySmall,
+        ),
+      ],
     );
   }
 }

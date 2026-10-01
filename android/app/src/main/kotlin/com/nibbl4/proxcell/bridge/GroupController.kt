@@ -18,6 +18,20 @@ interface GroupController {
     /** Flutter yeni açıldığında "şu an ne haldeyiz" sorusunun cevabı. */
     fun currentState(): Map<String, Any?>
 
+    /** Kayıtlı ağ adı, parola ve ekranın doğrulama için ihtiyaç duyduğu sınırlar. */
+    fun settings(): Map<String, Any?>
+
+    /**
+     * Ayarları kaydeder. Grup ayaktaysa yeni ad/parolayla **yeniden kurulur** — bağlı
+     * dizüstü düşer, ekran bunu önceden yazıyor.
+     *
+     * @throws IllegalArgumentException doğrulama hatasında; mesajı ekranda gösteriliyor.
+     */
+    fun saveSettings(groupName: String, passphrase: String)
+
+    /** Kalıcı veri sayacını sıfırlar. */
+    fun resetUsage()
+
     /** Activity ölürken çağrılır: receiver'lar, callback'ler, kanallar bırakılır. */
     fun dispose()
 }

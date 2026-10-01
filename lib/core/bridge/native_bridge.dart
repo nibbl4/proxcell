@@ -1,6 +1,7 @@
 import 'package:flutter/services.dart';
 
 import '../models/engine_state.dart';
+import '../models/group_settings.dart';
 
 /// Kotlin tarafındaki `PermissionGateway.Status` karşılığı.
 enum PermissionStatus {
@@ -45,6 +46,43 @@ class NativeBridge {
   Future<void> startGroup() => _control.invokeMethod<void>('startGroup');
 
   Future<void> stopGroup() => _control.invokeMethod<void>('stopGroup');
+
+  // --- ayarlar ve veri sayacı ---
+  //
+  // Doğrulama Kotlin'de: kuralları dayatan `WifiP2pConfig` (SSID öneki, 32 bayt sınırı,
+  // WPA2'nin 8-63 karakteri), yani bilginin kaynağı o taraf. Buradaki iş sadece taşımak.
+
+  Future<GroupSettings> settings() async {
+    final map = await _control.invokeMethod<Map<Object?, Object?>>('getSettings');
+    return GroupSettings.fromMap(map ?? const {});
+  }
+
+  /// Kaydeder; grup ayaktaysa Kotlin tarafı grubu yeni ad/parolayla yeniden kurar.
+  ///
+  /// Doğrulama hatasında [InvalidSettingsException] atar — mesaj Kotlin'den gelir ve
+  /// olduğu gibi ekranda gösterilir.
+  Future<GroupSettings> saveSettings({
+    required String groupName,
+    required String passphrase,
+  }) async {
+    try {
+      final map = await _control.invokeMethod<Map<Object?, Object?>>(
+        'saveSettings',
+        {'groupName': groupName, 'passphrase': passphrase},
+      );
+      return GroupSettings.fromMap(map ?? const {});
+    } on PlatformException catch (e) {
+      if (e.code == 'invalidSettings') {
+        throw InvalidSettingsException(e.message ?? 'Ayarlar kaydedilemedi');
+      }
+      rethrow;
+    }
+  }
+
+  Future<EngineState> resetUsage() async {
+    final map = await _control.invokeMethod<Map<Object?, Object?>>('resetUsage');
+    return map == null ? EngineState.initial : EngineState.fromMap(map);
+  }
 
   // --- izin akışı (§4.5: tek izin, NEARBY_WIFI_DEVICES) ---
   //

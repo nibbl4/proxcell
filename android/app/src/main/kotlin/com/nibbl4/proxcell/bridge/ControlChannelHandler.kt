@@ -29,6 +29,26 @@ class ControlChannelHandler(
 
             Channels.Method.GET_STATE -> result.success(controller.currentState())
 
+            Channels.Method.GET_SETTINGS -> result.success(controller.settings())
+
+            // Doğrulama motorun tarafında: kuralları dayatan `WifiP2pConfig`, yani
+            // bilginin kaynağı orada. Mesaj olduğu gibi ekrana çıkıyor.
+            Channels.Method.SAVE_SETTINGS -> {
+                val name = call.argument<String>("groupName").orEmpty()
+                val pass = call.argument<String>("passphrase").orEmpty()
+                try {
+                    controller.saveSettings(name, pass)
+                    result.success(controller.settings())
+                } catch (e: IllegalArgumentException) {
+                    result.error("invalidSettings", e.message, null)
+                }
+            }
+
+            Channels.Method.RESET_USAGE -> {
+                controller.resetUsage()
+                result.success(controller.currentState())
+            }
+
             Channels.Method.PERMISSION_STATUS -> result.success(permissions.status())
 
             // Sistem diyaloğu kapanana kadar cevap verilmez.

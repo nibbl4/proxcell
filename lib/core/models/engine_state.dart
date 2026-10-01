@@ -51,6 +51,10 @@ class EngineState {
     this.activeConnections = 0,
     this.bytesUp = 0,
     this.bytesDown = 0,
+    this.sessionUp = 0,
+    this.sessionDown = 0,
+    this.totalUp = 0,
+    this.totalDown = 0,
   });
 
   /// Köprüden ilk durum gelene kadar geçerli olan varsayım.
@@ -74,6 +78,10 @@ class EngineState {
     activeConnections: (map['activeConnections'] as int?) ?? 0,
     bytesUp: (map['bytesUp'] as int?) ?? 0,
     bytesDown: (map['bytesDown'] as int?) ?? 0,
+    sessionUp: (map['sessionUp'] as int?) ?? 0,
+    sessionDown: (map['sessionDown'] as int?) ?? 0,
+    totalUp: (map['totalUp'] as int?) ?? 0,
+    totalDown: (map['totalDown'] as int?) ?? 0,
   );
 
   final EngineStatus status;
@@ -119,12 +127,26 @@ class EngineState {
   // --- sayaçlar: yalnızca `getState` taşıyor ---
   //
   // Durum akışı bunları taşımıyor (§7, "seyrek arayüz güncellemesi"): bir sayfa
-  // yüklemede binlerce kez değişiyorlar. Akıştan gelen bir olayda üçü de 0 okunur,
-  // o yüzden ekranda canlı gösterilmiyorlar — canlı sayaç Aşama 5'in işi.
+  // yüklemede binlerce kez değişiyorlar. Akıştan gelen bir olayda hepsi 0 okunur, o
+  // yüzden ekran bunları **akıştan değil** `getState`i periyodik çağıran bir timer'dan
+  // besliyor (`_UsageCard`) ve son bilinen değeri saklıyor.
 
   final int activeConnections;
   final int bytesUp;
   final int bytesDown;
+
+  /// Bu `start()`'tan beri taşınan bayt. Proxy sayaçlarından farkı: grup yeniden
+  /// kurulsa da (ayar değişikliği, adres değişimi) sıfırlanmıyor.
+  final int sessionUp;
+  final int sessionDown;
+
+  /// Kurulumdan beri taşınan bayt — kalıcı, `SharedPreferences`'ta. Süreç ölse de
+  /// yaşıyor; sıfırlaması kullanıcıda.
+  final int totalUp;
+  final int totalDown;
+
+  int get sessionBytes => sessionUp + sessionDown;
+  int get totalBytes => totalUp + totalDown;
 
   bool get isActive => status == EngineStatus.active;
   bool get isBusy => status == EngineStatus.starting;

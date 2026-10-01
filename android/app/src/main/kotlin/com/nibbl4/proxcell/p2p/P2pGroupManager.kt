@@ -4,7 +4,6 @@ import android.content.Context
 import android.net.wifi.p2p.WifiP2pConfig
 import android.net.wifi.p2p.WifiP2pManager
 import android.util.Log
-import java.security.SecureRandom
 
 /**
  * Otonom Wi-Fi Direct grubu kurar ve kaldırır (ARCHITECTURE.md §3).
@@ -23,6 +22,14 @@ import java.security.SecureRandom
  */
 class P2pGroupManager(
     private val context: Context,
+    /**
+     * Grubun adı ve parolası — kullanıcının kaydettiği değerler.
+     *
+     * Eskiden ikisi de bu sınıfta sabitti (`NETWORK_NAME`) ve parola her `start()`'ta
+     * yeniden üretiliyordu. Artık ayarların sahibi [GroupSettings]; bu sınıf onları
+     * yalnız `WifiP2pConfig`'e taşıyor.
+     */
+    private val settings: GroupSettings,
     private val onState: (P2pState) -> Unit,
 ) {
 
@@ -48,7 +55,13 @@ class P2pGroupManager(
     /** Grup hangi bandla kuruldu — ölçüm için (§7). */
     private var band = BAND_5GHZ
 
-    /** Her `start()` için yeni parola. */
+    /**
+     * Grup kurulurken kullanılan parola — [GroupSettings]'ten okunuyor.
+     *
+     * `start()` anında bir kez okunuyor: kullanıcı ayarı grup ayakta değiştirirse,
+     * yayındaki grubun parolası ile kaydedilen değer ayrışmasın (kaydetme yolu grubu
+     * zaten yeniden kuruyor).
+     */
     private var passphrase = ""
 
     // ---------------------------------------------------------------- komutlar
@@ -64,7 +77,7 @@ class P2pGroupManager(
         }
 
         wanted = true
-        passphrase = generatePassphrase()
+        passphrase = settings.passphrase
         publish(P2pState.Starting)
         registerReceiver()
 
@@ -117,7 +130,7 @@ class P2pGroupManager(
      */
     private fun createGroup(channel: WifiP2pManager.Channel, operatingBand: Int) {
         val config = WifiP2pConfig.Builder()
-            .setNetworkName(NETWORK_NAME) // "DIRECT-" ön eki zorunlu
+            .setNetworkName(settings.networkName) // "DIRECT-" ön eki zorunlu
             .setPassphrase(passphrase)
             .enablePersistentMode(false) // kalıcı grup kaydı bırakma
             .setGroupOperatingBand(operatingBand)
@@ -190,7 +203,7 @@ class P2pGroupManager(
                 manager?.requestConnectionInfo(channel) { info ->
                     publish(
                         P2pState.Active(
-                            ssid = group.networkName ?: NETWORK_NAME,
+                            ssid = group.networkName ?: settings.networkName,
                             passphrase = group.passphrase ?: passphrase,
                             ownerAddress = info?.groupOwnerAddress?.hostAddress,
                             deviceCount = group.clientList?.size ?: 0,
@@ -241,20 +254,8 @@ class P2pGroupManager(
 
     private companion object {
         const val TAG = "Proxcell"
-        const val NETWORK_NAME = "DIRECT-px-Proxcell"
         const val BAND_5GHZ = "5GHz"
         const val PERMISSION_MISSING = "NEARBY_WIFI_DEVICES izni verilmedi"
-
-        /** Karıştırılması kolay karakterler (0/O, 1/l/I) elendi — parola elle giriliyor. */
-        const val ALPHABET = "abcdefghjkmnpqrstuvwxyz23456789"
-        const val PASSPHRASE_LENGTH = 12
-
-        fun generatePassphrase(): String {
-            val random = SecureRandom()
-            return buildString(PASSPHRASE_LENGTH) {
-                repeat(PASSPHRASE_LENGTH) { append(ALPHABET[random.nextInt(ALPHABET.length)]) }
-            }
-        }
 
         fun bandLabel(operatingBand: Int): String =
             if (operatingBand == WifiP2pConfig.GROUP_OWNER_BAND_5GHZ) BAND_5GHZ else "auto"

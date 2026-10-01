@@ -8,6 +8,7 @@ import com.nibbl4.proxcell.bridge.GroupController
 import com.nibbl4.proxcell.net.CellularBinder
 import com.nibbl4.proxcell.net.NioProxyServer
 import com.nibbl4.proxcell.net.ProxyState
+import com.nibbl4.proxcell.p2p.GroupSettings
 import com.nibbl4.proxcell.p2p.P2pGroupManager
 import com.nibbl4.proxcell.p2p.P2pState
 
@@ -32,7 +33,13 @@ class ProxcellEngine(
     private val onState: (Map<String, Any?>) -> Unit,
 ) : GroupController {
 
-    private val p2p = P2pGroupManager(context, ::onP2pState)
+    /** Grubun adı ve parolası — kalıcı, sahibi native taraf (bkz. [GroupSettings]). */
+    private val settings = GroupSettings(context)
+
+    /** Taşınan baytların kalıcı toplamı — proxy'den, gruptan ve süreçten uzun yaşıyor. */
+    private val usage = UsageStore(context)
+
+    private val p2p = P2pGroupManager(context, settings, ::onP2pState)
 
     private val binder = CellularBinder(context)
 
@@ -61,7 +68,15 @@ class ProxcellEngine(
 
     // ---------------------------------------------------------------- komutlar
 
-    override fun start() {
+    override fun start() = startInternal(newSession = true)
+
+    /**
+     * @param newSession oturum veri sayacı sıfırlansın mı. Kullanıcı Başlat'a bastığında
+     *   evet; ayar değişikliği yüzünden grup yeniden kurulurken **hayır** — o kullanıcı
+     *   açısından aynı oturumun devamı.
+     */
+    private fun startInternal(newSession: Boolean) {
+        if (newSession) usage.startSession()
         // Paralel tetikleniyor: radyo boştaysa hücresel ayağa kalkma saniyeler sürebiliyor,
         // ~345 ms'lik grup kurulumuyla eşzamanlı koşturmak o gecikmeyi tamamen gizler.
         if (!binder.start(::onCellularChanged)) {
@@ -74,6 +89,8 @@ class ProxcellEngine(
         // Boştayken hücresel isteği tutulmuyor: §7, boşta bir requestNetwork(CELLULAR)
         // modemin uyumasını engelliyor.
         shutdownProxy()
+        // Kalıcı sayaç diske: dakikada bir commit ediliyor, durdurmada son fark da yazılsın.
+        usage.flush()
         p2p.stop()
         binder.stop()
         cellularReady = false
@@ -102,10 +119,51 @@ class ProxcellEngine(
         put(Channels.StateKey.ACTIVE_CONNECTIONS, counters?.live?.get() ?: 0)
         put(Channels.StateKey.BYTES_UP, counters?.bytesUp?.get() ?: 0L)
         put(Channels.StateKey.BYTES_DOWN, counters?.bytesDown?.get() ?: 0L)
+
+        // Kalıcı sayacın beslendiği tek yer burası: `getState` zaten ekranın saniyelik
+        // nabzı, bunun için ayrı bir timer açmak §7'nin "uyanan thread sayısını
+        // artırmama" disiplinine aykırı olurdu. Proxy yoksa son bilinen toplam yayınlanıyor.
+        if (counters != null) usage.observe(counters.bytesUp.get(), counters.bytesDown.get())
+        put(Channels.StateKey.SESSION_UP, usage.sessionUp)
+        put(Channels.StateKey.SESSION_DOWN, usage.sessionDown)
+        put(Channels.StateKey.TOTAL_UP, usage.totalUp)
+        put(Channels.StateKey.TOTAL_DOWN, usage.totalDown)
+    }
+
+    override fun settings(): Map<String, Any?> = settings.toMap()
+
+    /**
+     * Ad/parolayı kaydeder ve gerekiyorsa grubu yeniden kurar.
+     *
+     * Yeni değerler ancak `createGroup` ile geçerli oluyor — yayındaki bir grubun SSID'si
+     * ya da parolası değiştirilemiyor. Yeniden kurulum [P2pGroupManager.start]'ın bilinen
+     * yolundan geçiyor: `clearStaleGroup` eski grubu kaldırıyor, yenisi BUSY almadan
+     * kuruluyor (Aşama 1 / Adım 3'te ölçüldü).
+     */
+    override fun saveSettings(groupName: String, passphrase: String) {
+        settings.update(groupName, passphrase)
+        val live = p2p.currentState()
+        if (live is P2pState.Active || live is P2pState.Starting) {
+            Log.i(TAG, "ayarlar değişti — grup yeniden kuruluyor (${settings.networkName})")
+            startInternal(newSession = false)
+        } else {
+            // Grup yokken kaydetmek yeterli; yeni değerler bir sonraki Başlat'ta geçerli.
+            publishCurrent()
+        }
+    }
+
+    override fun resetUsage() {
+        // Açık proxy'nin sayaçları sıfırlanmıyor (`[stats]` satırı ve bütün ölçümler
+        // onlara dayanıyor); sıfırlanan kalıcı toplam. Ardından taban yeniden alınıyor ki
+        // bugüne kadar taşınmış baytlar tekrar eklenmesin.
+        usage.reset()
+        proxy?.counters?.let { usage.observe(it.bytesUp.get(), it.bytesDown.get()) }
+        publishCurrent()
     }
 
     override fun dispose() {
         shutdownProxy()
+        usage.flush()
         p2p.dispose()
         binder.stop()
         // Yayın yok: Activity gidiyor, dinleyen sink de yok. Alan yine de doğru kalsın.
@@ -134,6 +192,9 @@ class ProxcellEngine(
     private fun ensureProxy(address: String) {
         if (proxy?.boundAddress == address) return
         shutdownProxy()
+        // Yeni sunucu sayaçları sıfırdan sayıyor: taban sıfırlanmazsa fark negatife
+        // düşer ve kalıcı toplam geri giderdi.
+        usage.onProxyReplaced()
         val next = NioProxyServer(
             boundAddress = address,
             port = NioProxyServer.SOCKS_PORT,
@@ -148,6 +209,8 @@ class ProxcellEngine(
     }
 
     private fun shutdownProxy() {
+        // Sayaçlar proxy nesnesiyle birlikte gidiyor: kapatmadan önce son fark alınır.
+        proxy?.let { usage.observe(it.counters.bytesUp.get(), it.counters.bytesDown.get()) }
         proxy?.stop()
         proxy = null
     }
