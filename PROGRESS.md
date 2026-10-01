@@ -11,29 +11,94 @@ Sıradaki: **Aşama 3 — proxy'yi ciddileştir.**
 
 ## Sıradaki oturum — Aşama 3
 
-Aşama 2 bitti; §9'un sırası Aşama 3'ü **selector döngüsü, tampon havuzu, çoklu bağlantı,
-zaman aşımı yönetimi ve HTTP CONNECT** olarak tanımlıyor. Aşama 2'nin bıraktığı somut
-borçlar, öncelik sırasıyla:
+> **Önce bu dosyanın "Oturum öncesi kontrol listesi"ni koş.** Aşama 2'de kaybedilen
+> zamanın tamamı ortam kaynaklıydı, kod kaynaklı değil.
 
-1. **Boşta zaman aşımı.** Ölçüldü: trafik bittikten 60 sn sonra **20 tünel hâlâ açık**
-   (tarayıcı keep-alive'ı, rölede `soTimeout = 0`). Tavanın bir kısmı oturum boyunca
-   sürekli dolu. §7'nin "boşta soket temizliği" kalemi de bu.
-2. **`NioProxyServer.kt` + selector döngüsü.** Şu an bağlantı başına 2 thread; 128
-   tavanda tepe 256+ thread demek. `BlockingSocksServer.kt` o zaman silinecek.
-3. **HTTP CONNECT, ikinci portta** (§10 "çift port"). Bayt taşıma kodu hazır.
-4. **Belirli adrese bind.** `Os.socket` + P2P ağına `Network.bindSocket(FileDescriptor)`
-   ile wildcard'dan dönülebilir; `ServerSocket`'in fd'sine public API olmadığı için
-   Aşama 2'de yapılmadı. Şu an eş filtresi koruyor.
-5. **Hostname dalında REP 0x03 tercihi.** Aşağıdaki Adım 5 ölçümünde görüldü: hücresel
-   yeni geldiğinde DNS henüz çalışmıyorsa hostname hedefi `REP 0x04` alıyor. Dürüst ama
-   `isReady` yeni döndüyse `0x03` daha iyi teşhis.
+§9 Aşama 3'ü **selector döngüsü, tampon havuzu, çoklu bağlantı, zaman aşımı yönetimi ve
+HTTP CONNECT** olarak tanımlıyor. Başarı ölçütü: *normal gezinme akıcı, birden fazla sekme
+sorunsuz.*
 
-Aşama 2'den devralınan, kapsamı dışında kalmış iki soru:
+### Adım önerisi
 
+Sıra ölçüme göre dizildi: en çok acıtan borç önce, en riskli yeniden yazım sonra.
+
+- **Adım 0 — Boşta zaman aşımı.** Aşama 2'nin en somut borcu ve **mevcut bloklayan
+  sunucuda yapılabilir** — selector'ı beklemesi gerekmiyor. Ölçüldü: trafik bittikten
+  60 sn sonra **20 tünel hâlâ açık** (tarayıcı keep-alive'ı, rölede `soTimeout = 0`),
+  yani tavanın bir kısmı oturum boyunca sürekli dolu. §7'nin "boşta soket temizliği"
+  kalemi de bu. Önce bunu yapmak, selector'a geçerken ölçülecek bir taban bırakır.
+- **Adım 1 — `NioProxyServer.kt` + selector döngüsü.** Aşamanın asıl işi ve en riskli
+  parçası. Şu an bağlantı başına 2 thread; 128 tavanda tepe 256+ thread demek (Adım 4a'da
+  91 thread ölçüldü, 51 tünelde). `BlockingSocksServer.kt` bu adımda silinir.
+  **Regresyon ölçütü:** `scripts/mactest.sh` + `scripts/browsetest.sh` eskisi gibi geçmeli,
+  tepe thread sayısı düşmeli.
+- **Adım 2 — Tampon havuzu (`BufferPool.kt`).** Selector'dan sonra anlamlı; önce yapmak
+  neyi optimize ettiğini bilmemek olur (§9'un uyarısı).
+- **Adım 3 — HTTP CONNECT, ikinci portta** (§10 "çift port"). Bayt taşıma kodu hazır,
+  el sıkışma metin tabanlı. Windows'un zayıf SOCKS desteği için asıl yol bu olabilir.
+- **Adım 4 — Belirli adrese bind.** `Os.socket` + P2P ağına
+  `Network.bindSocket(FileDescriptor)` ile wildcard'dan dönülebilir; `ServerSocket`'in
+  fd'sine public API olmadığı için Aşama 2'de yapılmadı. Şu an eş filtresi koruyor,
+  yani **acil değil** — selector zaten `ServerSocketChannel` kullanacağı için fd'ye
+  erişim o zaman doğal olarak gelir. Adım 1 ile birleştirilebilir.
+
+### Küçük borçlar (herhangi bir adıma iliştirilebilir)
+
+- **Hostname dalında `REP 0x03` tercihi.** Ölçüldü: hücresel yeni geldiğinde DNS henüz
+  çalışmıyorsa hostname hedefi `REP 0x04` alıyor. Dürüst bir cevap ama `isReady` yeni
+  döndüyse `0x03` daha iyi teşhis.
 - **Firefox hiçbir sayfa açmıyor.** Şüpheli `network.proxy.socks_remote_dns` + DoH.
-  Doğrulanmadı; §6'nın istemci tablosuna aday.
-- **`getState`i çağıran yok.** Sayaçlar Kotlin'de servis ediliyor ama Dart tarafında
-  çağıran yok — canlı gösterim (timer + coalescing) Aşama 5'in kalemi.
+  Doğrulanmadı; §6'nın istemci tablosuna aday. Tek `about:config` denemesi yeter.
+- **`getState`i çağıran yok.** Sayaçlar Kotlin'de servis ediliyor, Dart'ta çağıran yok.
+  Canlı gösterim (timer + coalescing) Aşama 5'in kalemi — Aşama 3'te dokunulmayabilir.
+
+### §10'un hâlâ cevaplanmamış sorusu
+
+**Dizüstünde proxy ayarı elle mi, PAC mi?** Windows'un SOCKS desteği zayıf (§6) ve
+NetShare de PAC yoluna gitmiş. HTTP CONNECT (Adım 3) geldikten sonra Windows dizüstüyle
+test edilmeli — bu, projenin iki hedef istemcisinden henüz hiç denenmemiş olanı.
+
+---
+
+## Oturum öncesi kontrol listesi
+
+Ölçüme girmeden önce, bu sırayla. Aşama 2'de her maddeyi **en az bir kez** ihlal ettik.
+
+1. **`adb devices` cihazı gösteriyor mu?** Boşsa kabloyu çıkar-tak, telefondaki USB
+   hata ayıklama iznini onayla. (İki oturum bu yüzden yarım kaldı.)
+2. **Hücresel veri gerçekten çalışıyor mu?** `dumpsys connectivity | grep "Active default"`
+   ve `rmnet0` satırında **`VALIDATED`**. Ölü ise ölçüme girme, **telefonu yeniden başlat** —
+   Adım 4a bu yüzden ölçüm alamadı, uçak modu turu durumu kötüleştirdi.
+3. **Wi-Fi radyosu açık mı?** `cmd wifi status`. Kapalıysa grup `BUSY` ile kurulamıyor ve
+   belirti yanıltıcı: ekranda "Grup kurulamadı: BUSY", logcat'te sessiz AUTO fallback.
+   Çözüm `svc wifi enable`.
+4. **Telefonda açık arama var mı?** Varsa testten önce bitir — Samsung'un `incallui`'si
+   aralıklarla öne geçip uygulamayı arka plana atıyor (aşağıdaki tuzak 1).
+5. **Ekran zaman aşımını uzat:** `settings put system screen_off_timeout 1800000`.
+   **Oturum sonunda geri al:** `30000`.
+6. **Parolayı ekrandan oku** — her `start()`'ta değişiyor, `dumpsys wifip2p` vermiyor
+   (`<empty>`): `adb exec-out screencap -p > /tmp/s.png`.
+
+## Zaman yiyen tuzaklar — teşhis kısayolları
+
+Aşama 2'de kaybedilen zamanın **tamamı** bu listede. Hepsi ortam, hiçbiri kod.
+
+| Belirti | Gerçek sebep | İlk bakılacak yer |
+| --- | --- | --- |
+| Ping geçiyor + dinleyici `/proc/net/tcp6`'da açık + **logcat tamamen sessiz** | Uygulama arka plana düştü, sistem dondurdu, `accept()` durdu. Sebep launcher ya da **gelen arama** (`incallui`) olabilir | `dumpsys activity activities \| grep topResumedActivity`. **Ağ hata ayıklamasına girme.** Çözüm: `am start -n com.nibbl4.proxcell/.MainActivity` (force-stop **değil** — sayaçları kaybedersin) |
+| Proxy her hedefte `REP 0x04`/zaman aşımı veriyor | Telefonun **kendi** interneti yok | `dumpsys connectivity`'de `validated`. Proxy suçsuzsa mühürlü ve mühürsüz soket aynı hatayı verir |
+| `svc data disable` sonrası hücresel hâlâ çalışıyor | Uygulama `requestNetwork` tuttuğu için sistem **1–3 sn'de yeni PDN kaldırıyor** | Kesinti penceresi saniyeler. Ölçümü `disable`'dan hemen sonra yap, yoksa taze PDN'i ölçersin |
+| Mac'te her şey internetsiz (terminal araçları dahil) | Mac gruba katıldı, grupta upstream yok | Testler **tek betikte**: `scripts/mactest.sh` katıl → ölç → eski ağa dön. İnteraktif test yapma |
+| `networksetup` sonrası telefon grubu açılınca Mac kendiliğinden katılıyor | SSID tercih edilen ağların **başına** eklendi | `mactest.sh`'in `trap restore`'u siliyor; betik dışında elle bağlanma |
+| `ps -T \| grep -c proxcell` fazla sayıyor | Süreç satırını da sayıyor (`nibbl4.proxcell`) | `grep -c 'proxcell-'` |
+| `adb shell ss` boş/hatalı | "Cannot open netlink socket: Permission denied" + AF_INET6 wildcard listelenmiyor | `/proc/net/tcp6`: port 1080 = hex `0438`, `st` `0A`=LISTEN, `01`=ESTABLISHED |
+| `dumpsys connectivity`'de istek sayısı artıyor gibi | Grep canlı bölümle **olay günlüğünü** birlikte sayıyor | Yalnız `Network Requests:` bölümünü oku: `sed -n '/^Network Requests:/,/^Network Offers:/p'` |
+| Shell betiğinde `UID=...` → "failed to change user ID" | `UID` zsh'de salt-okunur | Başka değişken adı kullan |
+| Uçak modu testi hücresel kaybını izole etmiyor | Uçak modu **Wi-Fi'ı da** kapatıyor → grup ölüyor → iki arıza karışıyor | Hücresel kaybı için `svc data disable`; uçak modunu yalnız "tam radyo kaybı" gözlemi olarak kullan |
+
+**Genel kural:** Aşama 2'nin iki büyük zaman kaybı da (arka plana düşme, ölü hücresel veri)
+kodun değil ortamın arızasıydı ve ikisi de yukarıdaki tek komutla saniyeler içinde
+teşhis edilebilirdi. Beklenmedik bir ağ davranışında **önce ortamı ele, sonra kodu**.
 
 ---
 
@@ -119,24 +184,21 @@ _(yok)_
 
 ### Cihaz notları
 
+> Teşhis kısayolları ve oturum öncesi adımlar **dosyanın başındaki** "Oturum öncesi
+> kontrol listesi" ve "Zaman yiyen tuzaklar" bölümlerinde. Burada yalnızca o listelere
+> girmeyen cihaza özgü ayrıntılar var.
+
 - Ekran kapalıyken `adb exec-out screencap` siyah gelir; önce
   `adb shell input keyevent KEYCODE_WAKEUP`, ardından kaydırarak kilit açılıyor (PIN yok).
 - Buton koordinatları (1080x2340): **Başlat ve Durdur aynı yerde — `540 2174`.**
   (Eski not `539 2048` / `539 2204` diyordu; 01.10'da ölçüldü, tek koordinat yetiyor.)
-- Ekran zaman aşımı test için 30000 → 600000 ms yapıldı. **Test bitince geri alınacak:**
-  `adb shell settings put system screen_off_timeout 30000`
-- **`adb shell ss` soket sayımı için kullanılamıyor:** "Cannot open netlink socket:
-  Permission denied" veriyor ve AF_INET6 wildcard dinleyicimiz listelemeden düşüyor.
-  Yerine `/proc/net/tcp6` okunuyor (shell'e açık): port 1080 = hex `0438`, `st` alanı
-  `0A` = LISTEN, `01` = ESTABLISHED. `scripts/browsetest.sh` bunu kullanıyor.
-- **Wi-Fi radyosu kapalıyken grup `BUSY` ile kurulamıyor** ve belirti yanıltıcı: ekranda
-  "Grup kurulamadı: BUSY", logcat'te `5 GHz olmadı (BUSY), AUTO deneniyor` ve AUTO da
-  sessizce düşüyor. Teşhis `adb shell cmd wifi status` → `Wifi is disabled`,
-  çözüm `adb shell svc wifi enable`.
-- `ps -T | grep -c proxcell` **süreç satırını da sayıyor** (`nibbl4.proxcell`); thread
-  sayımı için `grep -c 'proxcell-'` gerekiyor.
-- Gözlem: uygulama arka plana düşünce (Ayarlar öne geldi) grup ayakta kaldı.
-  Aşama 4'ün asıl sınavı ekran kapalı + uzun süre; bu henüz o test değil.
+- Grup her kurulduğunda 5 GHz'de kurululdu; ölçülen frekanslar 5785 / 5805 / 5220 MHz.
+  AUTO fallback'ine bu cihazda hiç düşülmedi.
+- `scripts/browsetest.sh` soket sayımını `/proc/net/tcp6`'dan yapıyor (port 1080 = hex
+  `0438`); `adb shell ss` bu cihazda kullanılamıyor.
+- Gözlem: uygulama arka plana düşünce **grup ayakta kalıyor**, ama `accept()` donuyor —
+  yani "grup yaşıyor" ile "proxy hizmet veriyor" ayrı şeyler. Ekran kapalı + uzun süre
+  sınavı Aşama 4'ün konusu.
 
 ---
 
