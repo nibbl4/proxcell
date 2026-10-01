@@ -3,7 +3,7 @@
 > Bu dosya "neredeyiz" sorusunun tek cevabı. Mimari ve kararlar için `ARCHITECTURE.md`.
 > Her adım tamamlandığında güncellenir. Kural (ARCHITECTURE.md §11): her oturumda tek aşama.
 
-**Şu an:** Aşama 1 **tamamlandı**. Sıradaki: Aşama 2 — en basit proxy (henüz planlanmadı).
+**Şu an:** Aşama 2 — en basit proxy. Adım 0 ve Adım 1 tamamlandı, Adım 2a sırada.
 
 ---
 
@@ -75,7 +75,7 @@ _(yok)_
 
 ---
 
-## Aşama 2 — En basit proxy  [0/?]
+## Aşama 2 — En basit proxy  [2/7]
 
 Tek bağlantı, tek hedef, tünel. Başarı: laptop'ta bir sayfa açılıyor.
 **En riskli aşama** — ARCHITECTURE.md §4.4'teki yanlış arayüz problemi burada çıkacak.
@@ -86,9 +86,67 @@ Aşama 1'den devralınan zemin:
   hardcode edilmeyecek — grup her kurulduğunda yeniden okunuyor)
 - P2P arayüzü: `p2p-wlan0-0`
 - İstemciden telefona TCP yolu açık (ping doğrulandı)
-- `INTERNET` izni release manifest'ine eklenecek (şu an sadece debug'da var)
 
-_Henüz planlanmadı._
+### Kararlar (bu aşamada verildi)
+
+| Soru | Karar |
+| --- | --- |
+| SOCKS5 portu | **1080** — IANA SOCKS portu. §10'un "NetShare hangi portu kullanıyor" sorusu **kapandı**: istemci ayarını biz giriyoruz, uyumluluk aranmıyor. HTTP CONNECT Aşama 3'te ikinci porta gider |
+| Aşama 2'de arayüz | Sadece proxy kartı (adres + port + hücresel hazır mı). Canlı sayaç yok — bayt sayaçları `getState` ile çekilir (§7 "seyrek arayüz güncellemesi") |
+| İlk adım | İzole hücresel prob — §4.4 proxy kodundan **önce** ve ondan bağımsız ölçüldü |
+
+- [x] **Adım 0** — `INTERNET` izni + port kararı · **doğrulandı: 01.10**
+      · İzin `src/debug/` ve `src/profile/`'dan `src/main/`'e taşındı
+      · `aapt2 dump permissions app-release.apk` → `INTERNET` var,
+        `ACCESS_FINE_LOCATION` **yok**, `neverForLocation` yerinde (§4.5 bozulmadı)
+      · Bu düzeltilmeseydi ilk release build `EACCES` ile patlayıp **tam olarak bir
+        §4.4 hatası gibi görünecekti**
+- [x] **Adım 1** — `CellularBinder` + geçici §4.4 probu
+      · **doğrulandı: test device / 01.10** — ölçümler aşağıda
+      · `net/CellularBinder.kt`, `net/DebugCellularProbe.kt` (geçici),
+        `engine/ProxcellEngine.kt`, `bridge/DebugProbe.kt` (geçici)
+      · `P2pGroupManager` artık `GroupController` değil: `(P2pState) -> Unit` sink
+        alıyor, köprüyü tanımıyor. Birleştirme motorda, tek yerde
+- [ ] **Adım 2a** — Sadece dinle (`ServerSocket`, `192.168.49.1:1080`, SOCKS yok)
+- [ ] **Adım 2b** — SOCKS5 el sıkışması, her zaman hata cevabı
+- [ ] **Adım 3** — Tam tünel, tek bağlantı (`curl --socks5-hostname`)
+- [ ] **Adım 4** — Accept döngüsü, tarayıcıda sayfa
+- [ ] **Adım 5** — Hata yolları (uçak modu, yeniden başlatma, blackhole)
+- [ ] **Adım 6** — Durumu arayüze taşı, probu sil, ölçümleri yaz
+
+### §4.4 ölçümü — hücresel mühürleme (Adım 1)
+
+Prob aynı bağlantıyı iki kez kuruyor: biri **mühürsüz** (varsayılan ağ), biri
+`CellularBinder` ile **mühürlü**. Hedef düz-HTTP bir IP yankı servisi, ham soket üzerinden.
+
+| | P2P grubu | STA bir AP'ye bağlı | Aktif ağ | Mühürsüz public IP | Mühürlü public IP |
+| --- | --- | --- | --- | --- | --- |
+| **A** | kapalı | evet (`home-wifi`) | `wlan0` | `198.51.100.22` | **`203.0.113.62`** |
+| **B** | açık | hayır | — | — | — |
+| **C** | **açık** | evet (`home-wifi`) | `wlan0` | `198.51.100.22` | **`203.0.113.62`** |
+
+**Sonuç: mühürleme çalışıyor.** İki satırda da iki farklı public IP — mühürsüz soket
+Wi-Fi'den, mühürlü soket hücreselden çıkıyor.
+
+**Beklenmedik ve iyi haber:** Senaryo C'de P2P grubu ayaktayken bile aktif varsayılan ağ
+`wlan0` olarak kaldı — **grup varsayılan ağı ele geçirmedi.** §4.4'ün korktuğu "sistem P2P
+grubunu varsayılan ağ sanıyor" hali bu cihazda görülmedi. Mühürleme yine de doğru karar:
+onsuz trafik hücreselden değil Wi-Fi'den çıkardı, ki projenin amacı tam tersi.
+
+_Satır B eksik: AP bağlantısını radyoyu kapatmadan düşürmek gerekiyor, `cmd wifi`'de tek
+yol `forget-network` (kayıtlı ağı siler). Üretim hali bu satır; C zaten daha zor vaka
+olduğu için engelleyici değil._
+
+### Adım 1'in yan bulguları
+
+| Bulgu | Önemi |
+| --- | --- |
+| Mevcut hücresel ağ (netId 118, `rmnet2`) **IMS-only** — `Capabilities` içinde `INTERNET` **yok** | `registerNetworkCallback` bize bu işe yaramaz handle'ı verirdi. `requestNetwork` seçimi (plan kuralı 1) cihazda doğrulandı: sistem **yeni** bir internet PDN'i (`rmnet0`, netId 120/121) ayağa kaldırdı |
+| `requestNetwork` → `onAvailable` gecikmesi | 127–200 ms. Grup kurulumuyla **paralel** tetiklendiği için kullanıcıya hiç yansımıyor |
+| İlk ölçümde `validated=false`, ~1 dk sonra `true` | İsteğe `NET_CAPABILITY_VALIDATED` **eklenmemesi** kararı doğrulandı — eklenseydi `onAvailable` doğrulama bitene kadar hiç gelmezdi |
+| Hücresel DNS | `203.0.113.6/8` + IPv6 `2a00:1880:201:c::1/3` — `Network.getAllByName` bunları kullanacak |
+| `cmd netpolicy get restrict-background` | `disabled`. Aşama 4'te tekrar bakılacak: Data Saver açıkken ön planda olmayan uygulamanın **mühürlü soketi bile** engellenir |
+| `ConnectivityManager.TooManyRequestsException` public SDK'da **yok** (`@hide`) | Tipiyle yakalanamıyor; sınıf adını loglayan `RuntimeException` dalına çevrildi |
 
 ## Aşama 3 — Proxy'yi ciddileştir  [0/?]
 ## Aşama 4 — Servise taşı  [0/?]
@@ -103,6 +161,15 @@ _Henüz planlanmadı._
 | `freezed` + `json_serializable` + `build_runner` yok | Tek model var. Aşama 5'te
   model sayısı artınca eklenecek. |
 | `riverpod` yok | Tek ekran, tek stream; `StreamBuilder` yeterli. Aşama 5'te. |
+| **`NioProxyServer.kt` adı Aşama 2'de kullanılmadı** | §8 o dosyayı listeliyor ama §9
+  selector döngüsünü Aşama 3'e koyuyor. Aşama 2'nin bloklayan sunucusuna o adı vermek
+  içeriğiyle çelişen bir dosya adı bırakırdı → `net/BlockingSocksServer.kt`. Aşama 3
+  `NioProxyServer.kt`'yi getirip bunu silecek. |
+| **`engine/` paketi §8'in ağacında yok** | §8 bu koordinatör rolünü Aşama 4'ün
+  `ProxyForegroundService`'ine veriyor; servis yokken birinin yapması gerekiyor.
+  `ProxcellEngine`'in gövdesi Aşama 4'te servise taşınacak. Kural: `engine/` ve `net/`
+  `io.flutter`'dan hiçbir şey import etmez, `bridge/`'den yalnızca Flutter'dan bağımsız
+  port'ları kullanır — bu sayede Aşama 4 bir dosya taşıma işi. |
 | **`permission_handler` yok** | Paket `compileSdk 37` dayatıyor, AGP 9.0.1 azami 36
   öneriyor ve android-37 platformu kurulu değil. İzin native tarafa alındı
   (`permission/NearbyWifiPermission.kt` + köprüde 3 metot), UI Flutter'da kaldı.

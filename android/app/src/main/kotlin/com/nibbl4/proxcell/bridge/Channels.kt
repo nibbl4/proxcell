@@ -27,6 +27,9 @@ object Channels {
         const val PERMISSION_STATUS = "permissionStatus"
         const val REQUEST_PERMISSION = "requestPermission"
         const val OPEN_APP_SETTINGS = "openAppSettings"
+
+        /** GEÇİCİ — Aşama 2 / Adım 6'da silinecek. ARCHITECTURE.md §4.4 ölçümü. */
+        const val DEBUG_PROBE_CELLULAR = "debugProbeCellular"
     }
 
     /** [STATE] üzerinden giden haritanın anahtarları. */

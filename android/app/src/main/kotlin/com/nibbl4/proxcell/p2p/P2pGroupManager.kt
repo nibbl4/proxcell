@@ -4,8 +4,6 @@ import android.content.Context
 import android.net.wifi.p2p.WifiP2pConfig
 import android.net.wifi.p2p.WifiP2pManager
 import android.util.Log
-import com.nibbl4.proxcell.bridge.GroupController
-import com.nibbl4.proxcell.bridge.StateEventStreamer
 import java.security.SecureRandom
 
 /**
@@ -14,13 +12,19 @@ import java.security.SecureRandom
  * "Otonom" = eş keşfi yok. Telefon doğrudan grup sahibi oluyor, ağ adını ve
  * parolasını kendimiz belirliyoruz; dizüstü normal bir Wi-Fi ağı görüyor.
  *
- * Bu sınıf ağa bağlanmaz, soket açmaz — yalnızca grubu yönetir. Proxy Aşama
- * 2'de ayrı bir bileşen olarak gelecek.
+ * Bu sınıf ağa bağlanmaz, soket açmaz — yalnızca grubu yönetir. Proxy'yi ve hücresel
+ * mühürlemeyi `engine/ProxcellEngine` koordine eder.
+ *
+ * Durumu [onState] ile yukarı verir, köprüyü tanımaz: Aşama 2'de ikinci bir durum
+ * kaynağı (proxy) var ve tek bir `EventChannel` haritası paylaşıyorlar. İki kaynak
+ * doğrudan yayın yaparsa son yazan kazanır — `P2pState.Idle.toMap()` içinde `ssid`
+ * anahtarı olmadığı için proxy'nin yayını SSID'yi ekrandan silerdi. Birleştirme
+ * motorda, tek yerde.
  */
 class P2pGroupManager(
     private val context: Context,
-    private val streamer: StateEventStreamer,
-) : GroupController {
+    private val onState: (P2pState) -> Unit,
+) {
 
     private val manager: WifiP2pManager? =
         context.getSystemService(Context.WIFI_P2P_SERVICE) as? WifiP2pManager
@@ -41,7 +45,7 @@ class P2pGroupManager(
 
     // ---------------------------------------------------------------- komutlar
 
-    override fun start() {
+    fun start() {
         if (manager == null) {
             publish(P2pState.Failed("Cihaz Wi-Fi Direct desteklemiyor"))
             return
@@ -60,7 +64,7 @@ class P2pGroupManager(
         clearStaleGroup(channel) { createGroup(channel, WifiP2pConfig.GROUP_OWNER_BAND_5GHZ) }
     }
 
-    override fun stop() {
+    fun stop() {
         wanted = false
         val channel = channel
         if (channel == null) {
@@ -88,9 +92,9 @@ class P2pGroupManager(
         }
     }
 
-    override fun currentState(): Map<String, Any?> = state.toMap()
+    fun currentState(): P2pState = state
 
-    override fun dispose() {
+    fun dispose() {
         unregisterReceiver()
         channel?.close()
         channel = null
@@ -224,7 +228,7 @@ class P2pGroupManager(
 
     private fun publish(next: P2pState) {
         state = next
-        streamer.emit(next.toMap())
+        onState(next)
     }
 
     private companion object {

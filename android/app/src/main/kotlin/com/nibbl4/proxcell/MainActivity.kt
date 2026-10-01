@@ -4,7 +4,7 @@ import com.nibbl4.proxcell.bridge.Channels
 import com.nibbl4.proxcell.bridge.ControlChannelHandler
 import com.nibbl4.proxcell.bridge.GroupController
 import com.nibbl4.proxcell.bridge.StateEventStreamer
-import com.nibbl4.proxcell.p2p.P2pGroupManager
+import com.nibbl4.proxcell.engine.ProxcellEngine
 import com.nibbl4.proxcell.permission.NearbyWifiPermission
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
@@ -31,11 +31,11 @@ class MainActivity : FlutterActivity() {
         val messenger = flutterEngine.dartExecutor.binaryMessenger
 
         // Uygulama bağlamı kullanılıyor: grup Activity'den uzun yaşamalı.
-        val groupController = P2pGroupManager(applicationContext, streamer)
-        controller = groupController
+        val engine = ProxcellEngine(applicationContext, streamer::emit)
+        controller = engine
 
         MethodChannel(messenger, Channels.CONTROL)
-            .setMethodCallHandler(ControlChannelHandler(groupController, permissions))
+            .setMethodCallHandler(ControlChannelHandler(engine, permissions, engine))
 
         EventChannel(messenger, Channels.STATE)
             .setStreamHandler(streamer)

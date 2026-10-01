@@ -65,6 +65,15 @@ class NativeBridge {
   Future<void> openAppSettings() =>
       _control.invokeMethod<void>('openAppSettings');
 
+  /// GEÇİCİ — Aşama 2 / Adım 6'da silinecek.
+  ///
+  /// Aynı bağlantıyı iki kez kurar: biri mühürsüz (varsayılan ağ), biri hücresel
+  /// ağa mühürlü. İki public IP farklıysa mühürleme bir şey değiştiriyor; kontrol
+  /// patlayıp deney geçerse ARCHITECTURE.md §4.4 bu cihazda gerçek.
+  Future<Map<Object?, Object?>> debugProbeCellular() async =>
+      await _control.invokeMethod<Map<Object?, Object?>>('debugProbeCellular') ??
+      const {};
+
   /// Akış başlamadan önceki tek seferlik durum sorgusu.
   Future<EngineState> currentState() async {
     final map = await _control.invokeMethod<Map<Object?, Object?>>('getState');

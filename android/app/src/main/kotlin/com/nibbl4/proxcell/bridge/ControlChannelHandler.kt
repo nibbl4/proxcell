@@ -13,6 +13,8 @@ import io.flutter.plugin.common.MethodChannel
 class ControlChannelHandler(
     private val controller: GroupController,
     private val permissions: PermissionGateway,
+    /** GEÇİCİ — Aşama 2 / Adım 6'da bu parametre ve dalı silinecek. */
+    private val debugProbe: DebugProbe,
 ) : MethodChannel.MethodCallHandler {
 
     override fun onMethodCall(call: MethodCall, result: MethodChannel.Result) {
@@ -39,6 +41,10 @@ class ControlChannelHandler(
                 permissions.openAppSettings()
                 result.success(null)
             }
+
+            // Sonuç worker thread'den main thread'e postalanıyor (bkz. ProxcellEngine).
+            Channels.Method.DEBUG_PROBE_CELLULAR ->
+                debugProbe.probeCellular { probe -> result.success(probe) }
 
             else -> result.notImplemented()
         }

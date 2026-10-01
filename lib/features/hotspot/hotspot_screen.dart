@@ -42,6 +42,8 @@ class _HotspotScreenState extends State<HotspotScreen> {
                     _ErrorCard(message: state.errorMessage),
                   const Spacer(),
                   const _NoInternetNote(),
+                  const SizedBox(height: 8),
+                  _DebugProbeButton(bridge: _bridge),
                   const SizedBox(height: 16),
                   _Actions(state: state, bridge: _bridge),
                 ],
@@ -215,6 +217,62 @@ class _NoInternetNote extends StatelessWidget {
     'Trafiği taşıyacak proxy henüz yok.',
     textAlign: TextAlign.center,
     style: Theme.of(context).textTheme.bodySmall,
+  );
+}
+
+/// GEÇİCİ — Aşama 2 / Adım 6'da silinecek.
+///
+/// §4.4 ölçümünü telefonda, adb kablosu olmadan almak için: sonuç ekranda görünür,
+/// ekran görüntüsü PROGRESS.md'ye gider. Üç senaryo için ayrı ayrı çalıştırılır
+/// (grup kapalı/açık × telefon bir AP'ye bağlı/değil).
+class _DebugProbeButton extends StatefulWidget {
+  const _DebugProbeButton({required this.bridge});
+
+  final NativeBridge bridge;
+
+  @override
+  State<_DebugProbeButton> createState() => _DebugProbeButtonState();
+}
+
+class _DebugProbeButtonState extends State<_DebugProbeButton> {
+  bool _running = false;
+
+  Future<void> _run() async {
+    setState(() => _running = true);
+    Map<Object?, Object?> result;
+    try {
+      result = await widget.bridge.debugProbeCellular();
+    } on PlatformException catch (e) {
+      result = {'fatal': '${e.code}: ${e.message}'};
+    } finally {
+      if (mounted) setState(() => _running = false);
+    }
+    if (!mounted) return;
+    await showDialog<void>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('§4.4 probu'),
+        content: SingleChildScrollView(
+          child: SelectableText(
+            result.entries.map((e) => '${e.key}: ${e.value}').join('\n'),
+            style: const TextStyle(fontFamily: 'monospace', fontSize: 12),
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(context).pop(),
+            child: const Text('Kapat'),
+          ),
+        ],
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) => TextButton.icon(
+    onPressed: _running ? null : _run,
+    icon: const Icon(Icons.network_check_rounded, size: 18),
+    label: Text(_running ? 'Ölçülüyor…' : 'Hücresel mühürlemeyi ölç (geçici)'),
   );
 }
 
