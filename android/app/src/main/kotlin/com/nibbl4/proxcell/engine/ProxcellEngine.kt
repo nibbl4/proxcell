@@ -138,6 +138,7 @@ class ProxcellEngine(
             boundAddress = address,
             port = BlockingSocksServer.SOCKS_PORT,
             binder = binder,
+            maxConnections = BlockingSocksServer.MAX_CONNECTIONS,
             onState = ::onProxyState,
         )
         proxy = next

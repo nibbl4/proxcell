@@ -21,8 +21,36 @@ import java.util.concurrent.atomic.AtomicLong
 class TrafficCounters {
     val bytesUp = AtomicLong(0)
     val bytesDown = AtomicLong(0)
-    val active = AtomicInteger(0)
+
+    /**
+     * **Kabul**ten kapanışa kadar canlı bağlantı — bağlantı tavanının saydığı şey.
+     *
+     * [relaying] bu işe yetmez: röle *başlamadan* önceki el sıkışma penceresini saymazsa
+     * eşzamanlı yüzlerce el sıkışma tavandan sızar.
+     */
+    val live = AtomicInteger(0)
+
+    /**
+     * [live]'ın gördüğü en yüksek değer. **Adım 4'ün var oluş sebebi:** tavan sayısı
+     * tahminden değil bu ölçümden türeyecek.
+     */
+    val peakLive = AtomicInteger(0)
+
+    /**
+     * Şu an [ConnectionRelay] içinde olan bağlantı.
+     *
+     * `live - relaying` = el sıkışmada bekleyen. Tarayıcıların açıp konuşmadığı
+     * preconnect soketlerinin kaç slot yediğini bu fark söylüyor.
+     */
+    val relaying = AtomicInteger(0)
+
     val total = AtomicLong(0)
+
+    /** Tavan dolu olduğu için `REP 0x01` ile reddedilen. */
+    val rejectedCap = AtomicLong(0)
+
+    /** Grup alt ağı dışından geldiği için hizmet almadan kapatılan. */
+    val rejectedForeign = AtomicLong(0)
 }
 
 /**
@@ -56,7 +84,7 @@ class ConnectionRelay(
     /** Çağıran thread'de çalışır; dönerken iki soket de kapalıdır. */
     fun run() {
         val startedAt = System.currentTimeMillis()
-        counters.active.incrementAndGet()
+        counters.relaying.incrementAndGet()
         counters.total.incrementAndGet()
 
         val downThread = Thread({
@@ -70,7 +98,7 @@ class ConnectionRelay(
         // ya da pump'ın kapattığı soketten uyandı.
         runCatching { downThread.join() }
 
-        counters.active.decrementAndGet()
+        counters.relaying.decrementAndGet()
         val ms = System.currentTimeMillis() - startedAt
         // Bağlantı başına iki log satırı: açılış ve kapanış. Parça başına loglamak
         // 5 GHz hızlarında kendisi darboğaz olur ve ölçtüğün her şeyi bozar.

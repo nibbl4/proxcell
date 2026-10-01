@@ -4,8 +4,9 @@
 > Her adım tamamlandığında güncellenir. Kural (ARCHITECTURE.md §11): her oturumda tek aşama.
 
 **Şu an:** Aşama 2 — en basit proxy. Adım 0–3 tamamlandı. **Tünel çalışıyor:** laptop'ta
-sayfa açılıyor ve çıkış IP'si telefonun hücresel IP'si. Sıradaki: Adım 4 (bağlantı tavanı,
-tarayıcı).
+sayfa açılıyor ve çıkış IP'si telefonun hücresel IP'si. Adım 4'ün **kodu yazıldı ve
+sayaç/tavan tarafı cihazda doğrulandı; tarayıcı ölçümü hücresel veri arızası yüzünden
+bekliyor** — ayrıntı aşağıda.
 
 ---
 
@@ -97,6 +98,16 @@ _(yok)_
   (Eski not `539 2048` / `539 2204` diyordu; 01.10'da ölçüldü, tek koordinat yetiyor.)
 - Ekran zaman aşımı test için 30000 → 600000 ms yapıldı. **Test bitince geri alınacak:**
   `adb shell settings put system screen_off_timeout 30000`
+- **`adb shell ss` soket sayımı için kullanılamıyor:** "Cannot open netlink socket:
+  Permission denied" veriyor ve AF_INET6 wildcard dinleyicimiz listelemeden düşüyor.
+  Yerine `/proc/net/tcp6` okunuyor (shell'e açık): port 1080 = hex `0438`, `st` alanı
+  `0A` = LISTEN, `01` = ESTABLISHED. `scripts/browsetest.sh` bunu kullanıyor.
+- **Wi-Fi radyosu kapalıyken grup `BUSY` ile kurulamıyor** ve belirti yanıltıcı: ekranda
+  "Grup kurulamadı: BUSY", logcat'te `5 GHz olmadı (BUSY), AUTO deneniyor` ve AUTO da
+  sessizce düşüyor. Teşhis `adb shell cmd wifi status` → `Wifi is disabled`,
+  çözüm `adb shell svc wifi enable`.
+- `ps -T | grep -c proxcell` **süreç satırını da sayıyor** (`nibbl4.proxcell`); thread
+  sayımı için `grep -c 'proxcell-'` gerekiyor.
 - Gözlem: uygulama arka plana düşünce (Ayarlar öne geldi) grup ayakta kaldı.
   Aşama 4'ün asıl sınavı ekran kapalı + uzun süre; bu henüz o test değil.
 
@@ -156,7 +167,7 @@ Aşama 1'den devralınan zemin:
       · **`curl -x socks5h://192.168.49.1:1080 https://api.ipify.org` → `203.0.113.62`**
         — Adım 1'de mühürlü soketin ölçülen hücresel public IP'sinin aynısı. Proje tek satırda
       · Sürpriz: operatör her TCP SYN'i cevaplıyor — aşağıdaki PEP bulgusu
-- [ ] **Adım 4** — Bağlantı tavanı, tarayıcıda sayfa
+- [~] **Adım 4** — Bağlantı tavanı, tarayıcıda sayfa · **4a kodu yazıldı, ölçüm bekliyor**
       · Accept döngüsü ve bağlantı başına thread **Adım 3'te geldi**; kalan iş tavan +
         sayaçların kullanılması + tarayıcı doğrulaması
       · **Açık soru:** plan tavanı 64 koyuyor ("bir sayfa ~50 soket"). Adım 2b ölçümü
@@ -164,8 +175,58 @@ Aşama 1'den devralınan zemin:
         geldi ve bunların çoğu Safari değil arka plan uygulamalarıydı (iCloud, Spotify,
         OCSP). Tavan tarayıcıyla birlikte arka planı da karşılamalı — 64 ölçülmeden
         kabul edilmemeli
+      · Adım iki tura bölündü: **4a** enstrümantasyon + ateş etmeyen yüksek tavan (256) ile
+        gerçek tepeyi ölçer, **4b** tavanı o ölçümden türetip ret yolunu doğrular
+      · Kararlar: tavan dolduğunda **`REP 0x01` + kapat** (sessiz kapatma reddedildi —
+        tavanın ateş ettiği an teşhise en çok ihtiyaç duyulan andır); keep-alive birikmesi
+        görülürse **boşta zaman aşımı Aşama 3'e** yazılır, Adım 4 ölçüm adımı olarak kalır
 - [ ] **Adım 5** — Hata yolları (uçak modu, yeniden başlatma, blackhole)
 - [ ] **Adım 6** — Durumu arayüze taşı, probu sil, ölçümleri yaz
+
+### Adım 4a — yazılan kod ve cihazda doğrulanan kısmı (01.10)
+
+Değişen: `net/ConnectionRelay.kt` (`TrafficCounters` genişledi), `net/BlockingSocksServer.kt`,
+`engine/ProxcellEngine.kt` (tek satır). Yeni: `scripts/browsetest.sh`. `bridge/` ve `lib/`
+**hiç açılmadı** — arayüze taşıma Adım 6'nın kalemi.
+
+Sayaçlar: `live` (kabulden kapanışa — **tavanın saydığı şey**), `peakLive` (tepe),
+`relaying` (eski `active`), `rejectedCap`, `rejectedForeign`. `live` ile `relaying` ayrı
+tutuluyor: farkları el sıkışmada bekleyen bağlantıyı veriyor.
+
+| Doğrulanan | Sonuç |
+| --- | --- |
+| Dinleyici + tavan logu | `SOCKS5 dinliyor: 192.168.49.1:1080 (tavan 256)` |
+| `live` / `peakLive` gauge'ı | 5 sessiz bağlantı → `live=5 peak=5`; el sıkışma zaman aşımından sonra `live=0 peak=5` |
+| **Gauge'ın bağımsız kontrolü** | Aynı anda `/proc/net/tcp6`'da **est=5** — OS'un gördüğü sayı uygulamanınkiyle birebir |
+| `live` vs `relaying` ayrımı | El sıkışmada bekleyen 5 bağlantıda `relaying=0`. **Eski `active` sayacı bunları hiç görmezdi**, yani tavan onlardan sızardı |
+| `[stats]` thread'i | Değer değişmediyse susuyor; `stop()`'ta `[stats] bitti: peak=5 total=0 live=0 redCap=0` |
+| Eş filtresi + el sıkışma + REP yolu | Mac'ten gelen bağlantılar servis edildi ve REP yazıldı (aşağıdaki arıza yüzünden `0x04`) |
+| Temiz kapanış | `dinleyici kapandı` → `proxy durumu: Stopped`; thread'ler `proxcell-accept` + `proxcell-stats`'e geri çekildi, sızıntı yok |
+| `flutter build apk --debug` | Geçiyor |
+
+**Ölçülmeyen (bu oturumda koşulamadı):** tarayıcıda sayfa, gerçek `peakLive`, tavan sayısı,
+ret yolunun (`REP 0x01`) tetiklenmesi, keep-alive birikmesi. Hepsi 4a/4b'nin asıl işi.
+
+#### Engel: telefonun hücresel verisi öldü, sonra 2G'ye düştü
+
+Ölçüm tünel gerektiriyor, tünel çalışan hücresel veri gerektiriyor.
+
+| Gözlem | Değer |
+| --- | --- |
+| Hücresel PDN | `rmnet0` ayakta, `INTERNET` yeteneği ve DNS sunucuları yerinde — ama **`validated: false`** |
+| Hücresel gateway'e ping | %100 kayıp: PDN idari olarak ayakta, trafik taşımıyor |
+| §4.4 probu | **Mühürlü de mühürsüz de** aynı `UnknownHostException` → telefonun kendisinin interneti yok, proxy suçsuz |
+| Proxy'nin raporu | `[c13..c15] reddedildi (REP 0x04): çözümlenemedi` — hata dürüstçe raporlandı |
+| Mobil veriyi kapat/aç | PDN yenilendi (netId 131 → 134), veri yine ölü |
+| Uçak modu turu | **Durumu kötüleştirdi:** modem `EDGE`'de takıldı (`mLte=Invalid, mNr=Invalid`), sinyal güçlü (`rssi=-73, level 4`), ping 0.7–4 s ya da hiç |
+| Şebeke modu / SIM | `preferred_network_mode=26` (doğru), SIM `LOADED` — ayar sorunu değil |
+
+Sonraki oturumun ilk işi: telefonu yeniden başlatıp LTE/NR kaydını geri almak,
+`scripts/mactest.sh` ile Adım 3 regresyonunu teyit etmek, sonra `scripts/browsetest.sh`.
+
+**Bedava doğrulama:** veri kapat/aç turu `CellularBinder`'ın iyileşme yolunu bir kez daha
+gösterdi — `onLost(131)` → açık soketler kapatıldı → `onAvailable(134)`, uygulama yeniden
+başlatılmadan. Plan kuralı 7 (`onLost`'ta unregister **etmeme**) ikinci kez doğrulandı.
 
 ### §4.4 ölçümü — hücresel mühürleme (Adım 1)
 

@@ -17,6 +17,7 @@ import java.net.Socket
 import java.net.SocketTimeoutException
 import java.net.UnknownHostException
 import java.util.concurrent.atomic.AtomicLong
+import kotlin.math.max
 
 /**
  * Aşama 2'nin SOCKS5 sunucusu: **bloklayan IO, bağlantı başına thread.**
@@ -34,6 +35,14 @@ class BlockingSocksServer(
     val boundAddress: String,
     private val port: Int,
     private val binder: CellularBinder,
+    /**
+     * Eşzamanlı canlı bağlantı tavanı — companion sabiti değil, **parametre**.
+     *
+     * Adım 4 iki turda koşuyor: 4a'da ateş etmeyecek kadar yüksek bir değerle gerçek tepe
+     * ölçülüyor, 4b'de tavan o ölçümden türetiliyor. Sabit olsaydı ret yolunu denemek için
+     * ikinci bir kod yolu gerekirdi.
+     */
+    private val maxConnections: Int,
     private val onState: (ProxyState) -> Unit,
 ) {
 
@@ -44,6 +53,24 @@ class BlockingSocksServer(
     private var running = false
 
     private val nextId = AtomicLong(0)
+
+    /**
+     * [boundAddress]'in /24 öneki, ctor'da bir kez.
+     *
+     * Eskiden her kabulde `InetAddress.getByName(boundAddress)` çağrılıyordu; tarayıcı
+     * hızlarında (bir sayfa ~50 bağlantı) gereksiz iş. null ise eş filtresi hiçbir
+     * bağlantıya geçit vermez — fail-closed, çünkü dinleyici wildcard'a bind ediliyor
+     * (bkz. [bindWithRetry]) ve filtreyi açık bırakmak hücresel arayüzde açık proxy demek.
+     */
+    private val groupPrefix: ByteArray? =
+        runCatching { InetAddress.getByName(boundAddress) }.getOrNull()
+            ?.let { if (it is Inet4Address) it.address.copyOf(3) else null }
+
+    init {
+        if (groupPrefix == null) {
+            Log.e(TAG, "eş filtresi kurulamadı ($boundAddress) — hiçbir bağlantı hizmet almayacak")
+        }
+    }
 
     /** Adım 6'da `getState` ile çekilecek; şimdilik kapanış log satırını besliyor. */
     val counters = TrafficCounters()
@@ -73,17 +100,34 @@ class BlockingSocksServer(
         }
 
         server = listener
-        Log.i(TAG, "SOCKS5 dinliyor: $boundAddress:$port")
+        Log.i(TAG, "SOCKS5 dinliyor: $boundAddress:$port (tavan $maxConnections)")
         onState(ProxyState.Listening(boundAddress, port))
+        Thread(::statsLoop, "proxcell-stats").start()
 
+        var failures = 0
         while (running) {
             val client = try {
                 listener.accept()
             } catch (e: IOException) {
                 // stop() soketi kapattıysa beklenen çıkış.
-                if (running) Log.w(TAG, "accept hatası: ${e.message}")
-                break
+                if (!running || listener.isClosed) break
+
+                // Geçici hata — dinleyici hâlâ sağlam. Eskiden her IOException döngüyü
+                // kırıyordu: kaynak tükenmesi (EMFILE → "Too many open files"), yani tam
+                // olarak tavanın karşılamaya çalıştığı durum, proxy'yi kalıcı ve sessizce
+                // öldürüyordu. ARCHITECTURE.md §7'nin "sessiz başarısızlık"ı birebir.
+                failures++
+                Log.w(TAG, "accept hatası ($failures/$ACCEPT_FAIL_LIMIT): ${e.javaClass.simpleName}: ${e.message}")
+                if (failures >= ACCEPT_FAIL_LIMIT) {
+                    running = false
+                    onState(ProxyState.Failed("accept üst üste $ACCEPT_FAIL_LIMIT kez başarısız: ${e.message}"))
+                    break
+                }
+                // Tight loop'a dönmesin: kaynak boşalması zaman alıyor.
+                runCatching { Thread.sleep(ACCEPT_BACKOFF_MS) }
+                continue
             }
+            failures = 0
             handle(client)
         }
 
@@ -98,9 +142,10 @@ class BlockingSocksServer(
      * olduğu için artık mümkün değil. Thread isimleri `adb shell ps -T` ve logcat'in
      * thread kolonunda görünüyor: `proxcell-accept`, `proxcell-c17`, `proxcell-c17-down`.
      *
-     * **Bağlantı tavanı yok — Adım 4'ün kalemi.** Adım 2b ölçümü gösterdi ki macOS sistem
-     * SOCKS'ı açıldığında makinenin *tüm* TCP trafiği buraya geliyor (12 saniyede 54
-     * bağlantı). Adım 3'ün doğrulaması `curl` ile sınırlı, orada sorun değil.
+     * **Bağlantı tavanı burada**, thread açılmadan önce. Adım 2b ölçümü gösterdi ki macOS
+     * sistem SOCKS'ı açıldığında makinenin *tüm* TCP trafiği buraya geliyor (12 saniyede 54
+     * bağlantı). Tavansız tek hatalı istemci thread bombası demek: teşhis edilebilir bir
+     * ret yerine OOM.
      */
     private fun handle(client: Socket) {
         val id = nextId.incrementAndGet()
@@ -109,12 +154,54 @@ class BlockingSocksServer(
         // Wildcard dinlendiği için (bkz. bindWithRetry) grup dışından gelen bağlantılar
         // da kabul edilebiliyor. Hizmet yalnızca P2P alt ağına verilir.
         if (!isGroupClient(client.inetAddress)) {
+            counters.rejectedForeign.incrementAndGet()
             Log.w(TAG, "[c$id] $peer grup dışından — reddedildi")
             runCatching { client.close() }
             return
         }
 
+        // Sayılan şey "röle yapan" değil "kabul edilmiş ve henüz kapanmamış": el sıkışma
+        // penceresi de tavana dahil, yoksa eşzamanlı yüzlerce el sıkışma tavandan sızar.
+        val live = counters.live.incrementAndGet()
+        counters.peakLive.updateAndGet { max(it, live) }
+        if (live > maxConnections) {
+            Thread({ rejectOverCap(id, peer, client) }, "proxcell-c$id-reject").start()
+            return
+        }
+
         Thread({ serve(id, peer, client) }, "proxcell-c$id").start()
+    }
+
+    /**
+     * Tavan dolu: istemciye **açık bir REP kodu** yazılır, sonra kapatılır.
+     *
+     * Sessizce kapatmak daha ucuz olurdu ama Adım 2b'nin kuralı ("cevap vermeden asla
+     * kapatma") tam burada en değerli: tavanın ateş ettiği an, teşhise en çok ihtiyaç
+     * duyulan andır. curl'ün "proxy el sıkışma ortasında kapattı" teşhisi hiçbir şey
+     * söylemez; `REP 0x01` hatanın adını verir.
+     *
+     * Cevap yazmak el sıkışmayı okumayı gerektiriyor — yani bloklayan IO, yani kendi
+     * thread'i. Accept döngüsünde senkron yapılamaz: konuşmayan bir flooder dinleyiciyi
+     * kitlerdi. Zaman aşımı normalin beşte biri; bu thread röle açmayacak, uzun yaşamasının
+     * sebebi yok.
+     */
+    private fun rejectOverCap(id: Long, peer: String, client: Socket) {
+        counters.rejectedCap.incrementAndGet()
+        try {
+            runCatching { client.soTimeout = REJECT_TIMEOUT_MS }
+            val input = DataInputStream(BufferedInputStream(client.getInputStream(), STREAM_BUFFER))
+            val output = BufferedOutputStream(client.getOutputStream(), STREAM_BUFFER)
+            val handshake = Socks5Handshake(input, output)
+            handshake.negotiate()
+            handshake.reply(Socks5Handshake.REP_GENERAL_FAILURE)
+            Log.w(TAG, "[c$id] $peer tavan dolu ($maxConnections) — REP 0x01")
+        } catch (e: IOException) {
+            // El sıkışma tamamlanmadı. Zaten reddediyoruz; tek satır yeter.
+            Log.w(TAG, "[c$id] $peer tavan dolu ($maxConnections), el sıkışma başarısız: ${e.javaClass.simpleName}")
+        } finally {
+            runCatching { client.close() }
+            counters.live.decrementAndGet()
+        }
     }
 
     /** El sıkışma → upstream → röle. Dönerken soketler kapalıdır. */
@@ -171,6 +258,8 @@ class BlockingSocksServer(
                 // zararsız ama sızıntı.
                 binder.release(it)
             }
+            // Tavanın saydığı sayaç burada düşüyor — her çıkış yolunda, tek yerde.
+            counters.live.decrementAndGet()
         }
     }
 
@@ -217,12 +306,10 @@ class BlockingSocksServer(
      * (ölçüldü: sahip `192.168.49.1`, istemci `192.168.49.201`).
      */
     private fun isGroupClient(peer: InetAddress?): Boolean {
+        val prefix = groupPrefix ?: return false
         if (peer !is Inet4Address) return false
-        val owner = runCatching { InetAddress.getByName(boundAddress) }.getOrNull() ?: return false
-        if (owner !is Inet4Address) return false
         val a = peer.address
-        val b = owner.address
-        return a[0] == b[0] && a[1] == b[1] && a[2] == b[2]
+        return a[0] == prefix[0] && a[1] == prefix[1] && a[2] == prefix[2]
     }
 
     /**
@@ -279,7 +366,38 @@ class BlockingSocksServer(
         throw last ?: IOException("bind başarısız")
     }
 
-
+    /**
+     * Ölçüm enstrümanı — **Adım 4'ün asıl işi.**
+     *
+     * Sayaçlar Adım 6'da `getState` ile arayüze çıkacak, ama tavan sayısı *şimdi* ölçülmek
+     * zorunda ve `getState` adb'den tetiklenemiyor. Değer değişmediyse susuyor: boşta
+     * logcat kirletmek ölçümün kendisini bozar (ARCHITECTURE.md §7, "seyrek arayüz güncellemesi"
+     * ile aynı sebep).
+     *
+     * Aynı zamanda Aşama 4'ün §7.4 "kendini izleme" maddesinin ilk örneği — ama sadece
+     * gözlem: bu thread hiçbir şeye karar vermiyor, hiçbir şeyi onarmıyor.
+     */
+    private fun statsLoop() {
+        var previous: String? = null
+        while (running) {
+            runCatching { Thread.sleep(STATS_INTERVAL_MS) }
+            if (!running) break
+            val line = "[stats] live=${counters.live.get()} peak=${counters.peakLive.get()}" +
+                " relaying=${counters.relaying.get()} total=${counters.total.get()}" +
+                " up=${counters.bytesUp.get()} down=${counters.bytesDown.get()}" +
+                " redCap=${counters.rejectedCap.get()} redForeign=${counters.rejectedForeign.get()}"
+            if (line != previous) {
+                Log.i(TAG, line)
+                previous = line
+            }
+        }
+        // Son satır her zaman basılır: oturumun tepe değeri betiğin özetinin kaynağı.
+        Log.i(
+            TAG,
+            "[stats] bitti: peak=${counters.peakLive.get()} total=${counters.total.get()}" +
+                " live=${counters.live.get()} redCap=${counters.rejectedCap.get()}",
+        )
+    }
 
     companion object {
         /**
@@ -300,6 +418,31 @@ class BlockingSocksServer(
          * bu kadar bekleyip `REP 0x04` alıyor — sonsuza kadar asılmıyor.
          */
         private const val CONNECT_TIMEOUT_MS = 10_000
+
+        /**
+         * **Ölçüm turunun (4a) tavanı, üretim değeri değil.**
+         *
+         * Plan 64 öneriyordu ("bir sayfa ~50 soket") ama o sayı *12 saniyeye yayılmış
+         * toplam* bir ölçümden türetilmişti; tavanın umursadığı şey eşzamanlı sayı.
+         * Buradaki 256 ateş etmemek için seçildi: önce [TrafficCounters.peakLive] gerçek
+         * tepeyi söylesin, tavan 4b'de ondan türetilsin.
+         */
+        const val MAX_CONNECTIONS = 256
+
+        /**
+         * Tavan reddi için el sıkışma zaman aşımı — normalin ($HANDSHAKE_TIMEOUT_MS ms)
+         * beşte biri. Bu thread röle açmayacak; konuşmayan bir istemci için slot tutmanın
+         * anlamı yok.
+         */
+        private const val REJECT_TIMEOUT_MS = 2_000
+
+        /** Üst üste bu kadar `accept()` hatasından sonra dinleyici ölü sayılır. */
+        private const val ACCEPT_FAIL_LIMIT = 10
+
+        /** Geçici accept hatasında bekleme: kaynak boşalması zaman alıyor. */
+        private const val ACCEPT_BACKOFF_MS = 100L
+
+        private const val STATS_INTERVAL_MS = 5_000L
 
         private const val STREAM_BUFFER = 8192
         private const val TAG = "Proxcell"
