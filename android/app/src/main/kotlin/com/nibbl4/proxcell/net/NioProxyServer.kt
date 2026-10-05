@@ -115,7 +115,7 @@ class NioProxyServer(
          * Boyut protokolden geliyor: SOCKS5'te 512, HTTP'de 8 KiB. Tavan dolu bir SOCKS
          * bağlantısı HTTP'nin tamponunu ödemiyor.
          */
-        val inBuf: ByteBuffer = ByteBuffer.allocate(handshake.bufferSize)
+        private var inBufRef: ByteBuffer? = ByteBuffer.allocate(handshake.bufferSize)
 
         /**
          * İstemciye yazılacak kontrol baytları (ara cevap, ret). **Doldurma modunda.**
@@ -124,7 +124,42 @@ class NioProxyServer(
          * bayt, HTTP'de 1 KiB. Sabit 16 bayt, HTTP'nin ret cevabında taşıp süreci
          * öldürmüştü (Adım 3a, cihazda).
          */
-        val outBuf: ByteBuffer = ByteBuffer.allocate(handshake.controlBufferSize)
+        private var outBufRef: ByteBuffer? = ByteBuffer.allocate(handshake.controlBufferSize)
+
+        val inBuf: ByteBuffer get() = inBufRef ?: released("inBuf")
+        val outBuf: ByteBuffer get() = outBufRef ?: released("outBuf")
+
+        /**
+         * El sıkışma tamponlarını bırakır — **röle fazına girerken ve kapanışta.**
+         *
+         * Röle fazında bu iki tampona bir daha dokunulmuyor: `handle` yalnız
+         * `relay.pump()` çağırıyor, artan baytlar rölenin tamponuna kopyalanmış ve kontrol
+         * baytları da alınmış oluyor. Buna rağmen Adım 2'ye kadar bağlantı kapanana kadar
+         * yaşıyorlardı, yani röle fazındaki her HTTP bağlantısı 32 KiB rölenin **üstüne**
+         * 9 KiB ölü yük taşıyordu.
+         *
+         * **Ölçüldü (Adım 2, cihazda):** 120 eşzamanlı CONNECT tünelinde tepe Dalvik
+         * tahsisi **8940 kB → 7848 kB**. Aradaki 1092 kB, aritmetiğin söylediği sayının
+         * kendisi: 120 × 9 KiB = 1080 kB. SOCKS yolunda fark yok ve olmamalı — oradaki
+         * el sıkışma tamponu 512 bayt.
+         *
+         * İki kez çağrılması zararsız: referanslar null'lanıyor. Bırakıldıktan sonra
+         * [inBuf]/[outBuf]'a erişmek sessizce bozulmak yerine bağırıyor.
+         */
+        fun releaseBuffers() {
+            inBufRef = null
+            outBufRef = null
+        }
+
+        /**
+         * Bırakılmış tampona erişim — **sessizce bozulmak yerine bağırmak.**
+         *
+         * `IllegalStateException` selector thread'inde serbest kalmıyor: `handle`'ın
+         * `RuntimeException` dalı yığın izini basıp **yalnız o bağlantıyı** kapatıyor
+         * (§7 sertleştirmesi, Adım 3a).
+         */
+        private fun released(which: String): Nothing =
+            error("[c$id] el sıkışma tamponu ($which) bırakıldıktan sonra kullanıldı (faz=$phase)")
 
         var phase = Phase.HANDSHAKE
         var deadline = 0L
@@ -703,6 +738,10 @@ class NioProxyServer(
         )
         conn.relay = relay
         conn.phase = Phase.RELAY
+        // El sıkışma tamponları artık ölü yük: artan baytlar yukarıda rölenin tamponuna
+        // kopyalandı, kontrol baytları `control`a alındı. Röle fazında ikisine de
+        // dokunulmuyor, o yüzden kapanış beklenmeden bırakılıyorlar (Adım 2).
+        conn.releaseBuffers()
         Log.i(TAG, "[c${conn.id}] ${conn.peer} → ${target.label} açıldı (${binder.interfaceName ?: "?"})")
         relay.updateInterest()
     }
@@ -786,6 +825,9 @@ class NioProxyServer(
             runCatching { conn.client.close() }
             conn.upstream?.let { runCatching { it.close() } }
         }
+        // Röle fazına hiç girmemiş bağlantının (el sıkışma, çözümleme, FLUSHING)
+        // tamponları hâlâ elinde. Röle fazına girenlerde bu çağrı zararsız.
+        conn.releaseBuffers()
         counters.live.decrementAndGet()
     }
 

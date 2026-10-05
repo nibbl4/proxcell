@@ -18,10 +18,18 @@ sorunsuz çalıştı. Ölçümler aşağıdaki "Aşama 4 / Adım 0 ölçümü" b
 
 **05.10 akşamı — Aşama 3 / Adım 3 tamamlandı: HTTP proxy ikinci portta (8080).** CONNECT ve
 düz `http://` birlikte çalışıyor; Firefox, Windows'un kurulumu taklit edilerek açıldı.
-Aşama 3 artık **[3/4]** — geriye yalnız tampon havuzu ve tarayıcı penceresi kaldı.
 
-**Sıradaki:** Firefox'u gerçek koşulda kapatmak (kullanıcının ~5 dakikalık turu), sonra
-tarayıcı penceresi, sonra tampon havuzu. Ayrıntı aşağıdaki "Sıradaki oturum" bölümünde.
+**05.10 gecesi — Aşama 3 / Adım 2 kapandı, Aşama 3 artık [4/4].** Tampon havuzu yazıldı,
+cihazda ölçüldü ve **ölçüm havuzu çürüttü**: tahsisten tetiklenen tek bir GC yok, tepe
+tahsis değişmiyor, havuz dinlenmede ~1.5 MB tutuyordu. Havuz çıkarıldı; adımdan geriye
+**el sıkışma tamponlarının erken bırakılması** kaldı — ölçülü kazanç (120 HTTP tünelinde
+tepe 8940k → 7848k). Ayrıntı "Adım 2 ölçümü"nde.
+
+**Saha belirtisi 2 (Firefox) kapandı** — kullanıcının gözlemi, aşağıdaki Firefox bölümü.
+
+**Sıradaki:** Aşama 4 / Adım 1 (muafiyet akışı). **Tek açık ölçüm:** §9'un Aşama 3 başarı
+ölçütü — insan gezinmesi penceresi. Betik hazır ve iki portu da görüyor, kullanıcının
+~5 dakikası gerekiyor.
 
 **03.10 — gerçek kullanım iki engel gösterdi, sıra bu yüzden değişti.** İkisi de kod hatası
 değil: biri eksik aşama, biri eksik protokol. Gerekçe aşağıdaki "Sıradaki oturum" bölümünde.
@@ -29,7 +37,7 @@ değil: biri eksik aşama, biri eksik protokol. Gerekçe aşağıdaki "Sıradaki
 | Saha belirtisi | Teşhis | Nerede çözülür | Durum |
 | --- | --- | --- | --- |
 | Uygulama ekranda açık değilse Safari internete çıkamıyor (açıkken çalışıyor) | Motor Activity'ye bağlı (`MainActivity.configureFlutterEngine`), manifestte **tek bir `FOREGROUND_SERVICE` izni yok**. Android 16 uygulamayı arka planda donduruyor → `accept()` duruyor. 01.10'da "Aşama 2'nin sınırı" diye not edilmişti | **Aşama 4 / Adım 0** — asgari ön plan servisi | ✅ **TAMAMEN KAPANDI (05.10).** Telefon tarafı USB yolundan ölçüldü, **gerçek Wi-Fi Direct turunu kullanıcı doğruladı: "uygulama kapalıyken falan Safari gayet iyi çalıştı"** |
-| Aynı ayarlarla Firefox hiçbir sayfa açmıyor | ~~Grupta DNS yok, Firefox yerel çözümlemede ölüyor~~ **→ 05.10'da ölçümle çürüdü.** Firefox proxy'mizden sorunsuz geziyor ve hedefin **adını** gönderiyor. Kalan şüphe: Firefox telefona hiç ulaşmıyor (proxy ayarını devralmıyor) | Teşhis sürüyor — aşağıdaki "Firefox teşhisi" | Açık, ama **suç proxy'de değil** |
+| Aynı ayarlarla Firefox hiçbir sayfa açmıyor | ~~Grupta DNS yok, Firefox yerel çözümlemede ölüyor~~ (05.10 sabahı ölçümle çürüdü) → gerçek sebep: **Firefox sistem SOCKS'ını devralmıyor, sistem HTTP'sini devralıyor** | Aşama 3 / Adım 3'ün getirdiği HTTP portu (8080) | ✅ **KAPANDI (05.10).** Kullanıcı Firefox'u hem macOS'un sistem HTTP/HTTPS alanlarına `192.168.49.1:8080` yazarak hem Firefox'un kendi elle ayarıyla çalıştırdı |
 
 ---
 
@@ -47,6 +55,8 @@ Tek günde üç iş; üçü de cihazda ölçüldü ve commit'lendi.
 | **Aşama 4 / Adım 0 — ön plan servisi** (`8113444`) | Motorun ömrü Activity'den `ProxyForegroundService`'e geçti. Arka planda, ekran kapalı (DOZE 140 sn) ve görev silindikten sonra 12/12 paralel 200. **Kullanıcı gerçek Wi-Fi Direct turunda doğruladı: uygulama kapalıyken Safari sorunsuz.** Saha belirtisi 1 kapandı |
 | **Firefox teşhisi** (`c35b83b`) | "Grupta DNS yok, Firefox yerel çözümlemede ölüyor" hipotezi **ölçümle çürüdü**: Firefox temiz profille proxy'den sorunsuz geziyor ve yalnız hostname gönderiyor |
 | **Aşama 3 / Adım 3 — HTTP proxy, 8080** (`e74c114`, `05de19b`) | CONNECT **ve** düz `http://` çalışıyor. Firefox, Windows'un sistem HTTP proxy kurulumu birebir taklit edilerek açıldı. Tavan turu Adım 1'in sayılarıyla birebir |
+| **Firefox saha doğrulaması** (kullanıcı) | Kullanıcı Firefox'u **iki kurulumla birden** çalıştırdı: macOS sistem HTTP/HTTPS alanları = `192.168.49.1:8080`, ve Firefox'un kendi elle ayar formunda aynı değerler. Hipotez kanıtlandı, saha belirtisi 2 kapandı |
+| **Aşama 3 / Adım 2 — tampon havuzu** | Yazıldı, ölçüldü, **çıkarıldı.** Geriye erken bırakma kaldı. Aşama 3 **[4/4]** |
 
 Ölçümlerin tamamı aşağıdaki "Adım 3 ölçümü" ve "Aşama 4 / Adım 0 ölçümü" bölümlerinde.
 İki ciddi hata cihazda yakalandı ve düzeltildi: her durdurmada sahte `removeGroup
@@ -56,35 +66,23 @@ tek bağlantının beklenmedik hatası artık yalnız o bağlantıyı kapatıyor
 
 ### Sıra
 
-1. **Firefox'u gerçek koşulda kapat — kullanıcının turu, ~5 dk, kod yok.** Elimizdeki
-   kanıt: Firefox proxy'den sorunsuz geziyor (ölçüldü) ama kullanıcının kurulumunda hiçbir
-   sayfa açmıyordu; kalan hipotez, `network.proxy.type=5` (varsayılan) ile macOS'un sistem
-   **SOCKS** ayarının devralınmaması. Artık HTTP portu var ve Firefox onu sağlam devralıyor.
-   **Yapılacak:** Mac gruba katılsın, macOS'ta *Web Proxy (HTTP)* ve *Secure Web Proxy
-   (HTTPS)* alanlarına `192.168.49.1:8080` (SOCKS alanı boş), Firefox'ta birkaç sayfa.
-   Açılıyorsa hipotez kanıtlanmış olur ve §6'nın istemci tablosuna "Firefox: HTTP proxy
-   ile çalışır, sistem SOCKS'ını devralmıyor" satırı yazılır. Açılmazsa tek gözlem yeter:
-   telefonda `adb logcat -s Proxcell:I` — yeni `[cN]` satırı var mı?
-2. **Tarayıcı penceresi — `scripts/browsetest.sh <parola> 180`.** §9'un Aşama 3 başarı
+1. **Tarayıcı penceresi — `scripts/browsetest.sh <parola> 180`.** §9'un Aşama 3 başarı
    ölçütü (*normal gezinme akıcı, birden fazla sekme sorunsuz*) **hâlâ ölçülmedi**; insan
-   gezinmesi gerektiriyor. Artık ön plan servisi altında koşulacak. Karşılaştırma tabanı
-   Adım 4'ün ölçümü: tepe `live` 51, 189 bağlantı, 15 MB, sıfır hata — beklenen: hata yine
-   sıfır, tepe thread **91 yerine ~5**. **Betik güncellenmeli:** soket sayımını yalnız port
-   1080'den (`0438`) yapıyor, 8080 (`1F90`) sayılmıyor.
-3. **Aşama 3 / Adım 2 — tampon havuzu (`BufferPool.kt`).** Aşama 3'ün son kalemi,
-   tamamlanınca **[4/4]**. Şu an tünel başına iki 16 KiB tampon (tavanda ~4 MB); röle
-   fazına girmeyen bağlantı SOCKS5'te 16 bayt, HTTP'de 1 KiB tutuyor. Saha belirtisi
-   olmayan tek kalem, aciliyeti yok.
-4. **Aşama 4'ün kalanı (Adım 1-4).** Pil optimizasyonu muafiyeti + Samsung uygulama uyku
+   gezinmesi gerektiriyor ve bu yüzden tek açık kalem. Betik Adım 2'de güncellendi:
+   **iki portu birden sayıyor** (1080 + 8080), sistem SOCKS'ının yanında HTTP/HTTPS
+   alanlarını da açıyor (Firefox'un yolu), pencere boyunca **bellek ve GC örnekliyor** ve
+   geri dönüşte üç proxy alanını da kapatıyor. Pencere metni Safari → Chrome → Firefox.
+   Karşılaştırma tabanı Adım 4'ün ölçümü: tepe `live` 51, 189 bağlantı, 15 MB, sıfır hata
+   — beklenen: hata yine sıfır, tepe thread **91 yerine ~5**.
+2. **Aşama 4'ün kalanı (Adım 1-4).** Pil optimizasyonu muafiyeti + Samsung uygulama uyku
    akışı (kurulum adımı olarak), ölüm tespiti, periyodik sağlık kontrolü,
    `IdleShutdownWatcher` + `BatteryPolicy`. **Başarı ölçütü ekran kapalı 2 saat**; §7'deki
    pil yüzdeleri burada ölçülüp güncellenecek (hâlâ tahmin).
-5. **Aşama 5.** İstemci listesi, canlı hız, QR, pil uyarıları; `riverpod` + `freezed` model
+3. **Aşama 5.** İstemci listesi, canlı hız, QR, pil uyarıları; `riverpod` + `freezed` model
    sayısı artınca.
-6. **Windows dizüstü — cihaz geldiğinde.** §10 soru 2 (elle ayar mı PAC mi) ancak orada
-   kapanır. Elle ayar yolu hazır: sistem HTTP/HTTPS proxy alanlarına `192.168.49.1:8080`.
-   PAC sunumu hâlâ kapsam dışı; Windows'un PAC'i SOCKS5'i zayıf desteklediği için HTTP
-   yolu zaten doğru cevap olabilir.
+4. **Windows dizüstü — cihaz geldiğinde.** §10 soru 2 (elle ayar mı PAC mi) ancak orada
+   kapanır. Elle ayar yolu artık **macOS'ta üç tarayıcıda da doğrulandı**: sistem
+   HTTP/HTTPS alanlarına `192.168.49.1:8080`. PAC sunumu hâlâ kapsam dışı.
 
 ### Küçük borçlar (herhangi bir adıma iliştirilebilir)
 
@@ -99,8 +97,9 @@ tek bağlantının beklenmedik hatası artık yalnız o bağlantıyı kapatıyor
 - ~~**Ekran kapalıyken sayaç timer'ının durduğu ölçülmedi.**~~ ✅ Adım 0'da dolaylı olarak
   ölçüldü: uygulama arka plandayken indirilen 50 MB diske yalnız servisin tick'i üzerinden
   yazıldı, yani Dart timer'ı gerçekten durmuştu.
-- **`browsetest.sh` yalnız port 1080'i sayıyor.** 8080 (`1F90`) eklenmeli — yoksa Aşama
-  3'ün başarı ölçümü HTTP trafiğini görmez (madde 2).
+- ~~**`browsetest.sh` yalnız port 1080'i sayıyor.**~~ ✅ Adım 2'de kapandı: iki port
+  sayılıyor (`0438` + `1F90`), örnek satırında `socks=`/`http=` kırılımı var, sistem
+  HTTP/HTTPS proxy alanları açılıyor ve `lib/macnet.sh` üçünü de geri kapatıyor.
 - **8080 bind edilemediğinde ne olduğu cihazda görülmedi.** Kod yolu yazıldı (SOCKS ayakta
   kalıyor, ekran "HTTP portu açılamadı" diyor), ama portu tutan bir uygulamayla
   tetiklenmedi.
@@ -813,20 +812,28 @@ yazılı. Yani grupta DNS olmaması Firefox'u açıklamıyor.
 | `autoconfig_url` | `~/.config/netshare/netshare.pac` → `return "DIRECT"` | NetShare kalıntısı, type=5 iken etkisiz |
 | Proxy eklentileri | FoxyProxy / Browsec / Windscribe **kurulu değil** | Yalnız araç çubuğu geçmişinde kalmışlar; aktif tek üçüncü parti eklenti uBlock Origin |
 
-### Kalan hipotez ve onu kapatacak tek gözlem
+### ✅ Kapandı (05.10 gecesi) — hipotez kanıtlandı
 
-Proxy Firefox'a hizmet verebildiğine göre, arızanın yeri Firefox'un proxy'yi **bulması**:
-`type=5` ile macOS'un sistem **SOCKS** ayarının devralınmaması. Bu doğruysa Firefox hiç
-proxy kullanmıyor, grupta da internet olmadığı için **hiçbir** sayfa açılmıyor — belirtiyle
-birebir uyuyor (yarım açılan sayfa yok).
+Kalan hipotez şuydu: proxy Firefox'a hizmet verebildiğine göre arızanın yeri Firefox'un
+proxy'yi **bulması**; `type=5` ile macOS'un sistem **SOCKS** ayarı devralınmıyor. Firefox
+hiç proxy kullanmıyor, grupta da internet olmadığı için **hiçbir** sayfa açılmıyor —
+belirtiyle birebir uyuyordu (yarım açılan sayfa yok).
 
-**Kapatacak gözlem bir saniyelik:** Mac grupta, Firefox hiçbir sayfa açmıyorken telefonda
-logcat. Yeni `[cN]` satırı **gelmiyorsa** Firefox telefona hiç ulaşmıyordur; geliyorsa arıza
-bizdedir ve hedef satırı (ad mı IP mi) yönü gösterir.
+**Kullanıcının gözlemi hipotezi doğruladı.** Aşama 3 / Adım 3'ün getirdiği HTTP portuyla
+Firefox **iki ayrı kurulumda da** geziyor:
 
-**05.10 akşamı, kullanıcının turu:** Safari geçti, **Firefox hâlâ hiçbir sayfa açmıyor** —
-ama logcat o sırada izlenmedi, yani gözlem hâlâ alınmadı. Aşama 3 / Adım 3'ün (HTTP proxy)
-doğrulama turuna eklendi: HTTP portuyla Firefox düzelirse hipotez zaten kanıtlanmış olur.
+| Kurulum | Sonuç |
+| --- | --- |
+| macOS sistem ayarları: *Web Proxy (HTTP)* + *Secure Web Proxy (HTTPS)* = `192.168.49.1:8080` | **Çalışıyor** |
+| Firefox'un kendi elle ayar formu (`type=1`), http/ssl = `192.168.49.1:8080` | **Çalışıyor** |
+
+İkisinin birden çalışması belirleyici: arıza Firefox'un proxy **keşfinde** değil
+**protokolünde**. Firefox sistem SOCKS alanını devralmıyor, sistem HTTP alanını
+devralıyor. Logcat gözlemine gerek kalmadı — iki pozitif sonuç negatif gözlemin yerini
+tuttu. ARCHITECTURE.md §6'nın istemci tablosuna satır yazıldı.
+
+**Yan sonuç — §10 soru 2'ye veri:** elle ayar yolu macOS'ta üç tarayıcıda da (Safari,
+Chrome, Firefox) çalışıyor, yani PAC macOS için gerekmiyor. Windows hâlâ denenmedi.
 
 ### Küçük borç: `atypLabel` ölü alan
 
@@ -837,10 +844,93 @@ engelleyici değil. Ya loglanmalı ya silinmeli.
 
 ---
 
-## Aşama 3 — Proxy'yi ciddileştir  [3/4]
+## Aşama 3 — Proxy'yi ciddileştir  [4/4] ✅ TAMAMLANDI
 
 Selector döngüsü, tampon havuzu, çoklu bağlantı, zaman aşımı yönetimi, HTTP CONNECT.
 Başarı ölçütü: *normal gezinme akıcı, birden fazla sekme sorunsuz.*
+
+> **Kalemler bitti, başarı ölçütü henüz ölçülmedi.** Dördü de yazıldı ve cihazda
+> doğrulandı; §9'un ölçütü insan gezinmesi gerektirdiği için ayrı bir oturumun işi
+> (yukarıdaki "Sıra", madde 1). Betik hazır.
+
+### Adım 2 ölçümü — tampon havuzu (05.10 gece, test device)
+
+**Adımın sonucu negatif ve bu bir bulgu.** `BufferPool.kt` yazıldı, üç ayrı derleme
+cihazda birebir aynı turla ölçüldü, havuz **ölçümle çürüdü ve çıkarıldı**. Geriye
+ölçülü kazancı olan tek parça kaldı: el sıkışma tamponlarının röle fazına girerken
+bırakılması.
+
+#### Ölçüm aleti — `dumpsys` PSS'i değil, `Heap Alloc`
+
+İlk tur PSS ile koşuldu ve **hiçbir şey göstermedi**: 127 eşzamanlı tünelde (aritmetikle
+~4 MB tampon) `TOTAL PSS` hiç oynamadı. Sebep ART'ın zaten kirli tuttuğu 27 MB'lık
+heap'i — 4 MB'lık hareket sayfa düzeyinde görünmüyor. Alet değiştirildi:
+`dumpsys meminfo`'nun **`Heap Alloc` sütunu** (`$9`), yani tahsis edici düzeyindeki
+sayı. Uygulamaya enstrümantasyon eklemek gerekmedi ve aynı alet **değiştirilmemiş eski
+derlemede de** çalıştı — taban ölçümü bu yüzden mümkün oldu.
+
+#### Üç derleme, aynı tur (720 bağlantılık churn + 170 paralel fan-out)
+
+| Dalvik `Heap Alloc` | taban (havuzsuz) | havuzlu | **son (erken bırakma, havuzsuz)** |
+| --- | --- | --- | --- |
+| boşta | 2904k | 2800k | 2880k |
+| SOCKS fan-out tepesi (128 tünel) | 8308k | 8209k | **8204k** |
+| fan-out sonrası | 3036k | **4249k** | 3012k |
+| **120 eşzamanlı HTTP (CONNECT) tüneli, tepe** | **8940k** | 8164k | **7848k** |
+| GC satırı (pid filtreli) | 6 | 6 | 6 |
+| `native` tahsis | hiç oynamadı | hiç oynamadı | hiç oynamadı |
+
+#### Havuzu çürüten üç ölçüm
+
+1. **Tahsisten tetiklenen tek bir GC yok.** Üç turun hepsinde 6 GC var ve **hepsi
+   `Explicit`** — Flutter'ın 5-6 saniyede bir çağırdığı `System.gc()`. Taban turu 720
+   bağlantıda ~24 MB tahsis ediyor ve ART'ın 24 MB boş heap'i bunu hiç zorlanmadan
+   yutuyor. **Havuzun hafifleteceği bir baskı mevcut değil.**
+2. **`allocateDirect` Android'de belleği Java heap'inden çıkarmıyor.** Havuzun tasarım
+   gerekçelerinden biri buydu; ölçümde `native` tahsis üç derlemede de hiç oynamadı.
+   libcore doğrudan tamponları non-movable `byte[]` ile destekliyor, yani off-heap'e
+   taşıma JVM'de doğru, **Android'de yanlış**.
+3. **Havuz dinlenmede ~1.5 MB tutuyordu** (fan-out sonrası 3036k → 4249k). §4.1 küçük
+   RAM ayak izini hedef koyuyor; kalıcı tutma tam olarak azaltılmak istenen şey.
+
+**Asıl sebep iş yükünün şeklinde:** tampon churn'ü **veri hızına değil bağlantı açılma
+hızına** bağlı. Röle tamponu bağlantı başına bir kez ayrılıyor, 50 MB'lık indirme bir
+daha tampon ayırmıyor. Tarayıcı gezinmesi 180 saniyede ~190 bağlantı açıyor — saniyede
+bir. Havuzun çözdüğü problem bu iş yükünde yok.
+
+#### Kalan: erken bırakma
+
+`Conn.inBuf` ve `outBuf` kabulde ayrılıp `closeConn`'a kadar yaşıyordu, oysa röle fazında
+ikisine de dokunulmuyor: artan baytlar rölenin tamponuna kopyalanmış, kontrol baytları
+`control`a alınmış durumda. Yani röle fazındaki her HTTP bağlantısı 32 KiB rölenin
+**üstüne** 9 KiB ölü yük taşıyordu. `connected()` artık ikisini de orada bırakıyor.
+
+**Ölçüldü:** 120 eşzamanlı CONNECT tünelinde tepe **8940k → 7848k**. Aradaki **1092 kB**,
+aritmetiğin söylediği sayının kendisi: 120 × 9 KiB = 1080 kB. SOCKS yolunda fark yok ve
+olmamalı — oradaki el sıkışma tamponu 512 bayt.
+
+Bırakma güvenli yapıldı: referanslar null'lanıyor ve bırakıldıktan sonra erişim sessizce
+bozulmak yerine `error()` ile bağırıyor. İstisna `handle`'ın `RuntimeException` dalına
+düşüyor, yani yığın izi basılıp **yalnız o bağlantı** kapanıyor (Adım 3a'nın §7
+sertleştirmesi). Üç turda tek bir tetiklenme yok.
+
+#### Regresyon
+
+| Test | Sonuç |
+| --- | --- |
+| `usbtest.sh` duman | HTTP 200 / HTTPS 200 (`tls=0`) / çıkış IP `198.51.100.87` (hücresel) / 12 paralel 200 |
+| 720 bağlantılık churn (60 tur × 12 paralel HTTPS) | **0 başarısız curl**, 16 sn |
+| 170 paralel fan-out | `live=128 peak=170 redCap=42`, fan-out sonrası **`live=0`** — taban turuyla birebir |
+| Beklenmedik hata / havuz uyarısı | **0** |
+| `flutter analyze` / `--debug` / `--release` | Üçü de temiz |
+| Release izinleri (§4.5) | `INTERNET` var, `NEARBY_WIFI_DEVICES`+`neverForLocation` yerinde, `ACCESS_FINE_LOCATION` **yok** |
+
+#### Ölçülmeyen
+
+- **İnsan gezinmesi penceresi** — §9'un Aşama 3 başarı ölçütü. Betik güncellendi ama
+  koşulmadı (Mac'i ağdan düşürüyor ve insan eli gerekiyor). Sıranın 1. maddesi.
+- **Radyo turlar arasında değişti** (taban LTE, son turlar 5G). Tahsis sayılarını
+  etkilemiyor ama churn turunun süresi (16-17 sn) karşılaştırmalı bir hız ölçümü değil.
 
 ### Adım 3 ölçümü — HTTP proxy (05.10, test device)
 
@@ -934,8 +1024,12 @@ yeniden kur. Tuzak tablosuna eklendi.
         `lib/` (iki satırlı proxy kartı)
       · 3a CONNECT + 3b düz HTTP; ölçümler aşağıda. **Windows dizüstü hâlâ denenmedi**
         (cihaz yok) — §10 soru 2 açık
-- [ ] **Adım 2** — Tampon havuzu (`BufferPool.kt`) → **geriye alındı (03.10)**: saha
-      belirtisi olmayan tek kalem
+- [x] **Adım 2** — Tampon havuzu → **yazıldı, ölçüldü, çıkarıldı** · **doğrulandı: test device / 05.10**
+      · `net/NioProxyServer.kt` (el sıkışma tamponları bırakılabilir hale geldi),
+        `net/ConnectionRelay.kt` (yalnız yorum), `scripts/browsetest.sh` +
+        `scripts/lib/macnet.sh` (iki portlu ölçüm + bellek/GC örnekleme)
+      · `net/BufferPool.kt` yazıldı, üç turda ölçüldü ve **silindi** — ölçüm aşağıda
+      · Adımdan kalan: **el sıkışma tamponlarının erken bırakılması**, ölçülü kazanç
 - [x] ~~**Adım 4** — wildcard bind'den dönüş~~ → **kapandı, ölçümle** (aşağıda)
 
 ### Adım 1 ölçümü — selector döngüsü (01.10 gece, test device ↔ MacBook)
@@ -1380,6 +1474,11 @@ Türkçe klavyeyle denenmedi).
   `io.flutter`'dan hiçbir şey import etmez, `bridge/`'den yalnızca Flutter'dan bağımsız
   port'ları kullanır — bu sayede Aşama 4 bir dosya taşıma işi. |
 | **`HttpProxyHandshake.kt`, §8'de `HttpConnectHandshake.kt` yazıyor** | Dosya yalnız CONNECT'i değil düz HTTP'nin absolute-form dalını da servis ediyor; ad içerikle çelişmesin diye değişti. Aşama 2'de `BlockingSocksServer` adının gerekçesi de aynı disiplindi. |
+| **`BufferPool.kt` §8'in ağacında var ama depoda yok** | Yazıldı, cihazda üç derlemede
+  ölçüldü ve **ölçümle çıkarıldı** (Aşama 3 / Adım 2): tahsisten tetiklenen GC yok,
+  tepe tahsis değişmiyor, havuz dinlenmede ~1.5 MB tutuyor. Adımdan kalan erken bırakma
+  `NioProxyServer.Conn`'da. Gerekçe "Adım 2 ölçümü"nde; başka bir iş yükünde (çok daha
+  yüksek bağlantı açılma hızı) yeniden değerlendirilebilir. |
 | **`permission_handler` yok** | Paket `compileSdk 37` dayatıyor, AGP 9.0.1 azami 36
   öneriyor ve android-37 platformu kurulu değil. İzin native tarafa alındı
   (`permission/NearbyWifiPermission.kt` + köprüde 3 metot), UI Flutter'da kaldı.

@@ -88,14 +88,25 @@ mac_join_group() {
 
 # Eski hale dön. **İdempotent**: ağ zaten normalken çağrılması zararsız.
 # Hiçbir hata yutulmaz; her adım sonucunu basar.
+# Açık kalan bir sistem proxy'si makineyi proxy yokken internetsiz bırakıyor ve belirti
+# yanıltıcı: Wi-Fi bağlı, rota var, hiçbir sayfa açılmıyor. Üç alanın hepsi temizlenmek
+# zorunda — browsetest.sh SOCKS'ın yanına HTTP/HTTPS alanlarını da yazıyor (Firefox sistem
+# SOCKS'ını devralmıyor, sistem HTTP'sini devralıyor; 05.10'da ölçüldü).
+mac_proxy_off() {
+  local get="$1" set="$2" label="$3"
+  if [ "$(networksetup "$get" "$WIFI_SERVICE" | awk '/^Enabled:/{print $2}')" = "Yes" ]; then
+    networksetup "$set" "$WIFI_SERVICE" off
+    echo "macnet: sistem $label kapatıldı"
+  fi
+}
+
 mac_restore() {
   local rc gw
 
-  # 1) Sistem SOCKS'ı. Açık bırakmak makineyi proxy yokken internetsiz bırakır.
-  if [ "$(networksetup -getsocksfirewallproxy "$WIFI_SERVICE" | awk '/^Enabled:/{print $2}')" = "Yes" ]; then
-    networksetup -setsocksfirewallproxystate "$WIFI_SERVICE" off
-    echo "macnet: sistem SOCKS'ı kapatıldı"
-  fi
+  # 1) Sistem proxy alanları: SOCKS + HTTP + HTTPS.
+  mac_proxy_off -getsocksfirewallproxy -setsocksfirewallproxystate "SOCKS'ı"
+  mac_proxy_off -getwebproxy           -setwebproxystate           "HTTP proxy'si"
+  mac_proxy_off -getsecurewebproxy     -setsecurewebproxystate     "HTTPS proxy'si"
 
   # 2) Grup SSID'sini tercih edilen ağlardan sil. `-setairportnetwork` SSID'yi listenin
   # BAŞINA ekliyor: silinmezse telefon grubu her açıldığında Mac kendiliğinden katılır.

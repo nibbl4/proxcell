@@ -234,6 +234,7 @@ Sadece macOS ve Windows dizüstü hedefleniyor.
 | Ortam | Durum |
 | --- | --- |
 | macOS sistem proxy | SOCKS5 ayrı satır, sağlam |
+| **Firefox** | Sistem **SOCKS** ayarını devralmıyor — `network.proxy.type=5` varsayılanıyla hiçbir sayfa açmıyor. Sistem **HTTP/HTTPS** alanlarını (`:8080`) ya da kendi elle ayarını devralıyor; ikisiyle de çalışıyor (05.10'da cihazda doğrulandı) |
 | Windows sistem proxy | SOCKS desteği zayıf; PAC daha güvenilir |
 | .NET / Java uygulamaları | Sistem ayarını sıklıkla okumuyor |
 | VPN istemcileri | Proxy üzerinden çalışmaz |

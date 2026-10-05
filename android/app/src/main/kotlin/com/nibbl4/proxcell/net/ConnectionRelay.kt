@@ -273,9 +273,14 @@ class ConnectionRelay(
     companion object {
         /**
          * Yön başına 16 KiB: ~11 tam MSS segmenti, tipik başlangıç congestion window'unun
-         * rahat üstünde. Bloklayan sürümde ölçülen değerle aynı — havuzlama (`BufferPool`)
-         * Adım 2'nin kalemi, bu adımda tampon **sayısı** aynı kalıyor ki ölçüm
-         * karşılaştırılabilir olsun.
+         * rahat üstünde. Bloklayan sürümden beri değişmedi.
+         *
+         * **Havuzlanmıyorlar ve bu bir karar (Adım 2, ölçümle).** `BufferPool` yazıldı,
+         * cihazda ölçüldü ve çıkarıldı: tahsisten tetiklenen tek bir GC yok (iki
+         * derlemede de 6 GC, hepsi Flutter'ın `Explicit` çağrısı), tepe Dalvik tahsisi
+         * fark etmedi (8308k → 8209k) ve havuz dinlenmede ~1.5 MB tutuyordu. Sebep iş
+         * yükünün şeklinde: tampon churn'ü **veri hızına değil bağlantı açılma hızına**
+         * bağlı ve tarayıcı gezinmesi saniyede ~1 bağlantı açıyor. Ayrıntı PROGRESS.md.
          */
         const val BUFFER_SIZE = 16 * 1024
         private const val TAG = "Proxcell"
