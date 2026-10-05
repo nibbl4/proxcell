@@ -10,17 +10,23 @@ ve T1 regresyonsuz geçti. Adım 4 (belirli adrese bind) **ölçümle kapandı**
 isteğiyle ağ adı/parola düzenleme ve veri sayacı öne çekildi (aşağıda "Aşama 5'ten öne
 çekilenler").
 
-**05.10 — Aşama 4 / Adım 0 tamamlandı ve cihazda doğrulandı.** Motorun ömrü Activity'den
-`ProxyForegroundService`'e geçti. **Saha belirtisi 1 kapandı:** uygulama arka plandayken,
-ekran kapalıyken ve hatta görev son kullanılanlardan silindikten sonra bile tünel hizmet
-veriyor. Ölçümler aşağıdaki "Aşama 4 / Adım 0 ölçümü" bölümünde.
+**05.10 — Aşama 4 / Adım 0 tamamlandı, cihazda ölçüldü ve kullanıcı gerçek kullanımda
+doğruladı.** Motorun ömrü Activity'den `ProxyForegroundService`'e geçti. **Saha belirtisi 1
+kapandı:** uygulama arka plandayken, ekran kapalıyken ve görev son kullanılanlardan
+silindikten sonra bile tünel hizmet veriyor; kullanıcının Wi-Fi Direct turunda Safari
+sorunsuz çalıştı. Ölçümler aşağıdaki "Aşama 4 / Adım 0 ölçümü" bölümünde.
+
+**Sıradaki: Aşama 3 / Adım 3 — HTTP proxy, ikinci portta (8080).** İki açık işin de cevabı:
+Windows (hiç denenmemiş ikinci hedef istemci) ve Firefox. Kullanıcı kararı: **düz `http://`
+siteleri de açılacak** — §10'un "somut ihtiyaç çıkarsa" kapısı kullanılıyor, gerekçe ve
+tasarım o bölümde.
 
 **03.10 — gerçek kullanım iki engel gösterdi, sıra bu yüzden değişti.** İkisi de kod hatası
 değil: biri eksik aşama, biri eksik protokol. Gerekçe aşağıdaki "Sıradaki oturum" bölümünde.
 
 | Saha belirtisi | Teşhis | Nerede çözülür | Durum |
 | --- | --- | --- | --- |
-| Uygulama ekranda açık değilse Safari internete çıkamıyor (açıkken çalışıyor) | Motor Activity'ye bağlı (`MainActivity.configureFlutterEngine`), manifestte **tek bir `FOREGROUND_SERVICE` izni yok**. Android 16 uygulamayı arka planda donduruyor → `accept()` duruyor. 01.10'da "Aşama 2'nin sınırı" diye not edilmişti | **Aşama 4 / Adım 0** — asgari ön plan servisi | ✅ **05.10'da kapandı.** Telefon tarafı USB yolundan doğrulandı; Wi-Fi Direct üzerinden Safari turu kullanıcıya kaldı |
+| Uygulama ekranda açık değilse Safari internete çıkamıyor (açıkken çalışıyor) | Motor Activity'ye bağlı (`MainActivity.configureFlutterEngine`), manifestte **tek bir `FOREGROUND_SERVICE` izni yok**. Android 16 uygulamayı arka planda donduruyor → `accept()` duruyor. 01.10'da "Aşama 2'nin sınırı" diye not edilmişti | **Aşama 4 / Adım 0** — asgari ön plan servisi | ✅ **TAMAMEN KAPANDI (05.10).** Telefon tarafı USB yolundan ölçüldü, **gerçek Wi-Fi Direct turunu kullanıcı doğruladı: "uygulama kapalıyken falan Safari gayet iyi çalıştı"** |
 | Aynı ayarlarla Firefox hiçbir sayfa açmıyor | ~~Grupta DNS yok, Firefox yerel çözümlemede ölüyor~~ **→ 05.10'da ölçümle çürüdü.** Firefox proxy'mizden sorunsuz geziyor ve hedefin **adını** gönderiyor. Kalan şüphe: Firefox telefona hiç ulaşmıyor (proxy ayarını devralmıyor) | Teşhis sürüyor — aşağıdaki "Firefox teşhisi" | Açık, ama **suç proxy'de değil** |
 
 ---
@@ -814,6 +820,10 @@ birebir uyuyor (yarım açılan sayfa yok).
 logcat. Yeni `[cN]` satırı **gelmiyorsa** Firefox telefona hiç ulaşmıyordur; geliyorsa arıza
 bizdedir ve hedef satırı (ad mı IP mi) yönü gösterir.
 
+**05.10 akşamı, kullanıcının turu:** Safari geçti, **Firefox hâlâ hiçbir sayfa açmıyor** —
+ama logcat o sırada izlenmedi, yani gözlem hâlâ alınmadı. Aşama 3 / Adım 3'ün (HTTP proxy)
+doğrulama turuna eklendi: HTTP portuyla Firefox düzelirse hipotez zaten kanıtlanmış olur.
+
 ### Küçük borç: `atypLabel` ölü alan
 
 `Socks5Handshake.atypLabel` hesaplanıyor ama **hiçbir yere yazılmıyor** — Aşama 2'de "uzak
@@ -1197,9 +1207,9 @@ sonrası iki yolda da **sıfır BUSY**.
 
 #### Ölçülmeyen
 
-- **Wi-Fi Direct üzerinden Safari turu.** Telefon tarafı kanıtlandı (donmuş `accept()`
-  belirtisi gitti) ama kullanıcının bildirdiği belirti Mac'in gruba katıldığı yolda. `mactest.sh`
-  Mac'i ağdan düşürdüğü için bu tur kullanıcıya bırakıldı.
+- ~~**Wi-Fi Direct üzerinden Safari turu.**~~ ✅ **Kullanıcı aynı gün doğruladı:** Mac grupta,
+  uygulama kapalı/arka planda, Safari sorunsuz. Adımın ölçütü artık uçtan uca kanıtlı —
+  USB yolu yalnız telefon tarafını ölçüyordu.
 - **Ekran kapalı 2 saat** — Aşama 4'ün başarı ölçütü, Adım 4'ün işi. Bu tur 140 saniye.
 - **Pil** — Adım 4.
 - **Temiz kurulumda bildirim izni diyaloğu.** `NEARBY` zaten verili olduğu için `request()`
