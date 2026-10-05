@@ -21,7 +21,7 @@ değil: biri eksik aşama, biri eksik protokol. Gerekçe aşağıdaki "Sıradaki
 | Saha belirtisi | Teşhis | Nerede çözülür | Durum |
 | --- | --- | --- | --- |
 | Uygulama ekranda açık değilse Safari internete çıkamıyor (açıkken çalışıyor) | Motor Activity'ye bağlı (`MainActivity.configureFlutterEngine`), manifestte **tek bir `FOREGROUND_SERVICE` izni yok**. Android 16 uygulamayı arka planda donduruyor → `accept()` duruyor. 01.10'da "Aşama 2'nin sınırı" diye not edilmişti | **Aşama 4 / Adım 0** — asgari ön plan servisi | ✅ **05.10'da kapandı.** Telefon tarafı USB yolundan doğrulandı; Wi-Fi Direct üzerinden Safari turu kullanıcıya kaldı |
-| Aynı ayarlarla Firefox hiçbir sayfa açmıyor | El sıkışma suçsuz (ATYP 0x01/0x03/0x04 + no-auth doğru, kod okundu). Grupta **DNS sunucusu yok**: Safari adı proxy'ye yazıyor (uzak DNS), Firefox adı kendisi çözmeye çalışıp tek bayt göndermeden ölüyor | **Aşama 3 / Adım 3** — HTTP CONNECT (hedefi proxy çözümler) | Açık — sıradaki iş |
+| Aynı ayarlarla Firefox hiçbir sayfa açmıyor | ~~Grupta DNS yok, Firefox yerel çözümlemede ölüyor~~ **→ 05.10'da ölçümle çürüdü.** Firefox proxy'mizden sorunsuz geziyor ve hedefin **adını** gönderiyor. Kalan şüphe: Firefox telefona hiç ulaşmıyor (proxy ayarını devralmıyor) | Teşhis sürüyor — aşağıdaki "Firefox teşhisi" | Açık, ama **suç proxy'de değil** |
 
 ---
 
@@ -58,24 +58,22 @@ alınıyor. Her oturumda tek aşama kuralı (§11) korunuyor.
    **Başarı ölçütü:** uygulama ekranda değilken — hatta Flutter arayüzü kapalıyken — Safari
    sayfa açmaya devam ediyor; bildirim kalıcı; `topResumedActivity` launcher'ken logcat
    hâlâ `[cN]` satırı basıyor.
-2. **SIRADAKİ — Firefox teşhisi — kod yazmadan, tek ölçüm (~15 dk).** Hipotez güçlü ama ölçülmedi.
-   Firefox denerken: telefonda logcat, Mac'te `ipconfig getpacket en0` (DHCP'nin verdiği
-   `domain_name_server` var mı) ve `dig @192.168.49.1 example.com`. Üç cevaptan biri çıkar:
-   **(a)** telefona hiç bağlantı gelmiyor → yerel DNS, ilaç madde 3; **(b)** bağlanıyor,
-   `ATYP 0x03` ile geliyor ve bizim resolver hedefi çözemiyor → `CellularBinder.resolve`
-   işi; **(c)** `REP 0x00` yazılıyor ama sayfa gelmiyor → DoH/TLS tarafı, ayrı teşhis.
-   Hipotez (a).
-3. **Aşama 3 / Adım 3 — HTTP CONNECT, ikinci portta.** Artık **iki** sebeple öncelikli:
-   Firefox'un en olası ilacı ve Windows'un tek makul yolu (§6: Windows'un SOCKS desteği
-   zayıf). HTTP proxy'de istemci `CONNECT host:443` yazıyor, **hedefi proxy çözümlüyor** —
-   istemcinin yerel DNS'e ihtiyacı kalmıyor. El sıkışma metin tabanlı, bayt taşıma kodu
-   hazır, ayrıştırıcı artımlı: Adım 1 bu adımı ucuzlattı. Ardından **Windows dizüstü testi**
-   ve §10 soru 2 (elle ayar mı PAC mi) kapanabilir.
-   **DNS rölesi niçin çözüm değil:** önceki not "telefonda DNS rölesi gerekiyor" diyordu,
-   bu **yanlış**. Ayrıcalıksız bir Android uygulaması UDP/53'e bind edemez
+2. ~~**Firefox teşhisi**~~ **— ilk tur yapıldı (05.10), hipotez çürüdü.** Firefox temiz bir
+   profille proxy'mizden sorunsuz geziyor ve **yalnız hostname gönderiyor** (uzak DNS
+   varsayılan). Ölçüm aşağıda. **Kalan tek adım, kullanıcının gerçek koşulunda:** Mac grupta
+   ve Firefox hiçbir sayfa açmazken telefonda logcat'e bakmak. Yeni bağlantı **gelmiyorsa**
+   Firefox proxy'yi hiç kullanmıyor demektir (macOS sistem ayarını devralmama) — ki mevcut
+   kanıt bunu işaret ediyor.
+3. **SIRADAKİ — Aşama 3 / Adım 3 — HTTP CONNECT, ikinci portta.** Gerekçesi **sadeleşti**:
+   03.10'da "Firefox'un ilacı ve Windows'un yolu" diye iki sebeple öne alınmıştı; Firefox
+   gerekçesi 05.10 ölçümüyle düştü (proxy zaten Firefox'a hizmet veriyor). **Windows gerekçesi
+   tek başına ayakta** (§6: Windows'un SOCKS desteği zayıf, NetShare de PAC yoluna gitmiş) ve
+   hâlâ birinci sırada: proje iki hedef istemciden birini hiç denemedi.
+   Yan fayda olarak Firefox'u da kurtarabilir — Firefox sistem **HTTP** proxy ayarını SOCKS'tan
+   daha sağlam devralıyor — ama bu artık ölçülmüş bir gerekçe değil, bir tahmin.
+   **DNS rölesi niçin yazılamaz:** ayrıcalıksız bir Android uygulaması UDP/53'e bind edemez
    (`CAP_NET_BIND_SERVICE` yok, port < 1024) ve P2P grubunun DHCP'sine DNS seçeneği
-   yazdıramaz — kiracı sistem. Çözüm istemci ayarı da olmayacak (kullanıcı kuralı), yani
-   proxy'nin kendisi çözümlemeli: HTTP CONNECT bunu zaten yapıyor.
+   yazdıramaz. Zaten gerek de yok: Firefox uzak DNS kullanıyor.
 4. **Tarayıcı penceresi — `scripts/browsetest.sh <parola> 180`.** §9'un Aşama 3 başarı
    ölçütü; insan gezinmesi gerektiriyor, betik otomatik koşturulamaz. **Artık servis altında
    koşulacak** (madde 1) ve Firefox + çoklu sekme de ölçüte dahil. Karşılaştırma tabanı
@@ -770,6 +768,60 @@ kutuya tamamlanıyor. Sonuçları:
 | **Grup her `start()`'ta yeni parola üretiyor** | Doğru davranış ama test döngüsünü yavaşlatıyor: uygulama yeniden başlayınca betikteki parola geçersiz kalıyor, `dumpsys wifip2p` parolayı vermiyor (`<empty>`), ekran görüntüsünden okunuyor |
 | **`requestNetwork` start/stop dengesi doğrulandı** | `dumpsys connectivity` olay günlüğünde temiz REGISTER/RELEASE çifti (aynı `id=10356`, Durdur'a basınca bırakıldı). Bırakıldıktan sonra `rmnet0` bir süre ayakta kalıyor — modemin PDN'i oyalaması, sızıntı değil. §7 açısından önemli: boşta hücresel isteği tutulmuyor. Ayrıca istek yetenekleri `INTERNET&NOT_RESTRICTED&TRUSTED&NOT_VPN` olarak görünüyor, yani `Builder()`'ın varsayılanları plandaki gibi |
 | **Hücresel ağ flap'inden kendi kendine iyileşme** | Wi-Fi kapanırken hücresel de düştü: `onLost(netId=121)` → açık soketler kapatıldı → **0.9 s sonra** `onAvailable(netId=123)`, uygulama yeniden başlatılmadan. `onLost`'ta callback'i unregister **etmeme** kararı (plan kuralı 7) doğrulandı. Bu, Adım 5'in 2 numaralı testinin erken ve bedava geçmesi demek |
+
+## Firefox teşhisi (05.10) — hipotez ölçümle çürüdü
+
+**Soru:** Kullanıcı aynı proxy ayarlarıyla Safari'de geziyor ama Firefox hiçbir sayfa
+açmıyor. Suç kimde?
+
+**Yöntem — Mac ağdan düşmeden.** `adb forward` + **geçici bir Firefox profili**
+(`-profile ... -no-remote -new-instance`), SOCKS5 `127.0.0.1:1080`. Kullanıcının kendi
+profiline, sistem proxy ayarlarına ve ağına hiç dokunulmadı. `socks_remote_dns` bilerek
+**yazılmadı**: amaç varsayılan davranışı ölçmek.
+
+| Ölçüm | Sonuç |
+| --- | --- |
+| Toplam bağlantı / veri | **60 bağlantı, ↓2.74 MB ↑51 kB**, tepe eşzamanlı 26 |
+| Sayfa açıldı mı | Evet — `example.com:80` gerçek bayt taşıdı (↑74 ↓946), ardından onlarca Mozilla servisi |
+| El sıkışma reddi | **0** (`redCap=0 redForeign=0`, tek `REP` hatası yok) |
+| Tek hata satırı | `[c33] services.addons.mozilla.org:443 IO hatası: Broken pipe` — istemci erken kapattı, el sıkışmayla ilgisi yok |
+| **IP literal ile gelen bağlantı** | **0** — hedeflerin **hepsi** hostname olarak geldi |
+
+**Çürüyen hipotez.** PROGRESS 01.10'dan beri "şüpheli `network.proxy.socks_remote_dns` +
+DoH; grupta DNS yok, Firefox yerel çözümleme yapıp tek bayt göndermeden ölüyor" diyordu ve
+03.10'un sıralaması kısmen buna dayanıyordu. **Yanlış:** Firefox uzak DNS'i varsayılan olarak
+kullanıyor (sıfır IP literal), kullanıcının canlı profilinde de `socks_remote_dns=true`
+yazılı. Yani grupta DNS olmaması Firefox'u açıklamıyor.
+
+### Kullanıcının canlı profili (salt okunur: `exxekz7o.default-release-1`)
+
+| Ayar | Değer | Etkisi |
+| --- | --- | --- |
+| `network.proxy.type` | **yok = varsayılan (5)** | "Sistem ayarlarını kullan" — yani Firefox macOS'un ayarına bakıyor |
+| `socks_remote_dns` | `true` | Uzak DNS açık |
+| `network.proxy.http` | `192.168.49.1:1080` + `share_proxy_settings=true` | NetShare'den kalma. type=5 iken **etkisiz**, ama elle moda geçilirse HTTP proxy'yi SOCKS portuna gösterir ve her sayfa reddedilir |
+| `autoconfig_url` | `~/.config/netshare/netshare.pac` → `return "DIRECT"` | NetShare kalıntısı, type=5 iken etkisiz |
+| Proxy eklentileri | FoxyProxy / Browsec / Windscribe **kurulu değil** | Yalnız araç çubuğu geçmişinde kalmışlar; aktif tek üçüncü parti eklenti uBlock Origin |
+
+### Kalan hipotez ve onu kapatacak tek gözlem
+
+Proxy Firefox'a hizmet verebildiğine göre, arızanın yeri Firefox'un proxy'yi **bulması**:
+`type=5` ile macOS'un sistem **SOCKS** ayarının devralınmaması. Bu doğruysa Firefox hiç
+proxy kullanmıyor, grupta da internet olmadığı için **hiçbir** sayfa açılmıyor — belirtiyle
+birebir uyuyor (yarım açılan sayfa yok).
+
+**Kapatacak gözlem bir saniyelik:** Mac grupta, Firefox hiçbir sayfa açmıyorken telefonda
+logcat. Yeni `[cN]` satırı **gelmiyorsa** Firefox telefona hiç ulaşmıyordur; geliyorsa arıza
+bizdedir ve hedef satırı (ad mı IP mi) yönü gösterir.
+
+### Küçük borç: `atypLabel` ölü alan
+
+`Socks5Handshake.atypLabel` hesaplanıyor ama **hiçbir yere yazılmıyor** — Aşama 2'de "uzak
+DNS kanıtı bu değerde" diye konmuştu, selector yeniden yazımında (Adım 1) log satırı düştü.
+Bu teşhiste yerini tünel log satırı tuttu (hedef `host ?: IP` olarak basılıyor), o yüzden
+engelleyici değil. Ya loglanmalı ya silinmeli.
+
+---
 
 ## Aşama 3 — Proxy'yi ciddileştir  [2/4]
 
