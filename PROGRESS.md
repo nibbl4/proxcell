@@ -152,6 +152,7 @@ Aşama 2'de kaybedilen zamanın **tamamı** bu listede. Hepsi ortam, hiçbiri ko
 | Test bitti ama Mac eski ağına dönmedi, elle bağlanmak gerekiyor | Betik eski SSID'yi `ipconfig getsummary`'den okuyordu; **macOS 15 SSID'yi gizliyor**, değişkene `<redacted>` yazılıyordu ve geri dönüş komutu onunla çağrılıyordu. Hatalar `>/dev/null 2>&1` ile yutulduğu için görünmüyordu | Düzeltildi: SSID `scripts/macnet.conf`'ta yazılı, geri dönüş `scripts/lib/macnet.sh`'de ve hiçbir hatayı yutmuyor. `networksetup -getairportnetwork` de çalışmıyor ("You are not associated") — SSID bu makinede **okunamaz** |
 | Geri dönüş "AG GERI DONDU" diyor ama Mac hâlâ grupta | **P2P grubu da bir varsayılan rota veriyor** (gw `192.168.49.1`), upstream'i olmadığı halde. Yalnız `route -n get default`'a bakan kontrol kanıyor | `mac_at_home`: grup IP'si gitmiş **ve** rota gelmiş olacak. Çift koşul |
 | Hiç bayt taşımamış tünel ~15 sn'de kopuyor | Operatör tarafı: hedef ne olursa olsun aynı (example.com 15.7s, Cloudflare 15.0s, tcpbin 15.3s). PEP'in sıfır bayt akışları toplaması | Boşta ölçümü yaparken tüneli **gerçek bir istekle ısıt** (`scripts/idletest.sh` TLS + GET yapıyor), yoksa kendi süpürücünü hiç test etmezsin |
+| Bütün testler aniden `http=000` vermeye başlıyor, Mac'in kendi interneti sağlam | `adb forward` kuralları düşmüş (cihaz bir an koptuysa sessizce gidiyorlar) | `adb forward --list` — boşsa `adb forward tcp:1080 tcp:1080` ve `tcp:8080` yeniden kurulur |
 | Shell betiği çıplak `wait` ile kilitleniyor | Ayık tutma döngüsü de bir arka plan işi ve hiç bitmiyor | Yalnız ilgili pid'leri bekle (`for pid in $PIDS; do wait "$pid"; done`) |
 | `networksetup` sonrası telefon grubu açılınca Mac kendiliğinden katılıyor | SSID tercih edilen ağların **başına** eklendi | `mactest.sh`'in `trap restore`'u siliyor; betik dışında elle bağlanma |
 | `ps -T \| grep -c proxcell` fazla sayıyor | Süreç satırını da sayıyor (`nibbl4.proxcell`) | `grep -c 'proxcell-'` |
@@ -833,10 +834,81 @@ engelleyici değil. Ya loglanmalı ya silinmeli.
 
 ---
 
-## Aşama 3 — Proxy'yi ciddileştir  [2/4]
+## Aşama 3 — Proxy'yi ciddileştir  [3/4]
 
 Selector döngüsü, tampon havuzu, çoklu bağlantı, zaman aşımı yönetimi, HTTP CONNECT.
 Başarı ölçütü: *normal gezinme akıcı, birden fazla sekme sorunsuz.*
+
+### Adım 3 ölçümü — HTTP proxy (05.10, test device)
+
+Ölçümlerin tamamı USB yolundan; Mac kendi ağında kaldı.
+
+| Test | Sonuç |
+| --- | --- |
+| İki dinleyici | `dinliyor: SOCKS5 192.168.49.1:1080 + HTTP 192.168.49.1:8080` |
+| CONNECT (`https`) | `200`, çıkış IP'si `198.51.100.87` — SOCKS portuyla **aynı** hücresel IP |
+| Düz `http` (3b) | `200`, gerçek gövde (example.com 577 B, info.cern.ch 646 B, httpbin 252 B) |
+| POST gövdesi | httpbin isteği aynen aldı (`Content-Length: 18`, form verisi), `origin` hücresel IP |
+| **Aynı çağrıda iki farklı host** | İkisi de **doğru içerikle** 200; telefon tarafında **iki ayrı bağlantı** (`[c5]`, `[c6]`) — `Connection: close` yeniden kullanımı kesiyor |
+| `Proxy-Connection` | Upstream'e taşınmıyor (httpbin'in yankıladığı başlıklarda yok) |
+| SOCKS5 regresyonu | `200`, değişmemiş |
+| 12 paralel karışık (iki port) | 12/12 `200` |
+| **Tavan turu, 170 paralel (HTTP portundan)** | `live=128 peak=170 redCap=42` — **Adım 1'in sayılarıyla birebir**; fan-out sonrası `live=0` |
+| Hata cevabı istemciye ulaşıyor | `curl: (56) CONNECT tunnel failed, response 502` |
+| 9 KB başlık | `502`, logcat: `başlık bloğu 7680 baytı aştı` |
+| Çöp bayt (`JUNKJUNK`) | Kapatıldı, logcat: `bozuk istek satırı: JUNKJUNK` |
+| Beklenmedik hata sayısı | **0** |
+| **Firefox, Windows kurulumunun birebir taklidi** | `type=1`, `http`/`ssl` = `:8080`, `share_proxy_settings=true` → HTTPS siteler açıldı (3.4 MB); 3b'den sonra Firefox'un düz HTTP captive-portal kontrolleri de geçti |
+| `flutter analyze` / `--debug` / `--release` / §4.5 izinleri | Temiz |
+
+#### Cihazda yakalanan hata: 16 baytlık kontrol tamponu süreci öldürdü
+
+İlk düz HTTP isteği `BufferOverflowException` ile **bütün süreci** düşürdü. `Conn.outBuf`
+16 bayta sabitti — SOCKS5'in en kötü haline göre (yöntem cevabı 2 + REP 10). HTTP'nin ret
+cevabı durum satırı + başlık + gövde, yani yüzlerce bayt. Selector thread'inde yakalanmamış
+istisna süreci öldürüyor, yani **tek bozuk istek bağlı dizüstünün internetini kesiyordu.**
+
+İki katmanda düzeltildi:
+
+1. Tampon boyutu artık protokolün bildiği bir şey (`ProxyHandshake.controlBufferSize`):
+   SOCKS5'te 16, HTTP'de 1 KiB.
+2. **§7 sertleştirmesi:** `handle()` artık `RuntimeException`'ı da yakalıyor — yığın izi
+   `Log.e` ile basılıyor ve **yalnız o bağlantı** kapanıyor. Hata yutulmuyor, ama bir
+   bağlantının hatası bütün tüneli öldürmüyor. §7 "uygulamanın ölmesi diğer bütün
+   hatalardan yıkıcı" diyor; bu kural artık kodda da yazılı.
+
+Düzeltme sonrası 170 paralel ret turu (çökmenin çıktığı kod yolu) sorunsuz geçti.
+
+#### Düz HTTP'nin tasarımı — keep-alive niçin sorun, `Connection: close` niçin çözüm
+
+ARCHITECTURE.md §10 düz HTTP ayrıştırmayı "yapılmayacak — **somut ihtiyaç çıkarsa**" diye
+bırakmıştı. İhtiyaç çıktı: sistem HTTP proxy ayarlandığında `https://` CONNECT ile gelir
+ama `http://` **absolute-form** istek olarak gelir (`GET http://site/yol HTTP/1.1`).
+Kullanıcı düz http sitelerin de açılmasını istedi.
+
+Zor olan düz HTTP değil, **keep-alive**: bir proxy bağlantısı arka arkaya farklı host'lara
+istek taşıyabiliyor; körü körüne röle yapan proxy ikinci isteği yanlış sunucuya gönderir —
+sessiz ve kötü bir hata. Doğru çözümü cevabı ayrıştırmak, yani tam bir HTTP proxy yazmak.
+Gerekmedi: istek başlığı yeniden yazılırken `Connection: close` konuyor, sunucu cevabı
+verip kapatıyor, istemci sonraki istek için yeni bağlantı açıyor. **Cevaba hiç
+dokunulmuyor** — §10'un sınırı duruyor. Ölçümde doğrulandı: iki farklı host iki ayrı
+bağlantıya düştü.
+
+**Kabul edilen sınır:** istemci cevabı beklemeden aynı bağlantıda ikinci bir istek
+gönderirse (HTTP pipelining) o istek ilk host'a gider. Tarayıcılar pipelining'i varsayılan
+kapalı tutuyor ve `Connection: close` yeniden kullanımı zaten caydırıyor.
+
+#### Ortam notu: `neverssl.com` bu operatörde kararsız
+
+Düz HTTP testinde `neverssl.com` bazen boş cevap verdi. **Kod suçsuz:** aynı host `:443`
+üzerinden hem CONNECT'te hem **SOCKS5'te** (günlerdir çalışan kod yolu) düşüyor, `:80` ise
+tekrarlarda bir kez `200` verdi. Host'a/rotaya özgü; `example.com`, `info.cern.ch` ve
+`httpbin.org` istikrarlı çalışıyor.
+
+Ayrıca yarım saatlik bir yanlış iz: `adb forward` kuralları sessizce düşmüştü ve **bütün**
+testler `000` vermeye başlamıştı. Kontrol komutu: `adb forward --list` — boşsa kuralları
+yeniden kur. Tuzak tablosuna eklendi.
+
 
 - [x] **Adım 0** — Boşta zaman aşımı + ölçüm yolunun USB'ye taşınması
       · **doğrulandı: test device ↔ MacBook / 01.10 akşam**
@@ -852,8 +924,13 @@ Başarı ölçütü: *normal gezinme akıcı, birden fazla sekme sorunsuz.*
         (`bindChannel`, soket kaydı kaldırıldı), `engine/ProxcellEngine.kt`;
         `net/BlockingSocksServer.kt` **silindi**
       · Yanında: ölü proxy düzeltmesi cihazda üretildi, Adım 4 ölçümle kapandı
-- [ ] **Adım 3** — HTTP CONNECT, ikinci portta → **öne alındı (03.10)**: Firefox'un ilacı
-      ve Windows'un yolu. Ardından Windows dizüstü testi + §10 soru 2
+- [x] **Adım 3** — HTTP proxy, ikinci portta (8080) · **doğrulandı: test device / 05.10**
+      · `net/ProxyHandshake.kt` (yeni ortak sözleşme), `net/HttpProxyHandshake.kt` (yeni),
+        `net/Socks5Handshake.kt`, `net/NioProxyServer.kt`, `net/ConnectionRelay.kt`,
+        `net/ProxyState.kt`, `bridge/Channels.kt`, `service/NotificationFactory.kt`,
+        `lib/` (iki satırlı proxy kartı)
+      · 3a CONNECT + 3b düz HTTP; ölçümler aşağıda. **Windows dizüstü hâlâ denenmedi**
+        (cihaz yok) — §10 soru 2 açık
 - [ ] **Adım 2** — Tampon havuzu (`BufferPool.kt`) → **geriye alındı (03.10)**: saha
       belirtisi olmayan tek kalem
 - [x] ~~**Adım 4** — wildcard bind'den dönüş~~ → **kapandı, ölçümle** (aşağıda)
@@ -1299,6 +1376,7 @@ Türkçe klavyeyle denenmedi).
   `ProxcellEngine`'in gövdesi Aşama 4'te servise taşınacak. Kural: `engine/` ve `net/`
   `io.flutter`'dan hiçbir şey import etmez, `bridge/`'den yalnızca Flutter'dan bağımsız
   port'ları kullanır — bu sayede Aşama 4 bir dosya taşıma işi. |
+| **`HttpProxyHandshake.kt`, §8'de `HttpConnectHandshake.kt` yazıyor** | Dosya yalnız CONNECT'i değil düz HTTP'nin absolute-form dalını da servis ediyor; ad içerikle çelişmesin diye değişti. Aşama 2'de `BlockingSocksServer` adının gerekçesi de aynı disiplindi. |
 | **`permission_handler` yok** | Paket `compileSdk 37` dayatıyor, AGP 9.0.1 azami 36
   öneriyor ve android-37 platformu kurulu değil. İzin native tarafa alındı
   (`permission/NearbyWifiPermission.kt` + köprüde 3 metot), UI Flutter'da kaldı.

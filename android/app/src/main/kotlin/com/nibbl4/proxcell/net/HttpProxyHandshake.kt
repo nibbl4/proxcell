@@ -20,8 +20,15 @@ import java.nio.ByteBuffer
  * | `https://…` | `CONNECT host:443 HTTP/1.1` | Kör tünel — TLS'e dokunulmuyor (§5) |
  * | `http://…` | `GET http://host/yol HTTP/1.1` (absolute-form) | Başlık yeniden yazılıyor (Adım 3b) |
  *
- * **Adım 3a yalnız CONNECT'i servis ediyor**; absolute-form `405` ile ve okunabilir bir
- * gövdeyle reddediliyor, yani tarayıcıda "çalışmıyor" değil sebebi yazıyor (§7).
+ * **Düz HTTP'nin zor kısmı keep-alive'dı.** Bir proxy bağlantısı arka arkaya *farklı*
+ * host'lara istek taşıyabiliyor; körü körüne röle yapan bir proxy ikinci isteği yanlış
+ * sunucuya gönderir — sessiz ve kötü bir hata. Gerçek çözümü cevabı ayrıştırmak
+ * (`Content-Length`/chunked), yani tam bir HTTP proxy yazmak; §10 onu kapsam dışı
+ * bırakıyor. Gerek de kalmadı: istek başlığı yeniden yazılırken **`Connection: close`**
+ * konuyor. Sunucu cevabı verip kapatıyor, cevabın kendi `Connection: close`'u istemciye
+ * olduğu gibi geçiyor, istemci sonraki istek için yeni bağlantı açıyor — tek bağlantı,
+ * tek istek, tek host. Bedeli istek başına bir TCP el sıkışması; düz HTTP zaten seyrek ve
+ * TLS maliyeti yok. **Cevaba hiç dokunulmuyor.**
  *
  * `Socks5Handshake` ile aynı sözleşme: bloklamıyor, soket görmüyor, eksik baytta
  * [ProxyHandshake.Step.NeedMore] dönüp tamponu olduğu gibi bırakıyor.
@@ -43,6 +50,9 @@ class HttpProxyHandshake : ProxyHandshake {
 
     /** CONNECT mi absolute-form mu — cevabın şeklini bu belirliyor. */
     private var tunnelMode = true
+
+    /** Düz HTTP'de upstream'e gidecek yeniden yazılmış başlık. */
+    private var rewritten: ByteArray = ProxyHandshake.EMPTY
 
     override fun feed(buffer: ByteBuffer): ProxyHandshake.Step {
         if (done) return ProxyHandshake.Step.NeedMore
@@ -91,13 +101,72 @@ class HttpProxyHandshake : ProxyHandshake {
             connect(targetSpec)
         } else {
             tunnelMode = false
-            // Adım 3b bu dalı dolduracak: absolute-form'u origin-form'a çevirip
-            // başlıkları yeniden yazmak. Şimdilik açık bir ret.
-            ProxyHandshake.Step.Reject(
+            absoluteForm(method, targetSpec, parts[2], lines)
+        }
+    }
+
+    /**
+     * `GET http://host/yol HTTP/1.1` — proxy'ye gelen düz HTTP isteği.
+     *
+     * İstek satırı origin-form'a çevriliyor, hop-by-hop başlıklar atılıyor ve
+     * `Connection: close` ekleniyor. Sonuç [upstreamPrefix]'ten çıkıp upstream'e,
+     * istemciden artan gövde baytlarından önce gidiyor.
+     */
+    private fun absoluteForm(
+        method: String,
+        uri: String,
+        version: String,
+        lines: List<String>,
+    ): ProxyHandshake.Step {
+        if (!uri.startsWith(SCHEME, ignoreCase = true)) {
+            // Origin-form (`GET /yol`) ya da `OPTIONS *`: istemci bizi proxy değil hedef
+            // sanıyor. Mesaj tarayıcıda görünecek.
+            return ProxyHandshake.Step.Reject(
                 Rep.COMMAND_NOT_SUPPORTED,
-                "düz HTTP ($method) henüz desteklenmiyor — yalnız CONNECT",
+                "proxy isteği değil ($method ${uri.take(60)})",
             )
         }
+
+        var authority = uri.substring(SCHEME.length)
+        val slash = authority.indexOf('/')
+        val path = if (slash < 0) "/" else authority.substring(slash)
+        if (slash >= 0) authority = authority.substring(0, slash)
+        // `user:pass@host` — kimlik bilgisi upstream'e taşınmıyor.
+        authority.lastIndexOf('@').let { if (it >= 0) authority = authority.substring(it + 1) }
+
+        val (host, port) = splitHostPort(authority)
+            ?: return ProxyHandshake.Step.Reject(
+                Rep.ADDRESS_NOT_SUPPORTED,
+                "hedef ayrıştırılamadı: ${uri.take(80)}",
+            )
+        val realPort = port ?: DEFAULT_HTTP_PORT
+        if (realPort !in 1..65535) {
+            return ProxyHandshake.Step.Reject(Rep.ADDRESS_NOT_SUPPORTED, "geçersiz port: $realPort")
+        }
+
+        rewritten = rewriteHead("$method $path $version", lines.drop(1))
+        return ProxyHandshake.Step.Ready(target(host, realPort))
+    }
+
+    /**
+     * Başlığı yeniden yazar: origin-form istek satırı + hop-by-hop'suz başlıklar +
+     * `Connection: close`.
+     *
+     * Atılan başlıklar bağlantıya aittir, mesaja değil (RFC 7230 §6.1) ve upstream'e
+     * taşınmaları yanlış olur. `Transfer-Encoding` **atılmıyor**: gövde onunla
+     * çerçeveleniyor ve biz gövdeyi olduğu gibi aktarıyoruz.
+     */
+    private fun rewriteHead(requestLine: String, headerLines: List<String>): ByteArray {
+        val out = StringBuilder(requestLine).append(CRLF)
+        for (line in headerLines) {
+            if (line.isEmpty()) continue
+            val name = line.substringBefore(':').trim().lowercase()
+            if (name in HOP_BY_HOP) continue
+            out.append(line).append(CRLF)
+        }
+        // Bu bağlantı tek istek taşıyacak — keep-alive belirsizliğinin tamamı burada bitiyor.
+        out.append("Connection: close").append(CRLF).append(CRLF)
+        return out.toString().toByteArray(Charsets.ISO_8859_1)
     }
 
     /** `CONNECT host:port HTTP/1.1` — authority-form, port zorunlu. */
@@ -189,6 +258,8 @@ class HttpProxyHandshake : ProxyHandshake {
      * **sebebi** görünsün. §7 uygulamanın işini sessiz başarısızlığı önlemek diye
      * tanımlıyor; proxy'nin hata sayfası da o işin parçası.
      */
+    override fun upstreamPrefix(): ByteArray = rewritten
+
     override fun reply(rep: Int): ByteArray {
         val (code, reason, detail) = when (rep) {
             Rep.NETWORK_UNREACHABLE ->
@@ -198,7 +269,7 @@ class HttpProxyHandshake : ProxyHandshake {
             Rep.CONNECTION_REFUSED ->
                 Triple(502, "Bad Gateway", "Hedef bağlantıyı reddetti.")
             Rep.COMMAND_NOT_SUPPORTED ->
-                Triple(405, "Method Not Allowed", "Bu port yalnız CONNECT (HTTPS) servis ediyor.")
+                Triple(405, "Method Not Allowed", "Bu porta proxy isteği bekleniyor.")
             Rep.ADDRESS_NOT_SUPPORTED ->
                 Triple(400, "Bad Request", "Hedef adresi ayrıştırılamadı.")
             else ->
@@ -234,5 +305,21 @@ class HttpProxyHandshake : ProxyHandshake {
 
         private const val CR: Byte = 0x0D
         private const val LF: Byte = 0x0A
+        private const val CRLF = "\r\n"
+        private const val SCHEME = "http://"
+        private const val DEFAULT_HTTP_PORT = 80
+
+        /**
+         * Bağlantıya ait, mesaja değil (RFC 7230 §6.1) — upstream'e taşınmıyor.
+         *
+         * `Transfer-Encoding` bilerek listede **yok**: gövdeyi çerçeveleyen başlık o ve
+         * gövde olduğu gibi aktarılıyor.
+         */
+        private val HOP_BY_HOP = setOf(
+            "proxy-connection",
+            "proxy-authorization",
+            "connection",
+            "keep-alive",
+        )
     }
 }
