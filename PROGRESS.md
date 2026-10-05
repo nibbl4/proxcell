@@ -3,74 +3,113 @@
 > Bu dosya "neredeyiz" sorusunun tek cevabı. Mimari ve kararlar için `ARCHITECTURE.md`.
 > Her adım tamamlandığında güncellenir. Kural (ARCHITECTURE.md §11): her oturumda tek aşama.
 
-**Şu an:** **Aşama 3 / Adım 1 tamamlandı ve cihazda doğrulandı (01.10 gece).** Proxy artık
-tek selector thread'inde: **60 eşzamanlı tünelde tepe 5 thread** (eskiden 51 tünelde 91).
+**Şu an:** **Aşama 3 / Adım 1 tamamlandı ve cihazda doğrulandı (01.10 gece).** Proxy tek
+selector thread'inde: **60 eşzamanlı tünelde tepe 5 thread** (eskiden 51 tünelde 91).
 `BlockingSocksServer` silindi, `NioProxyServer` geldi; tavan, boşta süpürücüsü, REP eşlemesi
-ve T1 regresyonsuz geçti. Adım 4 (belirli adrese bind) **ölçümle kapandı**.
+ve T1 regresyonsuz geçti. Adım 4 (belirli adrese bind) **ölçümle kapandı**. 02.10'da kullanıcı
+isteğiyle ağ adı/parola düzenleme ve veri sayacı öne çekildi (aşağıda "Aşama 5'ten öne
+çekilenler").
 
-**Ardından (02.10, kullanıcı isteği — sıra dışı):** ağ adı/parola düzenleme ve veri sayacı
-ekranda. İkisi de §9'un Aşama 5 kalemi; **bilinçli sapma**, aşağıdaki "Aşama 5'ten öne
-çekilenler" bölümünde gerekçesiyle. Yan kazanç: parola artık kalıcı, yani ölçüm betikleri
-parolayı her başlatmada telefon ekranından okumak zorunda değil.
+**05.10 — Aşama 4 / Adım 0 tamamlandı ve cihazda doğrulandı.** Motorun ömrü Activity'den
+`ProxyForegroundService`'e geçti. **Saha belirtisi 1 kapandı:** uygulama arka plandayken,
+ekran kapalıyken ve hatta görev son kullanılanlardan silindikten sonra bile tünel hizmet
+veriyor. Ölçümler aşağıdaki "Aşama 4 / Adım 0 ölçümü" bölümünde.
 
-Sıradaki: **tarayıcı penceresi (`browsetest.sh`) — §9'un başarı ölçütü, insan gezinmesi
-gerektiriyor**, sonra Adım 2 (tampon havuzu).
+**03.10 — gerçek kullanım iki engel gösterdi, sıra bu yüzden değişti.** İkisi de kod hatası
+değil: biri eksik aşama, biri eksik protokol. Gerekçe aşağıdaki "Sıradaki oturum" bölümünde.
+
+| Saha belirtisi | Teşhis | Nerede çözülür | Durum |
+| --- | --- | --- | --- |
+| Uygulama ekranda açık değilse Safari internete çıkamıyor (açıkken çalışıyor) | Motor Activity'ye bağlı (`MainActivity.configureFlutterEngine`), manifestte **tek bir `FOREGROUND_SERVICE` izni yok**. Android 16 uygulamayı arka planda donduruyor → `accept()` duruyor. 01.10'da "Aşama 2'nin sınırı" diye not edilmişti | **Aşama 4 / Adım 0** — asgari ön plan servisi | ✅ **05.10'da kapandı.** Telefon tarafı USB yolundan doğrulandı; Wi-Fi Direct üzerinden Safari turu kullanıcıya kaldı |
+| Aynı ayarlarla Firefox hiçbir sayfa açmıyor | El sıkışma suçsuz (ATYP 0x01/0x03/0x04 + no-auth doğru, kod okundu). Grupta **DNS sunucusu yok**: Safari adı proxy'ye yazıyor (uzak DNS), Firefox adı kendisi çözmeye çalışıp tek bayt göndermeden ölüyor | **Aşama 3 / Adım 3** — HTTP CONNECT (hedefi proxy çözümler) | Açık — sıradaki iş |
 
 ---
 
-## Sıradaki oturum — Aşama 3
+## Sıradaki oturum — öncelik sırası (03.10'da yeniden dizildi)
 
 > **Önce bu dosyanın "Oturum öncesi kontrol listesi"ni koş.** Aşama 2'de kaybedilen
 > zamanın tamamı ortam kaynaklıydı, kod kaynaklı değil.
 
-§9 Aşama 3'ü **selector döngüsü, tampon havuzu, çoklu bağlantı, zaman aşımı yönetimi ve
-HTTP CONNECT** olarak tanımlıyor. Başarı ölçütü: *normal gezinme akıcı, birden fazla sekme
-sorunsuz.*
+### Sıra neden değişti
 
-### Adım önerisi
+§9 "sıradakine geçmeden önceki çalışmalı" diyor ve Aşama 3'ün başarı ölçütü (*normal
+gezinme akıcı, birden fazla sekme sorunsuz*) **henüz ölçülmedi**. Ölçülemiyor da: uygulama
+arka plana düşer düşmez proxy donuyor, yani ölçümün kendisi Aşama 4'ün asgari parçasına
+bağımlı. Bağımlılık ters yönde, sıra da ters çevrildi.
 
-Sıra ölçüme göre dizildi: en çok acıtan borç önce, en riskli yeniden yazım sonra.
+Bu, §9'un açıkça yasakladığı atlama **değil**: oradaki uyarı "Aşama 2 ile 3 arasını atlama"
+diyor, Aşama 3'ün kalan iki kalemi silinmiyor — HTTP CONNECT öne, tampon havuzu geriye
+alınıyor. Her oturumda tek aşama kuralı (§11) korunuyor.
 
-- [x] **Adım 0 — Boşta zaman aşımı.** ✅ **01.10 akşam, cihazda doğrulandı.** Ölçümler
-  aşağıdaki "Aşama 3" bölümünde. Yanında iki hata düzeltmesi (`stop()` tünelleri
-  kapatmıyordu, ölü proxy yeniden kurulmuyordu) ve ölçüm altyapısı (USB yolu).
-- [x] **Adım 1 — `NioProxyServer.kt` + selector döngüsü.** ✅ **01.10 gece, cihazda
-  doğrulandı.** 60 eşzamanlı tünelde tepe **5 thread** (eskiden 51 tünelde 91).
-  `BlockingSocksServer.kt` silindi. Tavan turu, boşta süpürücüsü, T1 ve Wi-Fi Direct yolu
-  regresyonsuz. **Ölçümler aşağıdaki "Adım 1 ölçümü" bölümünde.**
-- **SIRADAKİ — tarayıcı penceresi.** `scripts/browsetest.sh <parola> 180`: §9'un başarı
-  ölçütü (*normal gezinme akıcı, birden fazla sekme sorunsuz*) **insan gezinmesi
-  gerektiriyor**, betik otomatik koşturulamaz. Karşılaştırma tabanı Adım 4'ün ölçümü:
-  tepe `live` 51, 189 bağlantı, 15 MB, **sıfır hata**. Yeni koşuda beklenen: hata yine
-  sıfır, tepe thread sayısı 5 civarı.
-- **Adım 2 — Tampon havuzu (`BufferPool.kt`).** Selector'dan sonra anlamlı; önce yapmak
-  neyi optimize ettiğini bilmemek olur (§9'un uyarısı). Şu an tünel başına iki 16 KiB
-  tampon ayrılıyor (tavanda ~4 MB) ve röle fazına girmeyen bağlantı 16 bayt tutuyor.
-- **Adım 3 — HTTP CONNECT, ikinci portta** (§10 "çift port"). Bayt taşıma kodu hazır,
-  el sıkışma metin tabanlı ve ayrıştırıcı artık artımlı — Adım 1 bu adımı ucuzlattı.
-  Windows'un zayıf SOCKS desteği için asıl yol bu olabilir.
-- [x] ~~**Adım 4 — Belirli adrese bind.**~~ ✅ **Kapandı, ölçümle.** P2P ağı uygulamadan
-  görünüyor (netId 154, `p2p-wlan0-0`) ama dinleyiciyi ona mühürlemek için public API yok:
-  `Network.bindSocket` `ServerSocket` almıyor, `ServerSocketChannel`'ın fd'sine SDK'dan
-  erişilemiyor. Wildcard + eş filtresi kalıyor. Ayrıntı aşağıda.
+### Sıra
+
+1. ~~**Aşama 4 / Adım 0 — asgari ön plan servisi.**~~ ✅ **05.10'da tamamlandı ve cihazda
+   doğrulandı** — ölçümler "Aşama 4" bölümünde. Aşağıdaki gerekçe kayıt olarak duruyor.
+   Saha belirtisi 1'in tek çözümü ve
+   **her şeyin önünde**: bu adım olmadan hiçbir ölçüm güvenilir değil (Aşama 2'de iki test
+   turu, Aşama 3'te bir tur arka plana düşme yüzünden geçersiz çıktı). Kapsam bilerek dar:
+   `service/ProxyForegroundService.kt` + `service/NotificationFactory.kt`,
+   `foregroundServiceType="connectedDevice"` (§7, Android 15+ zaman aşımlarının dışında),
+   manifestte eksik üç izin (`FOREGROUND_SERVICE`, `FOREGROUND_SERVICE_CONNECTED_DEVICE`,
+   `POST_NOTIFICATIONS`), motorun sahipliğinin Activity'den servise geçmesi.
+   **Bu adımda olmayanlar:** pil muafiyet akışı, ölüm tespiti, kendini izleme, pil ölçümü —
+   hepsi Aşama 4'ün kalanı (madde 6). Ucuz olmasının sebebi §8'in kuralı: `engine/` ve `net/`
+   `io.flutter`'dan hiçbir şey import etmiyor, yani taşıma işi.
+   **Başarı ölçütü:** uygulama ekranda değilken — hatta Flutter arayüzü kapalıyken — Safari
+   sayfa açmaya devam ediyor; bildirim kalıcı; `topResumedActivity` launcher'ken logcat
+   hâlâ `[cN]` satırı basıyor.
+2. **SIRADAKİ — Firefox teşhisi — kod yazmadan, tek ölçüm (~15 dk).** Hipotez güçlü ama ölçülmedi.
+   Firefox denerken: telefonda logcat, Mac'te `ipconfig getpacket en0` (DHCP'nin verdiği
+   `domain_name_server` var mı) ve `dig @192.168.49.1 example.com`. Üç cevaptan biri çıkar:
+   **(a)** telefona hiç bağlantı gelmiyor → yerel DNS, ilaç madde 3; **(b)** bağlanıyor,
+   `ATYP 0x03` ile geliyor ve bizim resolver hedefi çözemiyor → `CellularBinder.resolve`
+   işi; **(c)** `REP 0x00` yazılıyor ama sayfa gelmiyor → DoH/TLS tarafı, ayrı teşhis.
+   Hipotez (a).
+3. **Aşama 3 / Adım 3 — HTTP CONNECT, ikinci portta.** Artık **iki** sebeple öncelikli:
+   Firefox'un en olası ilacı ve Windows'un tek makul yolu (§6: Windows'un SOCKS desteği
+   zayıf). HTTP proxy'de istemci `CONNECT host:443` yazıyor, **hedefi proxy çözümlüyor** —
+   istemcinin yerel DNS'e ihtiyacı kalmıyor. El sıkışma metin tabanlı, bayt taşıma kodu
+   hazır, ayrıştırıcı artımlı: Adım 1 bu adımı ucuzlattı. Ardından **Windows dizüstü testi**
+   ve §10 soru 2 (elle ayar mı PAC mi) kapanabilir.
+   **DNS rölesi niçin çözüm değil:** önceki not "telefonda DNS rölesi gerekiyor" diyordu,
+   bu **yanlış**. Ayrıcalıksız bir Android uygulaması UDP/53'e bind edemez
+   (`CAP_NET_BIND_SERVICE` yok, port < 1024) ve P2P grubunun DHCP'sine DNS seçeneği
+   yazdıramaz — kiracı sistem. Çözüm istemci ayarı da olmayacak (kullanıcı kuralı), yani
+   proxy'nin kendisi çözümlemeli: HTTP CONNECT bunu zaten yapıyor.
+4. **Tarayıcı penceresi — `scripts/browsetest.sh <parola> 180`.** §9'un Aşama 3 başarı
+   ölçütü; insan gezinmesi gerektiriyor, betik otomatik koşturulamaz. **Artık servis altında
+   koşulacak** (madde 1) ve Firefox + çoklu sekme de ölçüte dahil. Karşılaştırma tabanı
+   Adım 4'ün ölçümü: tepe `live` 51, 189 bağlantı, 15 MB, sıfır hata. Beklenen: hata yine
+   sıfır, tepe thread **91 yerine ~5**.
+5. **Aşama 3 / Adım 2 — tampon havuzu (`BufferPool.kt`).** Geriye alındı: **saha belirtisi
+   olmayan tek kalem.** Şu an tünel başına iki 16 KiB tampon (tavanda ~4 MB) ve röle fazına
+   girmeyen bağlantı 16 bayt tutuyor. Selector'dan sonra anlamlı, aciliyeti yok.
+6. **Aşama 4'ün kalanı.** Pil optimizasyonu muafiyeti + Samsung uygulama uyku akışı (kurulum
+   adımı olarak, opsiyonel ayar olarak değil), ölüm tespiti, periyodik sağlık kontrolü,
+   `IdleShutdownWatcher` + `BatteryPolicy`. **Başarı ölçütü ekran kapalı 2 saat**; §7'deki
+   pil yüzdeleri burada ölçülüp güncellenecek.
+7. **Aşama 5.** İstemci listesi, canlı hız, QR, pil uyarıları; `riverpod` + `freezed` model
+   sayısı artınca.
 
 ### Küçük borçlar (herhangi bir adıma iliştirilebilir)
 
 - ~~**Hostname dalında `REP 0x03` tercihi.**~~ ✅ Adım 0'da yazıldı: hücresel
   `readyForMs() < 3000` ise DNS hatası `REP 0x03` oluyor. **Cihazda tetiklenmedi** —
   pencere 1-3 sn ve deterministik değil; kod yolu okunarak doğrulandı, ölçülmedi.
-- **Firefox hiçbir sayfa açmıyor.** Şüpheli `network.proxy.socks_remote_dns` + DoH.
-  Doğrulanmadı; §6'nın istemci tablosuna aday. **Çözüm istemci ayarı olmayacak** (kullanıcı
-  kuralı): telefonda DNS rölesi gerekiyor, yani ayrı bir tasarım kararı.
+- ~~**Firefox hiçbir sayfa açmıyor.**~~ → artık borç değil, **yukarıdaki madde 2-3**.
 - ~~**`getState`i çağıran yok.**~~ ✅ 02.10'da kapandı: ekran 2 sn'lik timer'la çekiyor ve
   veri sayacını besliyor (aşağıdaki "Aşama 5'ten öne çekilenler").
 - ~~**Ölü proxy düzeltmesi ölçülmedi.**~~ ✅ Adım 1'de cihazda üretildi ve doğrulandı
   (`toybox nc` ile port kapma → `Failed` → Mac katılınca kurtarma). Ölçüm aşağıda.
+- **Ekran kapalıyken sayaç timer'ının durduğu ölçülmedi** (02.10). Kod yolu
+  `AppLifecycleState` ile yazıldı, cihazda tetiklenmedi — madde 1'in oturumunda bedavaya
+  gelir, servis zaten ekran kapalı senaryosunu kuruyor.
+- **SSID'de ASCII dışı karakter reddi denenmedi** (02.10). Türkçe klavyeyle bir deneme.
 
 ### §10'un hâlâ cevaplanmamış sorusu
 
 **Dizüstünde proxy ayarı elle mi, PAC mi?** Windows'un SOCKS desteği zayıf (§6) ve
-NetShare de PAC yoluna gitmiş. HTTP CONNECT (Adım 3) geldikten sonra Windows dizüstüyle
+NetShare de PAC yoluna gitmiş. HTTP CONNECT (madde 3) geldikten sonra Windows dizüstüyle
 test edilmeli — bu, projenin iki hedef istemcisinden henüz hiç denenmemiş olanı.
 
 ---
@@ -751,8 +790,10 @@ Başarı ölçütü: *normal gezinme akıcı, birden fazla sekme sorunsuz.*
         (`bindChannel`, soket kaydı kaldırıldı), `engine/ProxcellEngine.kt`;
         `net/BlockingSocksServer.kt` **silindi**
       · Yanında: ölü proxy düzeltmesi cihazda üretildi, Adım 4 ölçümle kapandı
-- [ ] **Adım 2** — Tampon havuzu (`BufferPool.kt`)
-- [ ] **Adım 3** — HTTP CONNECT, ikinci portta → ardından Windows dizüstü testi
+- [ ] **Adım 3** — HTTP CONNECT, ikinci portta → **öne alındı (03.10)**: Firefox'un ilacı
+      ve Windows'un yolu. Ardından Windows dizüstü testi + §10 soru 2
+- [ ] **Adım 2** — Tampon havuzu (`BufferPool.kt`) → **geriye alındı (03.10)**: saha
+      belirtisi olmayan tek kalem
 - [x] ~~**Adım 4** — wildcard bind'den dönüş~~ → **kapandı, ölçümle** (aşağıda)
 
 ### Adım 1 ölçümü — selector döngüsü (01.10 gece, test device ↔ MacBook)
@@ -1029,6 +1070,98 @@ rapor ediyor. Kalıcı çözüm Aşama 4'ün ön plan servisi.
 
 
 ## Aşama 4 — Servise taşı  [0/?]
+
+**03.10'da bu aşamanın bir parçası sıranın başına geçti** — gerekçe yukarıdaki "Sıra neden
+değişti". Aşama ikiye ayrıldı: Adım 0 saha belirtisini kaldırıyor, kalanı §7'nin asıl işi.
+
+- [x] **Adım 0 — asgari ön plan servisi.** ✅ **05.10, test device'da doğrulandı** (ölçüm aşağıda). `service/ProxyForegroundService.kt` +
+      `service/NotificationFactory.kt`, `connectedDevice` tipi, manifestte eksik üç izin,
+      motorun sahipliği Activity'den servise. Pil/ölüm/sağlık **yok**.
+      Başarı ölçütü: uygulama ekranda değilken Safari sayfa açmaya devam ediyor.
+- [ ] **Adım 1 — muafiyet akışı.** Pil optimizasyonu + Samsung uygulama uykusu, kurulum
+      adımı olarak sunulur (§7 savunma katmanı 2).
+- [ ] **Adım 2 — ölüm tespiti + kendini izleme** (§7 savunma katmanları 3-4).
+- [ ] **Adım 3 — `IdleShutdownWatcher` + `BatteryPolicy`** (§7'nin en etkili kalemi:
+      boşta otomatik kapanma).
+- [ ] **Adım 4 — ekran kapalı 2 saat + pil ölçümü.** §7'deki tahminler burada gerçek
+      ölçümle değiştirilecek.
+
+### Adım 0 ölçümü — ön plan servisi (05.10, test device)
+
+Ölçümlerin tamamı **USB yolundan** (`adb forward`): Mac kendi ağında kaldı, oturum kesilmedi.
+Wi-Fi Direct L2/L3 yolu bu turda ölçülmedi — gerekçe aşağıda "Ölçülmeyen".
+
+#### Adımın asıl ölçütü — uygulama ekranda değilken
+
+| Koşul | `topResumedActivity` | Sonuç |
+| --- | --- | --- |
+| Uygulama önde (regresyon) | `com.nibbl4.proxcell` | HTTP 200 / HTTPS 200 / çıkış IP `203.0.113.240` / 12 paralel 200 |
+| **Arka planda** (Home'a basıldı) | `com.sec.android.app.launcher` | **Aynı sonuç**, logcat `[c19]`–`[c30]` tünellerini bastı |
+| **Ekran kapalı** (`mScreenState=DOZE`, 140 sn) | — | HTTP 200 + hücresel çıkış IP'si |
+| **Görev son kullanılanlardan silindi** | Activity ve Flutter motoru yok | `onTaskRemoved` logladı, PID değişmedi, **12/12 paralel 200** |
+
+Aşama 2 ve 3'te bu koşulların hepsinde belirti *ping geçiyor + dinleyici açık + logcat
+sessiz* idi. Üçü de ortadan kalktı.
+
+#### Servis ve bildirim
+
+| Doğrulanan | Sonuç |
+| --- | --- |
+| Servis tipi | `isForeground=true foregroundId=4601 **types=0x00000010**` — `CONNECTED_DEVICE`. `startForeground` istisna atmadı, yani tipin Android 14+ ön koşulu (`CHANGE_NETWORK_STATE`/`CHANGE_WIFI_STATE`) gerçekten karşılanıyor |
+| Sıra değişmezi | Logcat: `ön plan servisi başladı (connectedDevice)` satırı `grup kuruldu` ve `SOCKS5 dinliyor`dan **önce** — soketler ön plan garantisi altında açılıyor |
+| Bildirim metni, hazırken | `Proxcell — tünel hazır` / `DIRECT-px-Macbook · SOCKS5 192.168.49.1:1080 · 50 MB` |
+| Bayt satırı sıfırken | Yazılmıyor (yeni oturumda yalnız SSID + adres) |
+| Bildirim bayrakları | `ONGOING_EVENT|NO_CLEAR|FOREGROUND_SERVICE`, `actions=1` |
+| Durdurma — bildirimden | `[stats] bitti` → `dinleyici kapandı` → `ön plan servisi durdu` → `grup kaldırıldı`; servis kaydı 0, bildirim yalnız arşivde |
+| Durdurma — uygulamadan | Aynı sonuç; ekran "Kapalı"ya döndü |
+| Thread | Boşta **3** (`proxcell-net` + 2 DNS), durdurmadan sonra **0** — sızıntı yok, Adım 1'in kazancı korundu |
+
+#### Kalıcı sayaç — bu adımın ikinci işi
+
+`UsageStore.observe` yalnız ekranın 2 sn'lik `getState` nabzından besleniyordu; motor
+Activity'den koptuktan sonra arka planda o nabız durur, yani **kalıcı toplam hiç ilerlemezdi.**
+Servise dakikada bir çalışan bir tick eklendi (`ProxcellEngine.pollUsage`).
+
+| Ölçüm | Değer |
+| --- | --- |
+| `shared_prefs/proxcell.xml`, indirmeden önce | ↑6.563 ↓40.854 |
+| Uygulama **arka plandayken** indirilen | 50.000.000 bayt (83.3 sn, Cloudflare) |
+| 70 sn sonra prefs | ↑17.743 **↓50.213.149** — tick diske yazdı, Dart timer'ı hiç çalışmadan |
+| Canlı `[stats]` ile tutarlılık | `down=50213149` — **birebir aynı** |
+| Oturum sayacı, görev silindikten sonra | Uygulama yeniden açıldığında **50 MB** duruyordu: motor Activity'den uzun yaşadı |
+
+#### Cihazda yakalanan hata: çift durdurma
+
+İlk turda her durdurmada logcat'e `W Proxcell: removeGroup başarısız: BUSY` düşüyordu.
+Sebep: servis `onDestroy`'daki emniyet ağı `stop()`'u ikinci kez çağırıyor ve
+`P2pGroupManager.stop()` `removeGroup`'u yeniden tetikliyordu. Zararsız ama **yanıltıcı** —
+bu projede logcat tek teşhis kaynağı, her durdurmada sahte bir hata satırı sonraki oturumları
+yanlış yere baktırır.
+
+İlk düzeltme serviste bir bayraktı ve **yalnız bildirim yolunu kapsıyordu**; uygulamadaki
+Durdur hâlâ BUSY üretti. Koruma motora taşındı (`ProxcellEngine.running`): "iki kez durdurmak
+zararsız olmalı" motorun sözleşmesi, çağıranın dikkatine bırakılacak bir şey değil. Düzeltme
+sonrası iki yolda da **sıfır BUSY**.
+
+#### Ölçülmeyen
+
+- **Wi-Fi Direct üzerinden Safari turu.** Telefon tarafı kanıtlandı (donmuş `accept()`
+  belirtisi gitti) ama kullanıcının bildirdiği belirti Mac'in gruba katıldığı yolda. `mactest.sh`
+  Mac'i ağdan düşürdüğü için bu tur kullanıcıya bırakıldı.
+- **Ekran kapalı 2 saat** — Aşama 4'ün başarı ölçütü, Adım 4'ün işi. Bu tur 140 saniye.
+- **Pil** — Adım 4.
+- **Temiz kurulumda bildirim izni diyaloğu.** `NEARBY` zaten verili olduğu için `request()`
+  erken dönüyor; izin `pm grant` ile verildi. Gerçek akış ancak yeniden kurulumda görülür ve
+  o kalıcı sayacı sıfırlar.
+- Ekran kapalı turu için **`stay_on_while_plugged_in` geçici olarak 0 yapıldı, tur bitince
+  15'e geri alındı** (cihaz USB'de şarjdayken ekran kapanmıyor).
+
+#### Yan iş: `usbtest.sh`'in ayık tutma döngüsü kaldırıldı
+
+Betik 15 saniyede bir `KEYCODE_WAKEUP` basıyordu ve yorumu sebebini yazıyordu: *"Ön plan
+servisi Aşama 4'ün konusu; o gelene kadar ölçüm boyunca cihaz ayık tutuluyor."* O gün geldi —
+dahası döngü artık **ekran kapalı ölçümünü imkânsız kılıyordu**. Varsayılan kapalı;
+`KEEP_AWAKE=1` ile geri açılabiliyor.
 
 ## Aşama 5 — Arayüz  [0/?]
 

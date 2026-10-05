@@ -4,7 +4,8 @@ package com.nibbl4.proxcell.bridge
  * Köprünün motordan beklediği tek şey.
  *
  * [ControlChannelHandler] bu arayüze karşı yazılır, arkasında kimin durduğunu
- * bilmez. Adım 2'de [FakeGroupController], Adım 3'te gerçek `P2pGroupManager`.
+ * bilmez: Aşama 1'de sahte bir denetleyici, Aşama 2-3'te doğrudan `ProxcellEngine`,
+ * Aşama 4'ten beri `ProxyServiceClient` (komut servise, sorgu motora).
  * Durum bu arayüzden dönmez — [StateEventStreamer] üzerinden yukarı akar (§3).
  */
 interface GroupController {
@@ -32,6 +33,12 @@ interface GroupController {
     /** Kalıcı veri sayacını sıfırlar. */
     fun resetUsage()
 
-    /** Activity ölürken çağrılır: receiver'lar, callback'ler, kanallar bırakılır. */
+    /**
+     * Activity ölürken çağrılır.
+     *
+     * **Aşama 4 / Adım 0'dan beri motoru yıkmıyor.** Motorun ömrü ön plan servisine ait;
+     * Activity'nin ölmesi grubu, dinleyiciyi ve açık tünelleri etkilemiyor. Uygulama
+     * ekranda değilken proxy'nin hizmet vermeye devam etmesinin sebebi bu.
+     */
     fun dispose()
 }

@@ -4,8 +4,10 @@ import com.nibbl4.proxcell.bridge.Channels
 import com.nibbl4.proxcell.bridge.ControlChannelHandler
 import com.nibbl4.proxcell.bridge.GroupController
 import com.nibbl4.proxcell.bridge.StateEventStreamer
-import com.nibbl4.proxcell.engine.ProxcellEngine
+import com.nibbl4.proxcell.engine.EngineHolder
+import com.nibbl4.proxcell.engine.StateListener
 import com.nibbl4.proxcell.permission.NearbyWifiPermission
+import com.nibbl4.proxcell.service.ProxyServiceClient
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.EventChannel
@@ -14,12 +16,25 @@ import io.flutter.plugin.common.MethodChannel
 /**
  * Köprünün kurulduğu yer. Burada mantık yok, sadece kablolama.
  *
- * Aşama 4'te motor foreground service'e taşınınca [GroupController] servise
- * bağlanacak; kanalların kendisi burada kalmaya devam eder.
+ * **Aşama 4 / Adım 0'da değişen:** motor artık burada kurulmuyor ve burada yıkılmıyor.
+ * Ömrünün sahibi `ProxyForegroundService`, adresi `EngineHolder`; bu Activity yalnızca
+ * iki kablo bağlıyor — komut kanalı ([ProxyServiceClient]) ve durum aboneliği.
+ *
+ * Eskiden `onDestroy` motoru `dispose()` ediyordu, yani **ekran kapanınca tünel
+ * kopuyordu.** Kullanıcının bildirdiği belirtinin kök sebebi tam olarak o satırdı.
  */
 class MainActivity : FlutterActivity() {
 
     private val streamer = StateEventStreamer()
+
+    /**
+     * Durum aboneliği **alanda tutuluyor.**
+     *
+     * `StateRelay.remove` eşitlik üzerinden çalışıyor ve `streamer::emit` her yazıldığında
+     * yeni bir referans üretiyor: satır içinde verilirse abonelik `onDestroy`'da düşmez ve
+     * relay ölü bir Activity'nin sink'ine durum basmaya devam eder.
+     */
+    private val stateListener: StateListener = streamer::emit
 
     private var controller: GroupController? = null
 
@@ -30,12 +45,16 @@ class MainActivity : FlutterActivity() {
 
         val messenger = flutterEngine.dartExecutor.binaryMessenger
 
-        // Uygulama bağlamı kullanılıyor: grup Activity'den uzun yaşamalı.
-        val engine = ProxcellEngine(applicationContext, streamer::emit)
-        controller = engine
+        // Uygulama bağlamı: komutlar Activity'den uzun yaşayan bir servise gidiyor.
+        val controller = ProxyServiceClient(applicationContext)
+        this.controller = controller
+
+        // Motor zaten çalışıyorsa (servis ayakta, Activity yeni açıldı) relay son durumu
+        // bu abonelikte anında basıyor — ekran "kapalı" gösterip sonra düzelmiyor.
+        EngineHolder.relay.add(stateListener)
 
         MethodChannel(messenger, Channels.CONTROL)
-            .setMethodCallHandler(ControlChannelHandler(engine, permissions))
+            .setMethodCallHandler(ControlChannelHandler(controller, permissions))
 
         EventChannel(messenger, Channels.STATE)
             .setStreamHandler(streamer)
@@ -50,7 +69,12 @@ class MainActivity : FlutterActivity() {
         super.onRequestPermissionsResult(requestCode, permissionNames, grantResults)
     }
 
+    /**
+     * **Motor yıkılmıyor.** Düşen tek şey bu Activity'nin durum aboneliği; grup, dinleyici
+     * ve açık tüneller servise ait ve yaşamaya devam ediyor.
+     */
     override fun onDestroy() {
+        EngineHolder.relay.remove(stateListener)
         controller?.dispose()
         controller = null
         super.onDestroy()

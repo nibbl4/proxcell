@@ -15,6 +15,17 @@
     <uses-permission android:name="android.permission.NEARBY_WIFI_DEVICES"
         android:usesPermissionFlags="neverForLocation" />
 
+    <!-- Aşama 4 / Adım 0: motor Activity'den koptu, ömrünün sahibi ön plan servisi.
+         FOREGROUND_SERVICE_CONNECTED_DEVICE tipin kendi izni; tipin Android 14+ ön koşulu
+         (CHANGE_NETWORK_STATE / CHANGE_WIFI_STATE) yukarıda zaten karşılanıyor. -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE"/>
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_CONNECTED_DEVICE"/>
+
+    <!-- Kalıcı bildirim: uygulama kapalıyken tek teşhis yüzeyi (§7). Reddedilirse servis
+         çalışmaya devam eder, yalnız görünmez olur — izin ekranı bu yüzden yalnız
+         NEARBY_WIFI_DEVICES'ta bloklamaya devam ediyor. -->
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>
+
     <!-- Wi-Fi Direct olmayan cihazda uygulamanın anlamı yok -->
     <uses-feature android:name="android.hardware.wifi.direct" android:required="true"/>
 
@@ -44,6 +55,19 @@
                 <category android:name="android.intent.category.LAUNCHER"/>
             </intent-filter>
         </activity>
+        <!-- Motorun ömrünün sahibi (ARCHITECTURE.md §7).
+
+             connectedDevice: Android 15+'ın ön plan servisi zaman aşımlarının dışındaki
+             tip — §7'nin savunma katmanı 1.
+
+             stopWithTask="false" varsayılanla aynı, ama niyet manifestte yazılı olsun:
+             kullanıcı uygulamayı son kullanılanlardan kaydırdığında tünel kopmayacak. -->
+        <service
+            android:name=".service.ProxyForegroundService"
+            android:exported="false"
+            android:foregroundServiceType="connectedDevice"
+            android:stopWithTask="false"/>
+
         <!-- Don't delete the meta-data below.
              This is used by the Flutter tool to generate GeneratedPluginRegistrant.java -->
         <meta-data

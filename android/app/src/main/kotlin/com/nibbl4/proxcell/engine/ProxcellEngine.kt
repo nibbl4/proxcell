@@ -25,8 +25,12 @@ import com.nibbl4.proxcell.p2p.P2pState
  * import etmez ve `bridge/` içinden yalnızca Flutter'dan bağımsız *port*'ları kullanır
  * ([GroupController], anahtar sabitleri). `StateEventStreamer`,
  * `MethodChannel`, `EventChannel` buraya girmez — durum `(Map) -> Unit` olarak dışarı
- * verilir. Aşama 4'te `ProxyForegroundService` bu sınıfın gövdesini devralacak ve sink,
- * bildirime + bağlı Activity'ye dağıtan bir servis callback'i olacak.
+ * verilir.
+ *
+ * **Aşama 4 / Adım 0'da olan:** kural işe yaradı, bu sınıfın gövdesi **taşınmadı**.
+ * Değişen tek şey ömrün sahibi: nesne artık `EngineHolder`'da yaşıyor,
+ * `ProxyForegroundService` onu başlatıp durduruyor ve sink `StateRelay` üzerinden hem
+ * bildirime hem (varsa) Activity'ye dağılıyor. Bu sınıfa giren tek yenilik [pollUsage].
  */
 class ProxcellEngine(
     context: Context,
@@ -66,6 +70,22 @@ class ProxcellEngine(
     @Volatile
     private var cellularReady = false
 
+    /**
+     * Motor ayakta mı — [stop]'un gerçekten idempotent olması için.
+     *
+     * **Cihazda yakalandı (Aşama 4 / Adım 0).** Durdurmanın iki yolu var (uygulamadaki
+     * buton ve bildirimdeki eylem) ve ikisinde de servis `onDestroy`'u bir emniyet ağı
+     * olarak `stop()`'u tekrar çağırıyor. İkinci çağrı `removeGroup`'u yeniden tetikliyor
+     * ve logcat'e `removeGroup başarısız: BUSY` yazıyordu: zararsız ama **yanıltıcı** bir
+     * hata satırı, üstelik her durdurmada. Bu projede logcat tek teşhis kaynağı; sahte
+     * hata satırı sonraki oturumları yanlış yere baktırır.
+     *
+     * Koruma bilerek burada, servis tarafında değil: "iki kez durdurmak zararsız olmalı"
+     * motorun sözleşmesi, çağıranın dikkatine bırakılacak bir şey değil.
+     */
+    @Volatile
+    private var running = false
+
     // ---------------------------------------------------------------- komutlar
 
     override fun start() = startInternal(newSession = true)
@@ -76,6 +96,7 @@ class ProxcellEngine(
      *   açısından aynı oturumun devamı.
      */
     private fun startInternal(newSession: Boolean) {
+        running = true
         if (newSession) usage.startSession()
         // Paralel tetikleniyor: radyo boştaysa hücresel ayağa kalkma saniyeler sürebiliyor,
         // ~345 ms'lik grup kurulumuyla eşzamanlı koşturmak o gecikmeyi tamamen gizler.
@@ -86,6 +107,13 @@ class ProxcellEngine(
     }
 
     override fun stop() {
+        // Zaten duruyorsa yalnız durumu tazele: ikinci bir p2p.stop() removeGroup'u
+        // tekrar çağırıp sahte bir BUSY hatası basardı (bkz. [running]).
+        if (!running) {
+            publishCurrent()
+            return
+        }
+        running = false
         // Boştayken hücresel isteği tutulmuyor: §7, boşta bir requestNetwork(CELLULAR)
         // modemin uyumasını engelliyor.
         shutdownProxy()
@@ -130,6 +158,32 @@ class ProxcellEngine(
         put(Channels.StateKey.TOTAL_DOWN, usage.totalDown)
     }
 
+    /**
+     * Kalıcı sayacı besler — **ekran kapalıyken tek besleme yolu.**
+     *
+     * [UsageStore.observe] Aşama 5'ten öne çekilen oturumda yalnız [currentState]'ten
+     * çağrılıyordu, o da ekranın 2 saniyelik Dart timer'ı. Motor Activity'den koptuktan
+     * sonra bu yetersiz kaldı: uygulama arka plandayken timer durur, yani proxy saatlerce
+     * veri taşısa bile kalıcı toplam ilerlemez ve süreç ölümünde oturum tamamen kaybolur.
+     * `ProxyForegroundService` bunu dakikada bir çağırıyor — [UsageStore]'un disk commit
+     * kadansıyla birebir aynı aralık.
+     *
+     * [currentState] yolu olduğu gibi duruyor: ekran açıkken sayaç 2 saniyede bir
+     * tazelenmeye devam ediyor. İki yol aynı `@Synchronized observe`'a giriyor, fark
+     * hesabı iki kez sayamıyor.
+     */
+    fun pollUsage() {
+        proxy?.counters?.let { usage.observe(it.bytesUp.get(), it.bytesDown.get()) }
+    }
+
+    /**
+     * Bu oturumda taşınan toplam bayt — bildirimin ikinci bilgisi.
+     *
+     * [currentState] yerine bunun olması, bildirimin tazelenmesi için durum haritası
+     * kurulmasın diye: tazeleme dakikada bir **ve** her durum yayınında çalışıyor.
+     */
+    fun sessionBytes(): Long = usage.sessionUp + usage.sessionDown
+
     override fun settings(): Map<String, Any?> = settings.toMap()
 
     /**
@@ -162,6 +216,7 @@ class ProxcellEngine(
     }
 
     override fun dispose() {
+        running = false
         shutdownProxy()
         usage.flush()
         p2p.dispose()

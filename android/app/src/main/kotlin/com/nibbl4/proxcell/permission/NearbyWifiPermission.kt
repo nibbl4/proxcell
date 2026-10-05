@@ -11,9 +11,16 @@ import androidx.core.content.ContextCompat
 import com.nibbl4.proxcell.bridge.PermissionGateway
 
 /**
- * `NEARBY_WIFI_DEVICES` izni — ARCHITECTURE.md §4.5'in tek izin yolu.
+ * İzinler — ARCHITECTURE.md §4.5'in tek izin yolu, artı bildirim izni.
  *
  * `ACCESS_FINE_LOCATION` dalı yok. Bu yüzden minSdk 33.
+ *
+ * **İki izin isteniyor ama kapı bir tanesinde.** [status] yalnız
+ * `NEARBY_WIFI_DEVICES`'a bakıyor: o olmadan Wi-Fi Direct grubu hiç kurulamıyor, yani
+ * izin ekranı orada bloklamalı. `POST_NOTIFICATIONS` ise Aşama 4'ün ön plan servisinin
+ * bildirimi için gerekiyor ve reddedilirse **servis çalışmaya devam ediyor**, yalnız
+ * görünmez oluyor — bloklama gerekçesi değil, aynı diyalog turunda sorulacak kadar
+ * ucuz bir istek.
  *
  * **Kalıcı ret tespitindeki tuzak:** `shouldShowRequestPermissionRationale`
  * hem "hiç sorulmadı" hem "bir daha sorma" durumunda `false` döner. İkisini
@@ -43,6 +50,12 @@ class NearbyWifiPermission(private val activity: Activity) : PermissionGateway {
         }
     }
 
+    /**
+     * **Erken dönüş tuzağı:** `NEARBY_WIFI_DEVICES` daha önce verilmişse bu metot hiç
+     * istek yapmıyor, yani o cihazda bildirim izni de hiç sorulmuyor. Yeni kurulumda
+     * ikisi birlikte geliyor; önceden kurulmuş cihazda bildirim izni ayarlardan ya da
+     * `adb shell pm grant ... POST_NOTIFICATIONS` ile verilir (PROGRESS'te yazılı).
+     */
     override fun request(onResult: (String) -> Unit) {
         if (status() == PermissionGateway.Status.GRANTED) {
             onResult(PermissionGateway.Status.GRANTED)
@@ -50,7 +63,12 @@ class NearbyWifiPermission(private val activity: Activity) : PermissionGateway {
         }
         pending = onResult
         prefs.edit().putBoolean(KEY_ASKED, true).apply()
-        ActivityCompat.requestPermissions(activity, arrayOf(PERMISSION), REQUEST_CODE)
+        // Sistem ikisini sırayla soruyor; zaten verilmiş olanı atlıyor.
+        ActivityCompat.requestPermissions(
+            activity,
+            arrayOf(PERMISSION, Manifest.permission.POST_NOTIFICATIONS),
+            REQUEST_CODE,
+        )
     }
 
     override fun openAppSettings() {

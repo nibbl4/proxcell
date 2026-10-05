@@ -47,14 +47,17 @@ cleanup() {
 }
 trap cleanup EXIT
 
-# Ekran kapanırsa sistem uygulamayı donduruyor ve accept() duruyor: belirti "logcat tamamen
-# sessiz + hiçbir bağlantı ulaşmıyor" (Aşama 2'de iki kez yarım saat yedi, bu oturumda bir
-# kez daha). Ön plan servisi Aşama 4'ün konusu; o gelene kadar ölçüm boyunca cihaz ayık
-# tutuluyor. KEYCODE_WAKEUP kullanıcı etkinliği sayılıp zaman aşımını sıfırlıyor —
-# **hiçbir sistem ayarı değiştirilmiyor.**
-"$ADB" shell input keyevent KEYCODE_WAKEUP
-( while :; do sleep 15; "$ADB" shell input keyevent KEYCODE_WAKEUP >/dev/null 2>&1; done ) &
-AWAKE_PID=$!
+# Eskiden burada 15 saniyede bir KEYCODE_WAKEUP basan bir döngü vardı: ekran kapanınca
+# sistem uygulamayı donduruyor ve accept() duruyordu. **Aşama 4 / Adım 0 ile gerek kalmadı** —
+# ön plan servisi dondurmayı tamamen kaldırdı (05.10'da ölçüldü: DOZE'da 140 sn sonra proxy
+# hâlâ 200 veriyor). Dahası döngü artık zararlıydı: ekran kapalı ölçümünü imkânsız kılıyordu.
+#
+# Geri açmak için: KEEP_AWAKE=1 scripts/usbtest.sh
+if [ "${KEEP_AWAKE:-0}" = "1" ]; then
+  "$ADB" shell input keyevent KEYCODE_WAKEUP
+  ( while :; do sleep 15; "$ADB" shell input keyevent KEYCODE_WAKEUP >/dev/null 2>&1; done ) &
+  AWAKE_PID=$!
+fi
 "$ADB" forward "tcp:$PORT" "tcp:$PORT" >/dev/null || { echo "adb forward kurulamadı" >&2; exit 1; }
 echo "usbtest: adb forward $PROXY → telefon:$PORT (Mac kendi ağında kaldı)"
 
