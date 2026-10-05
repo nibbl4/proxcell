@@ -252,7 +252,8 @@ class ProxcellEngine(
         usage.onProxyReplaced()
         val next = NioProxyServer(
             boundAddress = address,
-            port = NioProxyServer.SOCKS_PORT,
+            socksPort = NioProxyServer.SOCKS_PORT,
+            httpPort = NioProxyServer.HTTP_PORT,
             binder = binder,
             maxConnections = NioProxyServer.MAX_CONNECTIONS,
             idleTimeoutMs = NioProxyServer.IDLE_TIMEOUT_MS,

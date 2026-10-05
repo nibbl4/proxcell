@@ -57,6 +57,13 @@ object Channels {
 
         const val PROXY_STATUS = "proxyStatus"
         const val PROXY_PORT = "proxyPort"
+
+        /**
+         * HTTP proxy portu (Adım 3). **null olabilir:** port açılamadıysa proxy yalnız
+         * SOCKS5 ile çalışıyor ve ekran bunu söylemek zorunda — §7'nin sessiz
+         * başarısızlık kuralı.
+         */
+        const val PROXY_HTTP_PORT = "proxyHttpPort"
         const val PROXY_ERROR = "proxyErrorMessage"
         const val CELLULAR_READY = "cellularReady"
 

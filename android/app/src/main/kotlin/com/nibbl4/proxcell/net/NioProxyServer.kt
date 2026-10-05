@@ -46,7 +46,13 @@ import kotlin.math.max
 class NioProxyServer(
     /** Grubun sahibi adres — `P2pState.Active.ownerAddress`'ten gelir, hardcode değil. */
     val boundAddress: String,
-    private val port: Int,
+    private val socksPort: Int,
+    /**
+     * HTTP proxy portu (Adım 3). SOCKS5'ten ayrı tutuluyor (§10'un "çift port" kararı):
+     * logcat hangi protokolün konuştuğunu portla söylüyor ve istemci tarafında iki ayrı
+     * alan dolduruluyor.
+     */
+    private val httpPort: Int,
     private val binder: CellularBinder,
     /**
      * Eşzamanlı canlı bağlantı tavanı — companion sabiti değil, **parametre**: Adım 4
@@ -71,6 +77,22 @@ class NioProxyServer(
     private enum class Phase { HANDSHAKE, RESOLVING, CONNECTING, RELAY, FLUSHING }
 
     /**
+     * Hangi dinleyiciden geldi.
+     *
+     * Dinleyici anahtarının *attachment*'ı bu enum; bağlantı anahtarlarınınki [Conn].
+     * Selector döngüsü ikisini tipe bakarak ayırıyor, yani iki port tek thread'den
+     * sürülüyor — tavan, sayaçlar ve eş filtresi tek yerde kalıyor.
+     */
+    private enum class Protocol(val label: String) {
+        SOCKS5("SOCKS5"),
+        HTTP("HTTP"),
+        ;
+
+        fun newHandshake(): ProxyHandshake =
+            if (this == SOCKS5) Socks5Handshake() else HttpProxyHandshake()
+    }
+
+    /**
      * Tek istemci bağlantısının tüm durumu.
      *
      * Bloklayan sürümde bu durum bir thread'in çağrı yığınındaydı (`serve()`in yerel
@@ -84,25 +106,29 @@ class NioProxyServer(
         val overCap: Boolean,
         /** El sıkışma için verilen süre — log satırında bu değer yazıyor. */
         val handshakeTimeoutMs: Int,
+        /** Bağlantının geldiği dinleyicinin protokolü. */
+        val handshake: ProxyHandshake,
     ) {
-        val handshake = Socks5Handshake()
-
-        /** İstemciden okunan el sıkışma baytları. **Doldurma modunda.** */
-        val inBuf: ByteBuffer = ByteBuffer.allocate(Socks5Handshake.BUFFER_SIZE)
+        /**
+         * İstemciden okunan el sıkışma baytları. **Doldurma modunda.**
+         *
+         * Boyut protokolden geliyor: SOCKS5'te 512, HTTP'de 8 KiB. Tavan dolu bir SOCKS
+         * bağlantısı HTTP'nin tamponunu ödemiyor.
+         */
+        val inBuf: ByteBuffer = ByteBuffer.allocate(handshake.bufferSize)
 
         /**
-         * İstemciye yazılacak kontrol baytları (yöntem cevabı, REP). **Doldurma modunda.**
+         * İstemciye yazılacak kontrol baytları (ara cevap, ret). **Doldurma modunda.**
          *
-         * 16 bayt yetiyor ve bu bir tesadüf değil: en kötü hal yöntem cevabı (2) + REP
-         * (10) = 12 bayt. Röle tamponu (16 KiB) ancak tünel kurulunca ayrılıyor, yani
-         * reddedilen bir bağlantı 16 KiB heap tutmuyor — 170 paralel bağlantılı ret
-         * ölçümünde (Adım 4b) bu fark 2.7 MB.
+         * Boyut protokolden geliyor ([ProxyHandshake.controlBufferSize]): SOCKS5'te 16
+         * bayt, HTTP'de 1 KiB. Sabit 16 bayt, HTTP'nin ret cevabında taşıp süreci
+         * öldürmüştü (Adım 3a, cihazda).
          */
-        val outBuf: ByteBuffer = ByteBuffer.allocate(CONTROL_BUFFER)
+        val outBuf: ByteBuffer = ByteBuffer.allocate(handshake.controlBufferSize)
 
         var phase = Phase.HANDSHAKE
         var deadline = 0L
-        var target: Socks5Target? = null
+        var target: ProxyTarget? = null
         var addresses: Array<InetAddress> = emptyArray()
         var addressIndex = 0
         var upstream: SocketChannel? = null
@@ -121,7 +147,11 @@ class NioProxyServer(
     private var selector: Selector? = null
 
     @Volatile
-    private var listener: ServerSocketChannel? = null
+    private var socksListener: ServerSocketChannel? = null
+
+    /** null olabilir: HTTP portu açılamazsa SOCKS5 ile devam ediliyor (bkz. [loop]). */
+    @Volatile
+    private var httpListener: ServerSocketChannel? = null
 
     private var thread: Thread? = null
 
@@ -202,8 +232,10 @@ class NioProxyServer(
     fun stop() {
         if (!running) return
         running = false
-        runCatching { listener?.close() }
-        listener = null
+        runCatching { socksListener?.close() }
+        runCatching { httpListener?.close() }
+        socksListener = null
+        httpListener = null
         selector?.wakeup()
         runCatching { thread?.join(STOP_JOIN_MS) }
         thread = null
@@ -241,8 +273,8 @@ class NioProxyServer(
 
     private fun loop() {
         val selector = this.selector ?: return
-        val server = try {
-            bind(selector)
+        val socks = try {
+            bind(selector, socksPort, Protocol.SOCKS5)
         } catch (e: IOException) {
             Log.e(TAG, "dinleyici açılamadı: ${e.javaClass.simpleName}: ${e.message}")
             running = false
@@ -251,13 +283,27 @@ class NioProxyServer(
             dns.shutdownNow()
             return
         }
+        socksListener = socks
+
+        // HTTP portu **ölümcül değil.** 8080'i tutan yabancı bir uygulama yüzünden
+        // çalışan SOCKS5 tünelini öldürmek yanlış olurdu; ama sessizce yarım çalışmak da
+        // §7'ye aykırı — durum ekrana ve bildirime çıkıyor (httpPort null).
+        val http = try {
+            bind(selector, httpPort, Protocol.HTTP)
+        } catch (e: IOException) {
+            Log.w(TAG, "HTTP portu açılamadı ($httpPort): ${e.message} — SOCKS5 ile devam")
+            null
+        }
+        httpListener = http
 
         Log.i(
             TAG,
-            "SOCKS5 dinliyor: $boundAddress:$port (tavan $maxConnections," +
+            "dinliyor: SOCKS5 $boundAddress:$socksPort" +
+                (if (http != null) " + HTTP $boundAddress:$httpPort" else " (HTTP portu yok)") +
+                " (tavan $maxConnections," +
                 " boşta ${idleTimeoutMs / 1000}s${if (allowLoopback) ", loopback açık" else ""})",
         )
-        onState(ProxyState.Listening(boundAddress, port))
+        onState(ProxyState.Listening(boundAddress, socksPort, http?.let { httpPort }))
 
         var lastTick = System.currentTimeMillis()
         var acceptFailures = 0
@@ -282,11 +328,16 @@ class NioProxyServer(
                 keys.remove()
                 if (!key.isValid) continue
                 val attachment = key.attachment()
-                if (attachment == null) {
-                    acceptFailures = acceptReady(server, acceptFailures)
-                    if (!running) break
+                if (attachment is Conn) {
+                    handle(key, attachment)
                 } else {
-                    handle(key, attachment as Conn)
+                    // Dinleyici anahtarı; attachment hangi protokol olduğunu söylüyor.
+                    acceptFailures = acceptReady(
+                        key.channel() as ServerSocketChannel,
+                        attachment as Protocol,
+                        acceptFailures,
+                    )
+                    if (!running) break
                 }
             }
 
@@ -301,7 +352,7 @@ class NioProxyServer(
             }
         }
 
-        teardown(server, selector)
+        teardown(selector)
     }
 
     private fun drainTasks() {
@@ -320,7 +371,11 @@ class NioProxyServer(
      * tavanın karşılamaya çalıştığı durum) proxy'yi kalıcı ve sessizce öldürüyordu.
      * §7'nin "sessiz başarısızlık"ı birebir.
      */
-    private fun acceptReady(server: ServerSocketChannel, failures: Int): Int {
+    private fun acceptReady(
+        server: ServerSocketChannel,
+        protocol: Protocol,
+        failures: Int,
+    ): Int {
         var count = failures
         while (true) {
             val channel = try {
@@ -339,7 +394,7 @@ class NioProxyServer(
                 runCatching { Thread.sleep(ACCEPT_BACKOFF_MS) }
                 return count
             }
-            setup(channel)
+            setup(channel, protocol)
         }
     }
 
@@ -349,7 +404,7 @@ class NioProxyServer(
      * Sayılan şey "röle yapan" değil "kabul edilmiş ve henüz kapanmamış": el sıkışma
      * penceresi de tavana dahil, yoksa eşzamanlı yüzlerce el sıkışma tavandan sızar.
      */
-    private fun setup(channel: SocketChannel) {
+    private fun setup(channel: SocketChannel, protocol: Protocol) {
         val id = nextId.incrementAndGet()
         val address = runCatching { channel.socket().inetAddress }.getOrNull()
         val peer = "${address?.hostAddress}:${runCatching { channel.socket().port }.getOrDefault(0)}"
@@ -371,7 +426,7 @@ class NioProxyServer(
         // Tavan dolu bağlantı röle açmayacak; konuşmayan bir istemci için slot tutmanın
         // anlamı yok, o yüzden süre normalin beşte biri.
         val timeout = if (overCap) REJECT_TIMEOUT_MS else HANDSHAKE_TIMEOUT_MS
-        val conn = Conn(id, peer, channel, overCap, timeout)
+        val conn = Conn(id, peer, channel, overCap, timeout, protocol.newHandshake())
         conn.deadline = System.currentTimeMillis() + timeout
         conns[id] = conn
 
@@ -415,6 +470,15 @@ class NioProxyServer(
             closeConn(conn, "IO hatası: ${e.javaClass.simpleName}: ${e.message}")
         } catch (e: CancelledKeyException) {
             closeConn(conn)
+        } catch (e: RuntimeException) {
+            // §7: "uygulamanın ölmesi diğer bütün hatalardan yıkıcı." Selector thread'inde
+            // yakalanmamış bir istisna **bütün süreci** öldürüyor, yani tek bozuk
+            // bağlantı bağlı dizüstünün internetini kesiyor. Adım 3a'da tam olarak bu
+            // oldu (16 baytlık kontrol tamponu HTTP ret cevabında taştı).
+            //
+            // Hata yutulmuyor: tam yığın izi basılıyor ve yalnız o bağlantı kapanıyor.
+            Log.e(TAG, "[c${conn.id}] beklenmedik hata — bağlantı kapatılıyor", e)
+            closeConn(conn, "beklenmedik hata: ${e.javaClass.simpleName}: ${e.message}")
         }
     }
 
@@ -439,13 +503,13 @@ class NioProxyServer(
         try {
             loop@ while (true) {
                 when (val step = conn.handshake.feed(conn.inBuf)) {
-                    is Socks5Handshake.Step.NeedMore -> break@loop
+                    is ProxyHandshake.Step.NeedMore -> break@loop
 
                     // Yöntem cevabı yazılıp ayrıştırmaya devam: istemci selamı ve isteği
                     // aynı TCP segmentinde gönderebiliyor (curl tam bunu yapıyor).
-                    is Socks5Handshake.Step.Write -> queue(conn, step.bytes)
+                    is ProxyHandshake.Step.Write -> queue(conn, step.bytes)
 
-                    is Socks5Handshake.Step.Reject -> {
+                    is ProxyHandshake.Step.Reject -> {
                         if (step.rep >= 0) {
                             Log.w(TAG, "[c${conn.id}] reddedildi (REP ${hex(step.rep)}): ${step.message}")
                         } else {
@@ -457,7 +521,7 @@ class NioProxyServer(
                         break@loop
                     }
 
-                    is Socks5Handshake.Step.Ready -> {
+                    is ProxyHandshake.Step.Ready -> {
                         onTarget(conn, step.target)
                         break@loop
                     }
@@ -470,7 +534,7 @@ class NioProxyServer(
         }
     }
 
-    private fun onTarget(conn: Conn, target: Socks5Target) {
+    private fun onTarget(conn: Conn, target: ProxyTarget) {
         conn.target = target
         conn.handshake.lastWarning?.let { Log.w(TAG, "[c${conn.id}] $it") }
 
@@ -479,7 +543,7 @@ class NioProxyServer(
             // çok ihtiyaç duyulan andır: curl'ün "proxy el sıkışma ortasında kapattı"
             // teşhisi hiçbir şey söylemez, `REP 0x01` hatanın adını verir.
             Log.w(TAG, "[c${conn.id}] ${conn.peer} tavan dolu ($maxConnections) — REP 0x01")
-            reject(conn, Socks5Handshake.REP_GENERAL_FAILURE, null)
+            reject(conn, Rep.GENERAL_FAILURE, null)
             return
         }
 
@@ -505,7 +569,7 @@ class NioProxyServer(
         }.isSuccess
         if (!submitted) {
             Log.w(TAG, "[c${conn.id}] reddedildi (REP 0x01): DNS havuzu kapalı")
-            reject(conn, Socks5Handshake.REP_GENERAL_FAILURE, null)
+            reject(conn, Rep.GENERAL_FAILURE, null)
         }
     }
 
@@ -515,7 +579,7 @@ class NioProxyServer(
             onFailure = { error ->
                 val (rep, message) = when (error) {
                     is NoCellularException ->
-                        Socks5Handshake.REP_NETWORK_UNREACHABLE to "hücresel ağ yok (DNS)"
+                        Rep.NETWORK_UNREACHABLE to "hücresel ağ yok (DNS)"
 
                     is UnknownHostException ->
                         // Ölçüldü (Aşama 2 / Adım 5): hücresel yeni geldiğinde `network`
@@ -524,17 +588,17 @@ class NioProxyServer(
                         // `UnknownHostException` alıyor. "Çözümlenemedi" demek dürüst ama
                         // yanlış teşhis: hedef değil ağ henüz hazır değil.
                         if (binder.readyForMs() < DNS_WARMUP_MS) {
-                            Socks5Handshake.REP_NETWORK_UNREACHABLE to
+                            Rep.NETWORK_UNREACHABLE to
                                 "hücresel yeni geldi, DNS henüz hazır değil (${binder.readyForMs()} ms)"
                         } else {
                             // RFC 1928'de "DNS başarısız" diye bir REP yok; host
                             // unreachable en yakını.
-                            Socks5Handshake.REP_HOST_UNREACHABLE to
+                            Rep.HOST_UNREACHABLE to
                                 "çözümlenemedi: ${conn.target?.host}"
                         }
 
                     else ->
-                        Socks5Handshake.REP_GENERAL_FAILURE to "DNS hatası: ${error.message}"
+                        Rep.GENERAL_FAILURE to "DNS hatası: ${error.message}"
                 }
                 Log.w(TAG, "[c${conn.id}] reddedildi (REP ${hex(rep)}): $message")
                 reject(conn, rep, null)
@@ -632,6 +696,9 @@ class NioProxyServer(
             upstreamKey = upstreamKey,
             counters = counters,
             pending = conn.inBuf,
+            // Düz HTTP'de yeniden yazılmış istek başlığı upstream'e, artan baytlardan
+            // (gövde) ÖNCE gitmeli. SOCKS5 ve CONNECT'te boş.
+            upstreamPrefix = conn.handshake.upstreamPrefix(),
             prefix = control + conn.handshake.replySuccess(),
         )
         conn.relay = relay
@@ -643,11 +710,11 @@ class NioProxyServer(
     private fun rejectUpstream(conn: Conn, error: IOException?) {
         val label = conn.target?.label ?: "?"
         val (rep, message) = when (error) {
-            is NoCellularException -> Socks5Handshake.REP_NETWORK_UNREACHABLE to "hücresel ağ yok"
-            is ConnectException -> Socks5Handshake.REP_CONNECTION_REFUSED to "reddedildi: $label"
-            is NoRouteToHostException -> Socks5Handshake.REP_NETWORK_UNREACHABLE to "rota yok: $label"
-            null -> Socks5Handshake.REP_GENERAL_FAILURE to "bağlanılacak adres yok: $label"
-            else -> Socks5Handshake.REP_GENERAL_FAILURE to "${error.javaClass.simpleName}: ${error.message}"
+            is NoCellularException -> Rep.NETWORK_UNREACHABLE to "hücresel ağ yok"
+            is ConnectException -> Rep.CONNECTION_REFUSED to "reddedildi: $label"
+            is NoRouteToHostException -> Rep.NETWORK_UNREACHABLE to "rota yok: $label"
+            null -> Rep.GENERAL_FAILURE to "bağlanılacak adres yok: $label"
+            else -> Rep.GENERAL_FAILURE to "${error.javaClass.simpleName}: ${error.message}"
         }
         Log.w(TAG, "[c${conn.id}] reddedildi (REP ${hex(rep)}): $message")
         reject(conn, rep, null)
@@ -748,13 +815,13 @@ class NioProxyServer(
 
                 Phase.RESOLVING -> if (now > conn.deadline) {
                     Log.w(TAG, "[c${conn.id}] reddedildi (REP 0x04): çözümleme zaman aşımı: ${conn.target?.host}")
-                    reject(conn, Socks5Handshake.REP_HOST_UNREACHABLE, null)
+                    reject(conn, Rep.HOST_UNREACHABLE, null)
                 }
 
                 Phase.CONNECTING -> if (now > conn.deadline) {
                     // REP 0x06 (TTL expired) YANLIŞ — bağlantı zaman aşımı TTL'le ilgili değil.
                     Log.w(TAG, "[c${conn.id}] reddedildi (REP 0x04): connect zaman aşımı: ${conn.target?.label}")
-                    reject(conn, Socks5Handshake.REP_HOST_UNREACHABLE, null)
+                    reject(conn, Rep.HOST_UNREACHABLE, null)
                 }
 
                 Phase.FLUSHING -> if (now > conn.deadline) closeConn(conn)
@@ -774,7 +841,7 @@ class NioProxyServer(
         return line
     }
 
-    private fun teardown(server: ServerSocketChannel, selector: Selector) {
+    private fun teardown(selector: Selector) {
         val doomed = conns.values.toList()
         conns.clear()
         val tunnels = doomed.count { it.phase == Phase.RELAY }
@@ -783,7 +850,8 @@ class NioProxyServer(
         doomed.forEach { conn ->
             closeConn(conn, if (conn.phase == Phase.RELAY) "proxy durduruldu" else null)
         }
-        runCatching { server.close() }
+        runCatching { socksListener?.close() }
+        runCatching { httpListener?.close() }
         runCatching { selector.close() }
         dns.shutdownNow()
         // Son satır her zaman basılır: oturumun tepe değeri betiğin özetinin kaynağı.
@@ -841,7 +909,7 @@ class NioProxyServer(
      * assign requested address` ile düşer — retry bunun için.
      */
     @Throws(IOException::class)
-    private fun bind(selector: Selector): ServerSocketChannel {
+    private fun bind(selector: Selector, port: Int, protocol: Protocol): ServerSocketChannel {
         var last: IOException? = null
         repeat(BIND_ATTEMPTS) { attempt ->
             val channel = ServerSocketChannel.open()
@@ -851,13 +919,14 @@ class NioProxyServer(
                 // bu olmadan ikinci başlatma "Address already in use" ile düşer.
                 channel.socket().reuseAddress = true
                 channel.socket().bind(InetSocketAddress(port), BACKLOG)
-                channel.register(selector, SelectionKey.OP_ACCEPT)
-                listener = channel
+                // Attachment = protokol: accept turunda hangi el sıkışmanın kurulacağını
+                // bu söylüyor.
+                channel.register(selector, SelectionKey.OP_ACCEPT, protocol)
                 return channel
             } catch (e: BindException) {
                 last = e
                 runCatching { channel.close() }
-                Log.w(TAG, "bind denemesi ${attempt + 1}/$BIND_ATTEMPTS: ${e.message}")
+                Log.w(TAG, "${protocol.label} bind denemesi ${attempt + 1}/$BIND_ATTEMPTS: ${e.message}")
                 runCatching { Thread.sleep(BIND_RETRY_MS) }
             } catch (e: IOException) {
                 runCatching { channel.close() }
@@ -876,6 +945,15 @@ class NioProxyServer(
          * HTTP CONNECT Adım 3'te ikinci porta gidecek (§10 "çift port").
          */
         const val SOCKS_PORT = 1080
+
+        /**
+         * HTTP proxy portu (Adım 3).
+         *
+         * 8080 seçildi: HTTP proxy'lerin yaygın portu, 1024 üstü (ayrıcalık istemiyor) ve
+         * NetShare'in 8282'siyle çakışmıyor — eski kurulumu duran bir istemci yanlışlıkla
+         * bize düşmesin.
+         */
+        const val HTTP_PORT = 8080
 
         /**
          * Eşzamanlı bağlantı tavanı — **ölçülen tepeden türetildi, tahminden değil.**
@@ -943,7 +1021,6 @@ class NioProxyServer(
         private const val STOP_JOIN_MS = 500L
 
         private const val DNS_THREADS = 4
-        private const val CONTROL_BUFFER = 16
         private const val TAG = "Proxcell"
         private const val BACKLOG = 64
         private const val BIND_ATTEMPTS = 5

@@ -97,6 +97,17 @@ class ConnectionRelay(
      */
     pending: ByteBuffer?,
     /**
+     * **Upstream'e** yazılacak ilk baytlar — [pending]'den önce.
+     *
+     * Yalnız düz HTTP'de dolu (Adım 3b): absolute-form istek başlığı origin-form'a
+     * çevrilip buradan gidiyor, istemciden artan gövde baytları onun ardına diziliyor.
+     * SOCKS5 ve CONNECT'te boş, ikisi de kör röle.
+     *
+     * Taşma riski yok: başlık da [pending] de **aynı** el sıkışma tamponundan çıkıyor
+     * (en çok 8 KiB), yeniden yazma onu birkaç on bayt büyütüyor; röle tamponu 16 KiB.
+     */
+    upstreamPrefix: ByteArray,
+    /**
      * İstemciye yazılacak ilk baytlar: varsa el sıkışmadan kalan kontrol cevabı, ardından
      * `REP 0x00`. Röle tamponuna konuyor ki istemciye giden tek bir yazma yolu olsun —
      * ikinci bir kuyruk REP'in röle verisinden sonra yazılması gibi bir sıra hatasına
@@ -134,6 +145,7 @@ class ConnectionRelay(
         counters.relaying.incrementAndGet()
         counters.total.incrementAndGet()
         down.put(prefix)
+        if (upstreamPrefix.isNotEmpty()) up.put(upstreamPrefix)
         pending?.let { if (it.hasRemaining()) up.put(it) }
     }
 

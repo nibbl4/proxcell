@@ -45,6 +45,7 @@ class EngineState {
     this.errorMessage,
     this.proxyStatus = ProxyStatus.stopped,
     this.proxyPort,
+    this.proxyHttpPort,
     this.proxyErrorMessage,
     this.cellularReady = false,
     this.cellularInterface,
@@ -72,6 +73,7 @@ class EngineState {
     errorMessage: map['errorMessage'] as String?,
     proxyStatus: ProxyStatus.parse(map['proxyStatus']),
     proxyPort: map['proxyPort'] as int?,
+    proxyHttpPort: map['proxyHttpPort'] as int?,
     proxyErrorMessage: map['proxyErrorMessage'] as String?,
     cellularReady: (map['cellularReady'] as bool?) ?? false,
     cellularInterface: map['cellularInterface'] as String?,
@@ -112,6 +114,10 @@ class EngineState {
   /// Dinlenen port — `listening` değilken null. Hardcode edilmiyor: tavan ve port
   /// Kotlin tarafının kararı, ekran onu rapor ediyor.
   final int? proxyPort;
+
+  /// HTTP proxy portu. **null ise port açılamadı** (başka bir uygulama tutuyor olabilir)
+  /// ve proxy yalnız SOCKS5 ile çalışıyor — ekran bunu söylemek zorunda (§7).
+  final int? proxyHttpPort;
   final String? proxyErrorMessage;
 
   /// Hücresel ağ referansı geçerli mi (ARCHITECTURE.md §4.4).

@@ -417,15 +417,31 @@ class _ProxyCard extends StatelessWidget {
               ],
             ),
             const SizedBox(height: 12),
-            if (ready)
-              // Dizüstüne elle girilecek satır. Adres ve port ikisi de köprüden
-              // geliyor, hardcode değil.
+            if (ready) ...[
+              // Dizüstüne elle girilecek satırlar. Adres ve portlar köprüden geliyor,
+              // hardcode değil.
               _CopyRow(
                 label: 'SOCKS5 proxy',
                 value: '${state.ownerAddress}:${state.proxyPort}',
                 mono: true,
-              )
-            else
+              ),
+              const SizedBox(height: 8),
+              if (state.proxyHttpPort != null)
+                _CopyRow(
+                  label: 'HTTP proxy',
+                  value: '${state.ownerAddress}:${state.proxyHttpPort}',
+                  mono: true,
+                )
+              else
+                // Yarım çalışmayı gizlemiyoruz: SOCKS5 ayakta ama HTTP portu yok.
+                Text(
+                  'HTTP portu açılamadı — başka bir uygulama tutuyor olabilir. '
+                  'SOCKS5 çalışmaya devam ediyor.',
+                  style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                    color: scheme.error,
+                  ),
+                ),
+            ] else
               Text(
                 fault,
                 style: TextStyle(color: scheme.onErrorContainer),
@@ -435,7 +451,8 @@ class _ProxyCard extends StatelessWidget {
               ready
                   // §6: proxy ayarlanmadan internet gelmemesi doğru davranış.
                   // Yazılmazsa regresyon gibi okunur.
-                  ? 'Dizüstünde sistem SOCKS ayarına bu adresi gir. '
+                  ? 'macOS: sistem SOCKS ayarına ilk adresi gir. '
+                        'Windows ve Firefox: HTTP/HTTPS proxy alanlarına ikinci adresi. '
                         'Proxy ayarlanmadan internet gelmez.'
                   : 'Bu haldeyken dizüstü internete çıkamaz.',
               style: Theme.of(context).textTheme.bodySmall?.copyWith(

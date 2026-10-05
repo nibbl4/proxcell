@@ -82,13 +82,16 @@ class NotificationFactory(private val context: Context) {
             state[Channels.StateKey.CELLULAR_READY] == true
     }
 
-    /** Dizüstüne girilecek satır — adres ve port durumdan geliyor, hardcode değil. */
+    /** Dizüstüne girilecek satır — adres ve portlar durumdan geliyor, hardcode değil. */
     private fun readyLine(state: Map<String, Any?>?): String {
         val address = state?.get(Channels.StateKey.OWNER_ADDRESS) as? String
         val port = state?.get(Channels.StateKey.PROXY_PORT) as? Int
+        val httpPort = state?.get(Channels.StateKey.PROXY_HTTP_PORT) as? Int
         val ssid = state?.get(Channels.StateKey.SSID) as? String
         val socks = if (address != null && port != null) "SOCKS5 $address:$port" else "SOCKS5 hazır"
-        return if (ssid == null) socks else "$ssid · $socks"
+        // HTTP portu açılamadıysa satır hiç yazılmıyor; bildirim dar, ekran ayrıntıyı veriyor.
+        val http = if (address != null && httpPort != null) " · HTTP $address:$httpPort" else ""
+        return if (ssid == null) socks + http else "$ssid · $socks$http"
     }
 
     /**

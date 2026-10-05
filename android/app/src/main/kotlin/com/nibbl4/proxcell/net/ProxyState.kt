@@ -22,13 +22,25 @@ sealed interface ProxyState {
         )
     }
 
-    data class Listening(val address: String, val port: Int) : ProxyState {
+    /**
+     * @param httpPort null ise HTTP portu açılamadı (örn. başka bir uygulama tutuyor) ve
+     *   proxy yalnız SOCKS5 ile çalışıyor. Yarım çalışmayı gizlememek için ayrı bir alan:
+     *   §7, sessiz başarısızlığı bu uygulamanın baş düşmanı sayıyor.
+     */
+    data class Listening(
+        val address: String,
+        val socksPort: Int,
+        val httpPort: Int?,
+    ) : ProxyState {
         override fun toMap(): Map<String, Any?> = mapOf(
             Channels.StateKey.PROXY_STATUS to Channels.ProxyStatus.LISTENING,
-            Channels.StateKey.PROXY_PORT to port,
+            Channels.StateKey.PROXY_PORT to socksPort,
+            Channels.StateKey.PROXY_HTTP_PORT to httpPort,
         )
 
-        override fun toString() = "$address:$port dinleniyor"
+        override fun toString() =
+            "$address:$socksPort (SOCKS5)" + (httpPort?.let { " + $address:$it (HTTP)" } ?: "") +
+                " dinleniyor"
     }
 
     data class Failed(val reason: String) : ProxyState {
