@@ -16,10 +16,12 @@ kapandı:** uygulama arka plandayken, ekran kapalıyken ve görev son kullanıla
 silindikten sonra bile tünel hizmet veriyor; kullanıcının Wi-Fi Direct turunda Safari
 sorunsuz çalıştı. Ölçümler aşağıdaki "Aşama 4 / Adım 0 ölçümü" bölümünde.
 
-**Sıradaki: Aşama 3 / Adım 3 — HTTP proxy, ikinci portta (8080).** İki açık işin de cevabı:
-Windows (hiç denenmemiş ikinci hedef istemci) ve Firefox. Kullanıcı kararı: **düz `http://`
-siteleri de açılacak** — §10'un "somut ihtiyaç çıkarsa" kapısı kullanılıyor, gerekçe ve
-tasarım o bölümde.
+**05.10 akşamı — Aşama 3 / Adım 3 tamamlandı: HTTP proxy ikinci portta (8080).** CONNECT ve
+düz `http://` birlikte çalışıyor; Firefox, Windows'un kurulumu taklit edilerek açıldı.
+Aşama 3 artık **[3/4]** — geriye yalnız tampon havuzu ve tarayıcı penceresi kaldı.
+
+**Sıradaki:** Firefox'u gerçek koşulda kapatmak (kullanıcının ~5 dakikalık turu), sonra
+tarayıcı penceresi, sonra tampon havuzu. Ayrıntı aşağıdaki "Sıradaki oturum" bölümünde.
 
 **03.10 — gerçek kullanım iki engel gösterdi, sıra bu yüzden değişti.** İkisi de kod hatası
 değil: biri eksik aşama, biri eksik protokol. Gerekçe aşağıdaki "Sıradaki oturum" bölümünde.
@@ -31,83 +33,84 @@ değil: biri eksik aşama, biri eksik protokol. Gerekçe aşağıdaki "Sıradaki
 
 ---
 
-## Sıradaki oturum — öncelik sırası (03.10'da yeniden dizildi)
+## Sıradaki oturum — öncelik sırası (05.10 akşamı güncellendi)
 
 > **Önce bu dosyanın "Oturum öncesi kontrol listesi"ni koş.** Aşama 2'de kaybedilen
 > zamanın tamamı ortam kaynaklıydı, kod kaynaklı değil.
 
-### Sıra neden değişti
+### 05.10'da ne yapıldı
 
-§9 "sıradakine geçmeden önceki çalışmalı" diyor ve Aşama 3'ün başarı ölçütü (*normal
-gezinme akıcı, birden fazla sekme sorunsuz*) **henüz ölçülmedi**. Ölçülemiyor da: uygulama
-arka plana düşer düşmez proxy donuyor, yani ölçümün kendisi Aşama 4'ün asgari parçasına
-bağımlı. Bağımlılık ters yönde, sıra da ters çevrildi.
+Tek günde üç iş; üçü de cihazda ölçüldü ve commit'lendi.
 
-Bu, §9'un açıkça yasakladığı atlama **değil**: oradaki uyarı "Aşama 2 ile 3 arasını atlama"
-diyor, Aşama 3'ün kalan iki kalemi silinmiyor — HTTP CONNECT öne, tampon havuzu geriye
-alınıyor. Her oturumda tek aşama kuralı (§11) korunuyor.
+| İş | Sonuç |
+| --- | --- |
+| **Aşama 4 / Adım 0 — ön plan servisi** (`8113444`) | Motorun ömrü Activity'den `ProxyForegroundService`'e geçti. Arka planda, ekran kapalı (DOZE 140 sn) ve görev silindikten sonra 12/12 paralel 200. **Kullanıcı gerçek Wi-Fi Direct turunda doğruladı: uygulama kapalıyken Safari sorunsuz.** Saha belirtisi 1 kapandı |
+| **Firefox teşhisi** (`c35b83b`) | "Grupta DNS yok, Firefox yerel çözümlemede ölüyor" hipotezi **ölçümle çürüdü**: Firefox temiz profille proxy'den sorunsuz geziyor ve yalnız hostname gönderiyor |
+| **Aşama 3 / Adım 3 — HTTP proxy, 8080** (`e74c114`, `05de19b`) | CONNECT **ve** düz `http://` çalışıyor. Firefox, Windows'un sistem HTTP proxy kurulumu birebir taklit edilerek açıldı. Tavan turu Adım 1'in sayılarıyla birebir |
+
+Ölçümlerin tamamı aşağıdaki "Adım 3 ölçümü" ve "Aşama 4 / Adım 0 ölçümü" bölümlerinde.
+İki ciddi hata cihazda yakalandı ve düzeltildi: her durdurmada sahte `removeGroup
+başarısız: BUSY` satırı (koruma motora taşındı) ve **16 baytlık kontrol tamponunun ilk düz
+HTTP isteğinde bütün süreci öldürmesi** (boyut protokolden geliyor + §7 sertleştirmesi:
+tek bağlantının beklenmedik hatası artık yalnız o bağlantıyı kapatıyor).
 
 ### Sıra
 
-1. ~~**Aşama 4 / Adım 0 — asgari ön plan servisi.**~~ ✅ **05.10'da tamamlandı ve cihazda
-   doğrulandı** — ölçümler "Aşama 4" bölümünde. Aşağıdaki gerekçe kayıt olarak duruyor.
-   Saha belirtisi 1'in tek çözümü ve
-   **her şeyin önünde**: bu adım olmadan hiçbir ölçüm güvenilir değil (Aşama 2'de iki test
-   turu, Aşama 3'te bir tur arka plana düşme yüzünden geçersiz çıktı). Kapsam bilerek dar:
-   `service/ProxyForegroundService.kt` + `service/NotificationFactory.kt`,
-   `foregroundServiceType="connectedDevice"` (§7, Android 15+ zaman aşımlarının dışında),
-   manifestte eksik üç izin (`FOREGROUND_SERVICE`, `FOREGROUND_SERVICE_CONNECTED_DEVICE`,
-   `POST_NOTIFICATIONS`), motorun sahipliğinin Activity'den servise geçmesi.
-   **Bu adımda olmayanlar:** pil muafiyet akışı, ölüm tespiti, kendini izleme, pil ölçümü —
-   hepsi Aşama 4'ün kalanı (madde 6). Ucuz olmasının sebebi §8'in kuralı: `engine/` ve `net/`
-   `io.flutter`'dan hiçbir şey import etmiyor, yani taşıma işi.
-   **Başarı ölçütü:** uygulama ekranda değilken — hatta Flutter arayüzü kapalıyken — Safari
-   sayfa açmaya devam ediyor; bildirim kalıcı; `topResumedActivity` launcher'ken logcat
-   hâlâ `[cN]` satırı basıyor.
-2. ~~**Firefox teşhisi**~~ **— ilk tur yapıldı (05.10), hipotez çürüdü.** Firefox temiz bir
-   profille proxy'mizden sorunsuz geziyor ve **yalnız hostname gönderiyor** (uzak DNS
-   varsayılan). Ölçüm aşağıda. **Kalan tek adım, kullanıcının gerçek koşulunda:** Mac grupta
-   ve Firefox hiçbir sayfa açmazken telefonda logcat'e bakmak. Yeni bağlantı **gelmiyorsa**
-   Firefox proxy'yi hiç kullanmıyor demektir (macOS sistem ayarını devralmama) — ki mevcut
-   kanıt bunu işaret ediyor.
-3. **SIRADAKİ — Aşama 3 / Adım 3 — HTTP CONNECT, ikinci portta.** Gerekçesi **sadeleşti**:
-   03.10'da "Firefox'un ilacı ve Windows'un yolu" diye iki sebeple öne alınmıştı; Firefox
-   gerekçesi 05.10 ölçümüyle düştü (proxy zaten Firefox'a hizmet veriyor). **Windows gerekçesi
-   tek başına ayakta** (§6: Windows'un SOCKS desteği zayıf, NetShare de PAC yoluna gitmiş) ve
-   hâlâ birinci sırada: proje iki hedef istemciden birini hiç denemedi.
-   Yan fayda olarak Firefox'u da kurtarabilir — Firefox sistem **HTTP** proxy ayarını SOCKS'tan
-   daha sağlam devralıyor — ama bu artık ölçülmüş bir gerekçe değil, bir tahmin.
-   **DNS rölesi niçin yazılamaz:** ayrıcalıksız bir Android uygulaması UDP/53'e bind edemez
-   (`CAP_NET_BIND_SERVICE` yok, port < 1024) ve P2P grubunun DHCP'sine DNS seçeneği
-   yazdıramaz. Zaten gerek de yok: Firefox uzak DNS kullanıyor.
-4. **Tarayıcı penceresi — `scripts/browsetest.sh <parola> 180`.** §9'un Aşama 3 başarı
-   ölçütü; insan gezinmesi gerektiriyor, betik otomatik koşturulamaz. **Artık servis altında
-   koşulacak** (madde 1) ve Firefox + çoklu sekme de ölçüte dahil. Karşılaştırma tabanı
-   Adım 4'ün ölçümü: tepe `live` 51, 189 bağlantı, 15 MB, sıfır hata. Beklenen: hata yine
-   sıfır, tepe thread **91 yerine ~5**.
-5. **Aşama 3 / Adım 2 — tampon havuzu (`BufferPool.kt`).** Geriye alındı: **saha belirtisi
-   olmayan tek kalem.** Şu an tünel başına iki 16 KiB tampon (tavanda ~4 MB) ve röle fazına
-   girmeyen bağlantı 16 bayt tutuyor. Selector'dan sonra anlamlı, aciliyeti yok.
-6. **Aşama 4'ün kalanı.** Pil optimizasyonu muafiyeti + Samsung uygulama uyku akışı (kurulum
-   adımı olarak, opsiyonel ayar olarak değil), ölüm tespiti, periyodik sağlık kontrolü,
+1. **Firefox'u gerçek koşulda kapat — kullanıcının turu, ~5 dk, kod yok.** Elimizdeki
+   kanıt: Firefox proxy'den sorunsuz geziyor (ölçüldü) ama kullanıcının kurulumunda hiçbir
+   sayfa açmıyordu; kalan hipotez, `network.proxy.type=5` (varsayılan) ile macOS'un sistem
+   **SOCKS** ayarının devralınmaması. Artık HTTP portu var ve Firefox onu sağlam devralıyor.
+   **Yapılacak:** Mac gruba katılsın, macOS'ta *Web Proxy (HTTP)* ve *Secure Web Proxy
+   (HTTPS)* alanlarına `192.168.49.1:8080` (SOCKS alanı boş), Firefox'ta birkaç sayfa.
+   Açılıyorsa hipotez kanıtlanmış olur ve §6'nın istemci tablosuna "Firefox: HTTP proxy
+   ile çalışır, sistem SOCKS'ını devralmıyor" satırı yazılır. Açılmazsa tek gözlem yeter:
+   telefonda `adb logcat -s Proxcell:I` — yeni `[cN]` satırı var mı?
+2. **Tarayıcı penceresi — `scripts/browsetest.sh <parola> 180`.** §9'un Aşama 3 başarı
+   ölçütü (*normal gezinme akıcı, birden fazla sekme sorunsuz*) **hâlâ ölçülmedi**; insan
+   gezinmesi gerektiriyor. Artık ön plan servisi altında koşulacak. Karşılaştırma tabanı
+   Adım 4'ün ölçümü: tepe `live` 51, 189 bağlantı, 15 MB, sıfır hata — beklenen: hata yine
+   sıfır, tepe thread **91 yerine ~5**. **Betik güncellenmeli:** soket sayımını yalnız port
+   1080'den (`0438`) yapıyor, 8080 (`1F90`) sayılmıyor.
+3. **Aşama 3 / Adım 2 — tampon havuzu (`BufferPool.kt`).** Aşama 3'ün son kalemi,
+   tamamlanınca **[4/4]**. Şu an tünel başına iki 16 KiB tampon (tavanda ~4 MB); röle
+   fazına girmeyen bağlantı SOCKS5'te 16 bayt, HTTP'de 1 KiB tutuyor. Saha belirtisi
+   olmayan tek kalem, aciliyeti yok.
+4. **Aşama 4'ün kalanı (Adım 1-4).** Pil optimizasyonu muafiyeti + Samsung uygulama uyku
+   akışı (kurulum adımı olarak), ölüm tespiti, periyodik sağlık kontrolü,
    `IdleShutdownWatcher` + `BatteryPolicy`. **Başarı ölçütü ekran kapalı 2 saat**; §7'deki
-   pil yüzdeleri burada ölçülüp güncellenecek.
-7. **Aşama 5.** İstemci listesi, canlı hız, QR, pil uyarıları; `riverpod` + `freezed` model
+   pil yüzdeleri burada ölçülüp güncellenecek (hâlâ tahmin).
+5. **Aşama 5.** İstemci listesi, canlı hız, QR, pil uyarıları; `riverpod` + `freezed` model
    sayısı artınca.
+6. **Windows dizüstü — cihaz geldiğinde.** §10 soru 2 (elle ayar mı PAC mi) ancak orada
+   kapanır. Elle ayar yolu hazır: sistem HTTP/HTTPS proxy alanlarına `192.168.49.1:8080`.
+   PAC sunumu hâlâ kapsam dışı; Windows'un PAC'i SOCKS5'i zayıf desteklediği için HTTP
+   yolu zaten doğru cevap olabilir.
 
 ### Küçük borçlar (herhangi bir adıma iliştirilebilir)
 
-- ~~**Hostname dalında `REP 0x03` tercihi.**~~ ✅ Adım 0'da yazıldı: hücresel
-  `readyForMs() < 3000` ise DNS hatası `REP 0x03` oluyor. **Cihazda tetiklenmedi** —
-  pencere 1-3 sn ve deterministik değil; kod yolu okunarak doğrulandı, ölçülmedi.
-- ~~**Firefox hiçbir sayfa açmıyor.**~~ → artık borç değil, **yukarıdaki madde 2-3**.
-- ~~**`getState`i çağıran yok.**~~ ✅ 02.10'da kapandı: ekran 2 sn'lik timer'la çekiyor ve
-  veri sayacını besliyor (aşağıdaki "Aşama 5'ten öne çekilenler").
-- ~~**Ölü proxy düzeltmesi ölçülmedi.**~~ ✅ Adım 1'de cihazda üretildi ve doğrulandı
-  (`toybox nc` ile port kapma → `Failed` → Mac katılınca kurtarma). Ölçüm aşağıda.
-- **Ekran kapalıyken sayaç timer'ının durduğu ölçülmedi** (02.10). Kod yolu
-  `AppLifecycleState` ile yazıldı, cihazda tetiklenmedi — madde 1'in oturumunda bedavaya
-  gelir, servis zaten ekran kapalı senaryosunu kuruyor.
+- ~~**Hostname dalında `REP 0x03` tercihi.**~~ ✅ Adım 0'da yazıldı; cihazda tetiklenmedi
+  (pencere 1-3 sn ve deterministik değil), kod yolu okunarak doğrulandı.
+- ~~**Firefox hiçbir sayfa açmıyor.**~~ → proxy aklandı (05.10 ölçümü); kalan tek gözlem
+  yukarıdaki **madde 1**.
+- ~~**`getState`i çağıran yok.**~~ ✅ 02.10'da kapandı.
+- ~~**Ölü proxy düzeltmesi ölçülmedi.**~~ ✅ Adım 1'de cihazda üretildi ve doğrulandı.
+- ~~**`atypLabel` ölü alan.**~~ ✅ Adım 3a'da **silindi**: hiçbir yere yazılmıyordu ve
+  teşhisteki işini tünel log satırı (`[cN] host:port açıldı`) zaten yapıyor.
+- ~~**Ekran kapalıyken sayaç timer'ının durduğu ölçülmedi.**~~ ✅ Adım 0'da dolaylı olarak
+  ölçüldü: uygulama arka plandayken indirilen 50 MB diske yalnız servisin tick'i üzerinden
+  yazıldı, yani Dart timer'ı gerçekten durmuştu.
+- **`browsetest.sh` yalnız port 1080'i sayıyor.** 8080 (`1F90`) eklenmeli — yoksa Aşama
+  3'ün başarı ölçümü HTTP trafiğini görmez (madde 2).
+- **8080 bind edilemediğinde ne olduğu cihazda görülmedi.** Kod yolu yazıldı (SOCKS ayakta
+  kalıyor, ekran "HTTP portu açılamadı" diyor), ama portu tutan bir uygulamayla
+  tetiklenmedi.
+- **Veri sayacı bağlantı başına ~10 bayt protokol yükü sayıyor.** SOCKS cevabı röleye
+  prefix olarak veriliyor ve `downBytes`'a giriyor. 60 bağlantıda 600 bayt / 2.7 MB =
+  %0.02 — düzeltmeye değmez, bilinsin.
+- **Düz HTTP'de pipelining sınırı.** İstemci cevabı beklemeden aynı bağlantıda ikinci bir
+  istek gönderirse o istek ilk host'a gider; `Connection: close` yeniden kullanımı
+  caydırıyor ve tarayıcılar pipelining'i kapalı tutuyor. Önlemek cevap ayrıştırması ister
+  (§10'un sınırı).
 - **SSID'de ASCII dışı karakter reddi denenmedi** (02.10). Türkçe klavyeyle bir deneme.
 
 ### §10'un hâlâ cevaplanmamış sorusu
