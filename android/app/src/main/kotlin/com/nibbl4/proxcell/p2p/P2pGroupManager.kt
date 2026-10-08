@@ -1,9 +1,12 @@
 package com.nibbl4.proxcell.p2p
 
 import android.content.Context
+import android.net.wifi.WifiManager
 import android.net.wifi.p2p.WifiP2pConfig
 import android.net.wifi.p2p.WifiP2pManager
+import android.os.SystemClock
 import android.util.Log
+import com.nibbl4.proxcell.bridge.Channels
 
 /**
  * Otonom Wi-Fi Direct grubu kurar ve kaldırır (ARCHITECTURE.md §3).
@@ -36,6 +39,14 @@ class P2pGroupManager(
     private val manager: WifiP2pManager? =
         context.getSystemService(Context.WIFI_P2P_SERVICE) as? WifiP2pManager
 
+    /**
+     * Yalnız radyonun açık olup olmadığını okumak için (`ACCESS_WIFI_STATE`, manifestte).
+     *
+     * `setWifiEnabled` **çağrılmayacak**: Android 10'dan beri uygulamalar için no-op.
+     * Radyoyu kullanıcı açıyor, uygulama yalnız doğru ekrana götürüyor.
+     */
+    private val wifi: WifiManager? = context.getSystemService(WifiManager::class.java)
+
     private var channel: WifiP2pManager.Channel? = null
     private var receiver: P2pBroadcastReceiver? = null
 
@@ -52,6 +63,27 @@ class P2pGroupManager(
     /** Kullanıcı grubu istiyor mu. Broadcast'ler bunu görerek davranır. */
     private var wanted = false
 
+    /**
+     * `start()` en son ne zaman istendi (`SystemClock.elapsedRealtime`).
+     *
+     * Wi-Fi kapalıyken başlatma reddediliyor ama **istek hatırlanıyor**: radyo açılınca
+     * grup kendiliğinden kuruluyor. Pencere [RETRY_WINDOW_MS] ile sınırlı — sınır olmasa
+     * sabah reddedilen bir başlatma akşam Wi-Fi açılınca beklenmedik şekilde grup
+     * açardı. Kullanıcı kararı: otomatik yeniden deneme, ama sınırlı pencerede.
+     */
+    private var startRequestedAt = 0L
+
+    /**
+     * Wi-Fi'ın açılması bekleniyor mu — yeniden denemenin **tek** tetikleyici koşulu.
+     *
+     * Bayrak zorunlu, pencere kontrolü yetmiyor: `WIFI_P2P_STATE_CHANGED_ACTION` bazı
+     * sürümlerde alıcı kaydedildiği anda mevcut durumla (`enabled=true`) düşüyor. O olay
+     * doğrudan yeniden denemeyi tetiklerse [beginStart] kendi kaydının yayınıyla ikinci
+     * kez çalışır, yani **iki `createGroup`** çağrılır ve ikincisi BUSY alır — düzeltmeye
+     * çalıştığımız belirtinin kendisi. Bayrak yalnız [publishWifiOff]'ta kalkıyor.
+     */
+    private var awaitingWifi = false
+
     /** Grup hangi bandla kuruldu — ölçüm için (§7). */
     private var band = BAND_5GHZ
 
@@ -67,19 +99,53 @@ class P2pGroupManager(
     // ---------------------------------------------------------------- komutlar
 
     fun start() {
+        startRequestedAt = SystemClock.elapsedRealtime()
+        beginStart()
+    }
+
+    /**
+     * Başlatmanın gövdesi — [startRequestedAt]'e **dokunmuyor.**
+     *
+     * Ayrım otomatik yeniden deneme için: [maybeRetryAfterWifiOn] bunu çağırıyor ve
+     * özgün isteğin zaman damgası korunuyor. `start()`'ı yeniden çağırmak pencereyi her
+     * denemede baştan başlatırdı, yani "2 dakika" sınırı Wi-Fi her açılıp kapandığında
+     * uzayıp giderdi.
+     */
+    private fun beginStart() {
         if (manager == null) {
-            publish(P2pState.Failed("Cihaz Wi-Fi Direct desteklemiyor"))
+            publish(
+                P2pState.Failed(
+                    "Cihaz Wi-Fi Direct desteklemiyor",
+                    Channels.ErrorCode.UNSUPPORTED,
+                ),
+            )
             return
         }
         val channel = ensureChannel() ?: run {
-            publish(P2pState.Failed("P2P kanalı açılamadı"))
+            publish(P2pState.Failed("P2P kanalı açılamadı", Channels.ErrorCode.CHANNEL_LOST))
             return
         }
 
         wanted = true
+        awaitingWifi = false
         passphrase = settings.passphrase
-        publish(P2pState.Starting)
+
+        // Alıcı ön kontrolden **önce**: Wi-Fi'ın açılışını duyan şey o. Kapalı Wi-Fi
+        // yüzünden erken dönersek bile radyo açıldığında haber gelmeli.
         registerReceiver()
+
+        // Wi-Fi kapalıyken createGroup'a hiç girilmiyor.
+        //
+        // Eski davranış kullanıcıyı yanıltıyordu: çağrı BUSY ile düşüyor, 5 GHz→AUTO
+        // yedeği de düşüyor ve ekranda "Grup kurulamadı: BUSY" yazıyordu. Bu tuzak
+        // PROGRESS'in kontrol listesinde zaten yazılıydı ("belirti yanıltıcı… çözüm
+        // `svc wifi enable`") — yani bilinen bir sorun, kullanıcıya hiç gösterilmemişti.
+        if (wifi?.isWifiEnabled == false) {
+            publishWifiOff()
+            return
+        }
+
+        publish(P2pState.Starting)
 
         // Önceki oturumdan kalan grup varsa createGroup BUSY döner.
         clearStaleGroup(channel) { createGroup(channel, WifiP2pConfig.GROUP_OWNER_BAND_5GHZ) }
@@ -87,6 +153,10 @@ class P2pGroupManager(
 
     fun stop() {
         wanted = false
+        // Bekleyen başlatma iptal: kullanıcı Durdur'a bastıktan sonra Wi-Fi açılınca
+        // grup kendiliğinden kurulmamalı.
+        startRequestedAt = 0L
+        awaitingWifi = false
         val channel = channel
         if (channel == null) {
             publish(P2pState.Idle)
@@ -153,14 +223,78 @@ class P2pGroupManager(
                             Log.w(TAG, "5 GHz olmadı (${reasonName(reason)}), AUTO deneniyor")
                             createGroup(channel, WifiP2pConfig.GROUP_OWNER_BAND_AUTO)
                         } else {
-                            publish(P2pState.Failed("Grup kurulamadı: ${reasonName(reason)}"))
+                            publishCreateFailure(reason)
                         }
                     }
                 },
             )
         } catch (e: SecurityException) {
-            publish(P2pState.Failed(PERMISSION_MISSING))
+            publish(P2pState.Failed(PERMISSION_MISSING, Channels.ErrorCode.PERMISSION))
         }
+    }
+
+    /**
+     * `createGroup` iki bandda da düştü — **sebebi kullanıcının diliyle** söyle.
+     *
+     * Wi-Fi bu arada kapanmış olabilir (kullanıcı denemenin ortasında kapatabiliyor,
+     * ya da ön kontrol ile çağrı arasında kapanmış olabiliyor): o zaman doğru mesaj
+     * BUSY değil "Wi-Fi kapalı" ve otomatik yeniden deneme de devreye giriyor.
+     */
+    private fun publishCreateFailure(reason: Int) {
+        if (wifi?.isWifiEnabled == false) {
+            publishWifiOff()
+            return
+        }
+        val name = reasonName(reason)
+        if (reason == WifiP2pManager.BUSY) {
+            publish(
+                P2pState.Failed(
+                    "Wi-Fi meşgul ($name) — Wi-Fi'ı kapatıp açmak genelde çözüyor.",
+                    Channels.ErrorCode.BUSY,
+                ),
+            )
+        } else {
+            // Ham sebep cümlede duruyor: teşhisi atmadan okunur olmak gerekiyor.
+            publish(P2pState.Failed("Grup kurulamadı ($name)"))
+        }
+    }
+
+    /**
+     * Wi-Fi radyosu kapalı — tek mesaj, iki giriş noktası.
+     *
+     * Hem Başlat'tan önceki ön kontrol hem oturum ortasında Wi-Fi'ın kapanması buraya
+     * geliyor. İkincisi eskiden "Wi-Fi Direct kapalı" diyordu: doğru ama çözümsüz, ve
+     * kullanıcı açısından Wi-Fi'ın kendisiyle ilgisi kurulamıyordu.
+     */
+    private fun publishWifiOff() {
+        awaitingWifi = true
+        publish(
+            P2pState.Failed(
+                "Wi-Fi kapalı. Açınca erişim noktası kendiliğinden kurulacak.",
+                Channels.ErrorCode.WIFI_OFF,
+            ),
+        )
+    }
+
+    /**
+     * Wi-Fi (dolayısıyla P2P) açıldı — bekleyen başlatma varsa grup şimdi kurulur.
+     *
+     * Pencere dışındaysa hiçbir şey yapılmıyor: kullanıcı reddedilen başlatmayı unutmuş
+     * olabilir ve saatler sonra kendiliğinden açılan bir erişim noktası, bu projede en
+     * istenmeyen şey (§7 — farkında olunmayan açık tünel pil ve veri yakıyor).
+     */
+    private fun maybeRetryAfterWifiOn() {
+        if (!awaitingWifi) return
+        val requestedAt = startRequestedAt
+        if (!wanted || requestedAt == 0L) return
+        val waited = SystemClock.elapsedRealtime() - requestedAt
+        if (waited > RETRY_WINDOW_MS) {
+            Log.i(TAG, "Wi-Fi açıldı ama başlatma isteği eski (${waited / 1000} sn) — beklemede")
+            return
+        }
+        Log.i(TAG, "Wi-Fi açıldı — bekleyen başlatma sürdürülüyor")
+        // beginStart() bayrağı kendisi indiriyor: tek yeniden deneme, zincir değil.
+        beginStart()
     }
 
     /** Eski grubu kaldırıp [then]'i çağırır; grup yoksa doğrudan [then]. */
@@ -181,7 +315,7 @@ class P2pGroupManager(
                 )
             } ?: then()
         } catch (e: SecurityException) {
-            publish(P2pState.Failed(PERMISSION_MISSING))
+            publish(P2pState.Failed(PERMISSION_MISSING, Channels.ErrorCode.PERMISSION))
         }
     }
 
@@ -213,7 +347,7 @@ class P2pGroupManager(
                 }
             }
         } catch (e: SecurityException) {
-            publish(P2pState.Failed(PERMISSION_MISSING))
+            publish(P2pState.Failed(PERMISSION_MISSING, Channels.ErrorCode.PERMISSION))
         }
     }
 
@@ -224,7 +358,9 @@ class P2pGroupManager(
         channel = manager?.initialize(context, context.mainLooper) {
             Log.w(TAG, "P2P kanalı düştü")
             channel = null
-            if (wanted) publish(P2pState.Failed("P2P kanalı düştü"))
+            if (wanted) {
+                publish(P2pState.Failed("P2P kanalı düştü", Channels.ErrorCode.CHANNEL_LOST))
+            }
         }
         return channel
     }
@@ -234,7 +370,13 @@ class P2pGroupManager(
         val r = P2pBroadcastReceiver(
             onConnectionChanged = { if (wanted) refreshGroupInfo() },
             onP2pEnabledChanged = { enabled ->
-                if (!enabled && wanted) publish(P2pState.Failed("Wi-Fi Direct kapalı"))
+                // P2P kullanılabilirliği Wi-Fi radyosunu izliyor, yani radyonun açılıp
+                // kapanması bu yayından geliyor — ayrı bir WIFI_STATE_CHANGED alıcısı
+                // eklemeye gerek yok.
+                when {
+                    enabled -> maybeRetryAfterWifiOn()
+                    wanted -> publishWifiOff()
+                }
             },
         )
         // Yalnızca sistem yayınları dinleniyor; dışarıya açmaya gerek yok.
@@ -256,6 +398,9 @@ class P2pGroupManager(
         const val TAG = "Proxcell"
         const val BAND_5GHZ = "5GHz"
         const val PERMISSION_MISSING = "NEARBY_WIFI_DEVICES izni verilmedi"
+
+        /** Wi-Fi kapalıyken reddedilen başlatmanın hatırlanma süresi (kullanıcı kararı). */
+        const val RETRY_WINDOW_MS = 2 * 60 * 1000L
 
         fun bandLabel(operatingBand: Int): String =
             if (operatingBand == WifiP2pConfig.GROUP_OWNER_BAND_5GHZ) BAND_5GHZ else "auto"

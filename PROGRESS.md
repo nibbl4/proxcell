@@ -3,11 +3,12 @@
 > Bu dosya "neredeyiz" sorusunun tek cevabı. Mimari ve kararlar için `ARCHITECTURE.md`.
 > Her adım tamamlandığında güncellenir. Kural (ARCHITECTURE.md §11): her oturumda tek aşama.
 
-**Şu an:** **Aşama 1-3 tamam ve cihazda doğrulandı. Aşama 4 [1/5]:** Adım 0 (ön plan
-servisi) 05.10'da ölçüldü ve kullanıcı gerçek kullanımda doğruladı; **Adım 1 (muafiyet
-akışı) 08.10'da yazıldı ama cihazda doğrulanmadı** — gerekçe aşağıdaki "Adım 1" bölümünde,
-kullanıcı o oturumda telefonda değişiklik yapılmasını istemedi. Tek açık ölçüm kalemi
-Aşama 3'ün §9 başarı ölçütü (insan gezinmesi penceresi).
+**Şu an:** **Aşama 1-3 tamam ve cihazda doğrulandı. Aşama 4:** Adım 0 (ön plan servisi)
+05.10'da ölçüldü ve kullanıcı gerçek kullanımda doğruladı. **08.10'da iki iş yazıldı ama
+cihazda doğrulanmadı:** Adım 1 (muafiyet akışı) ve Adım 1b (silinemez bildirim + hata
+yollarının insanlaşması, kullanıcı isteğiyle araya girdi). O oturumda telefonda değişiklik
+yapılması istenmedi; ikisinin de doğrulama listeleri aşağıdaki kendi bölümlerinde. Tek açık
+ölçüm kalemi Aşama 3'ün §9 başarı ölçütü (insan gezinmesi penceresi).
 
 Geçmiş özeti: Aşama 3 / Adım 1 proxy'yi tek selector thread'ine aldı (**60 eşzamanlı
 tünelde tepe 5 thread**, eskiden 51 tünelde 91), `BlockingSocksServer` silindi,
@@ -32,8 +33,8 @@ tepe 8940k → 7848k). Ayrıntı "Adım 2 ölçümü"nde.
 
 **Saha belirtisi 2 (Firefox) kapandı** — kullanıcının gözlemi, aşağıdaki Firefox bölümü.
 
-**Sıradaki:** **Adım 1'in cihaz doğrulaması** (kod hazır, telefona kurulum bekliyor),
-sonra Adım 2 (ölüm tespiti). **Tek açık ölçüm:** §9'un Aşama 3 başarı ölçütü — insan
+**Sıradaki:** **Adım 1 + 1b'nin cihaz doğrulaması** (kod hazır, telefona kurulum
+bekliyor — tek kurulumla ikisi birden doğrulanıyor), sonra Adım 2 (ölüm tespiti). **Tek açık ölçüm:** §9'un Aşama 3 başarı ölçütü — insan
 gezinmesi penceresi. Betik hazır ve iki portu da görüyor, kullanıcının ~5 dakikası
 gerekiyor.
 
@@ -80,10 +81,11 @@ tek bağlantının beklenmedik hatası artık yalnız o bağlantıyı kapatıyor
    geri dönüşte üç proxy alanını da kapatıyor. Pencere metni Safari → Chrome → Firefox.
    Karşılaştırma tabanı Adım 4'ün ölçümü: tepe `live` 51, 189 bağlantı, 15 MB, sıfır hata
    — beklenen: hata yine sıfır, tepe thread **91 yerine ~5**.
-2. **Adım 1'in cihaz doğrulaması.** Kod 08.10'da yazıldı, derlendi ve izin yolu release
-   APK'da kontrol edildi; **akış telefonda hiç çalıştırılmadı** (o oturumda telefona
-   dokunulmaması istendi). Yedi maddelik doğrulama sırası "Adım 1" bölümünde, ilk komut
-   `adb install -r` — **kaldırmadan**, yoksa kalıcı sayaç sıfırlanır.
+2. **Adım 1 + 1b'nin cihaz doğrulaması.** Kod 08.10'da yazıldı, derlendi ve izin yolu
+   release APK'da kontrol edildi; **hiçbiri telefonda çalıştırılmadı** (o oturumda
+   telefona dokunulmaması istendi). İki doğrulama listesi kendi bölümlerinde ve **tek
+   kurulumla ikisi birden** yürüyor; ilk komut `adb install -r` — **kaldırmadan**, yoksa
+   kalıcı sayaç sıfırlanır.
 3. **Aşama 4'ün kalanı (Adım 2-4).** Ölüm tespiti, periyodik sağlık kontrolü,
    `IdleShutdownWatcher` + `BatteryPolicy`. **Başarı ölçütü ekran kapalı 2 saat**; §7'deki
    pil yüzdeleri burada ölçülüp güncellenecek (hâlâ tahmin). Adım 2'nin sağlık kontrolü
@@ -142,9 +144,11 @@ test edilmeli — bu, projenin iki hedef istemcisinden henüz hiç denenmemiş o
 2. **Hücresel veri gerçekten çalışıyor mu?** `dumpsys connectivity | grep "Active default"`
    ve `rmnet0` satırında **`VALIDATED`**. Ölü ise ölçüme girme, **telefonu yeniden başlat** —
    Adım 4a bu yüzden ölçüm alamadı, uçak modu turu durumu kötüleştirdi.
-3. **Wi-Fi radyosu açık mı?** `cmd wifi status`. Kapalıysa grup `BUSY` ile kurulamıyor ve
-   belirti yanıltıcı: ekranda "Grup kurulamadı: BUSY", logcat'te sessiz AUTO fallback.
-   Çözüm `svc wifi enable`.
+3. **Wi-Fi radyosu açık mı?** `cmd wifi status`. Kapalıysa grup `BUSY` ile kurulamıyor.
+   ~~Belirti yanıltıcı: ekranda "Grup kurulamadı: BUSY"~~ → **Adım 1b'de kapandı:** ekran
+   artık "Wi-Fi kapalı. Açınca erişim noktası kendiliğinden kurulacak." diyor, yanında
+   Wi-Fi panelini açan düğme var ve radyo açılınca başlatma kendiliğinden sürüyor
+   (2 dakikalık pencere). Ölçüm için komut yolu yine `svc wifi enable`.
 4. **Telefonda açık arama var mı?** Varsa testten önce bitir — Samsung'un `incallui`'si
    aralıklarla öne geçip uygulamayı arka plana atıyor (aşağıdaki tuzak 1).
 5. **Ekran zaman aşımını uzat:** `settings put system screen_off_timeout 1800000`.
@@ -1328,6 +1332,10 @@ değişti". Aşama ikiye ayrıldı: Adım 0 saha belirtisini kaldırıyor, kalan
 - [ ] **Adım 1 — muafiyet akışı.** ⏳ **Kod yazıldı (08.10), cihazda doğrulanmadı** —
       ayrıntı ve doğrulama komutları aşağıdaki "Adım 1" bölümünde. Pil optimizasyonu +
       Samsung uygulama uykusu, kurulum adımı olarak sunuluyor (§7 savunma katmanı 2).
+- [ ] **Adım 1b — iki sertleştirme (kullanıcı isteği, 08.10).** ⏳ **Kod yazıldı, cihazda
+      doğrulanmadı.** Bildirim durdurmadan silinemiyor; grup hatalarının mesajı insan
+      cümlesine ve çözüm düğmesine kavuştu. §9'un listesinde yoktu — araya girdi,
+      gerekçe aşağıdaki "Adım 1b" bölümünde. Adım 2'nin yerine geçmiyor.
 - [ ] **Adım 2 — ölüm tespiti + kendini izleme** (§7 savunma katmanları 3-4).
 - [ ] **Adım 3 — `IdleShutdownWatcher` + `BatteryPolicy`** (§7'nin en etkili kalemi:
       boşta otomatik kapanma).
@@ -1421,6 +1429,89 @@ Kullanıcı bu oturumda telefona kurulum/ayar değişikliği yapılmasını iste
 
 Adımın uzun vadeli etkisi (muafiyetli süreç gerçekten ölmüyor mu) **Adım 4'ün ölçümü** —
 bu adım onu iddia etmiyor.
+
+### Adım 1b — iki sertleştirme (08.10, kullanıcı isteği)
+
+Kullanıcı gerçek kullanımda iki belirti bildirdi. İkisi de kod hatası değil; ikisi de
+§7'nin aynı maddesine çarpıyor — *sessiz başarısızlık*.
+
+#### Belirti 1: bildirim durdurmadan silinebiliyordu
+
+**Kullanıcının gerekçesi:** *"durdurmadan silmek mümkün olmasın çünkü o zaman açık
+olduğunu unutabilirim."* Doğru teşhis: bildirim uygulama kapalıyken **tek teşhis
+yüzeyi**, silinince açık tünel farkında olmadan pil ve veri yakıyor.
+
+| Bulgu | Sonuç |
+| --- | --- |
+| Bildirim `setOngoing(true)` ile kuruluyordu, yani kod eksik değildi | Android 13'ten beri ön plan servisi bildirimleri atılabiliyor; `setOngoing` yalnız sıralamada sabitliyor. **Yasaklamak mümkün değil** |
+| Dakikalık servis tick'i bildirimi zaten yeniden çiziyordu | Yani geri gelme davranışı vardı, ama bir dakikaya kadar gecikiyordu — o pencerede kullanıcı tünelin kapandığını sanıyor |
+| Yapılan | `setDeleteIntent` → servis `ACTION_NOTIFICATION_DISMISSED` alıyor ve bildirimi **anında** geri koyuyor. Gecikme bir dakikadan sıfıra indi |
+| Yarış koruması | Geri koyma yalnız `foregrounded` iken; durdurduktan sonra geri gelen bir bildirim düzeltilen hatanın aynadaki hali olurdu |
+
+Kaldırmanın tek yolu bildirimdeki **Durdur**. ARCHITECTURE.md §6'ya platform sınırı olarak
+yazıldı.
+
+#### Belirti 2: Wi-Fi kapalıyken "Grup kurulamadı: BUSY"
+
+**Bu tuzak PROGRESS'te zaten yazılıydı** (oturum öncesi kontrol listesi, madde 3:
+*"belirti yanıltıcı… çözüm `svc wifi enable`"*). Yani *biz* biliyorduk, kullanıcı
+bilmiyordu — teşhis dokümanda kalmış, ekrana hiç çıkmamış. Düzeltmenin asıl içeriği bu.
+
+| Yapılan | Ayrıntı |
+| --- | --- |
+| **Ön kontrol** | `WifiManager.isWifiEnabled` kapalıysa `createGroup`'a hiç girilmiyor. Eski yol BUSY → 5 GHz düşer → AUTO düşer → ham `reasonName` idi |
+| **İnsan cümlesi + makine kodu** | `P2pState.Failed(reason, code)`; `Channels.ErrorCode` altı değer. Ekran düğmeyi **koddan** seçiyor, metinden değil: metin değişir, kod değişmez |
+| **Ham sebep atılmıyor** | "Wi-Fi meşgul (BUSY) — Wi-Fi'ı kapatıp açmak genelde çözüyor." Teşhis cümlenin içinde duruyor |
+| **Çözüm düğmesi** | `Settings.Panel.ACTION_WIFI` — kayan panel, kullanıcı uygulamadan çıkmıyor. `setWifiEnabled` **kullanılmadı**: Android 10'dan beri uygulamalar için no-op |
+| **Otomatik yeniden deneme** | Wi-Fi açılınca bekleyen başlatma sürüyor; pencere 2 dakika (kullanıcı kararı). Sınır olmasa sabah reddedilen başlatma akşam Wi-Fi açılınca grup açardı |
+| **Yan fayda** | Oturum ortasında Wi-Fi'ı kapatmak eskiden çözümsüz "Wi-Fi Direct kapalı" diyordu; artık aynı mesaj + düğme + otomatik dönüş |
+| **Hücresel uyarısı** | `_ProxyCard`'ın "Hücresel ağ yok" satırına "veri kapalı **olabilir**" ipucu + internet paneli düğmesi. Engellemiyor — grup kurulabiliyor |
+
+**Yeni sinyal gerekmedi.** `P2pBroadcastReceiver` zaten `WIFI_P2P_STATE_CHANGED_ACTION`
+dinliyor ve P2P kullanılabilirliği Wi-Fi radyosunu izliyor; yeni bir alıcı ya da
+`WIFI_STATE_CHANGED` filtresi eklenmedi.
+
+#### Yazılırken yakalanan tuzak: çift `createGroup`
+
+İlk tasarımda yeniden deneme doğrudan "P2P etkinleşti" yayınına bağlıydı.
+`WIFI_P2P_STATE_CHANGED_ACTION` bazı sürümlerde **alıcı kaydedildiği anda** mevcut
+durumla (`enabled=true`) düşüyor; bu haliyle `beginStart()` kendi kaydının yayınıyla
+ikinci kez çalışır, iki `createGroup` çağrılır ve ikincisi BUSY alırdı — düzeltilmek
+istenen belirtinin ta kendisi. Çözüm açık bir bekleme bayrağı (`awaitingWifi`): yalnız
+"Wi-Fi kapalı" yolunda kalkıyor, `beginStart()` girişinde iniyor. Pencere kontrolü tek
+başına yetmezdi.
+
+#### Ortaklaştırma
+
+Adım 1'in `launch()` + `Intent.label()` disiplini (`startActivity` çıplak çağrılmaz, her
+dalın yedeği var, log satırı kimlikli) `permission/SystemScreen.kt`'ye çıkarıldı; ikinci
+çağıran `SystemScreens` onu kullanıyor. Kural: **bu paketten çıplak `startActivity`
+çağrılmaz.**
+
+#### Doğrulanan
+
+| Kontrol | Sonuç |
+| --- | --- |
+| `flutter analyze` | Temiz |
+| `flutter build apk --debug` / `--release` | İkisi de derlendi |
+| Yeni kod gerçekten derlendi mi | `P2pGroupManager.class` içinde `awaitingWifi`, `beginStart`, `maybeRetryAfterWifiOn`, `publishCreateFailure`; dex'te `action.NOTIFICATION_DISMISSED`, `panel.action.WIFI`, `panel.action.INTERNET_CONNECTIVITY`, `wifiOff` |
+| **Yeni izin eklenmedi** | Release APK izinleri Adım 1'le birebir aynı: panelin izni yok, `ACCESS_WIFI_STATE` zaten vardı. §4.5 bozulmadı |
+
+#### Doğrulanmayan — telefon oturumunun işi
+
+Telefona kurulum/ayar değişikliği yapılmadı (kullanıcının isteği: cihaz salt okunur
+teşhis kaynağı, uyum sağlayan taraf uygulama). Sıra:
+
+1. `adb install -r build/app/outputs/flutter-apk/app-debug.apk` — **kaldırmadan**
+2. **Bildirim:** Başlat → kaydır → anında geri gelmeli, logcat `bildirim kaydırıldı —
+   geri kondu`. "Tümünü temizle" ile de aynı. Sonra **Durdur** → gitmeli ve **geri
+   gelmemeli**
+3. **Wi-Fi yolu:** Wi-Fi kapalı → Başlat → "Wi-Fi kapalı…" + düğme, **BUSY yazmamalı**;
+   düğme → panel; Wi-Fi'ı aç → grup kendiliğinden kurulmalı
+4. **Pencere sınırı:** 2 dakikadan fazla bekleyip aç → grup **kurulmamalı**
+5. **Oturum ortası:** grup ayakta, Wi-Fi'ı kapat → aynı mesaja düşmeli
+6. **Hücresel:** veri kapalı → Başlat → grup kurulur, ~5 sn sonra ipucu + düğme
+7. **Regresyon:** `scripts/usbtest.sh` — ağ katmanına tek satır girmedi
 
 ### Adım 0 ölçümü — ön plan servisi (05.10, test device)
 

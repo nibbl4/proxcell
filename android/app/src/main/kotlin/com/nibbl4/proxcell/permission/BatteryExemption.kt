@@ -1,7 +1,6 @@
 package com.nibbl4.proxcell.permission
 
 import android.app.Activity
-import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
@@ -21,11 +20,8 @@ import com.nibbl4.proxcell.bridge.SetupGateway
  * **İki adım, iki ayrı güven seviyesi** (ayrıntı [SetupGateway] yorumunda):
  * muafiyet okunabiliyor, Samsung uyku listesi okunamıyor.
  *
- * **`startActivity` hiçbir dalda çıplak çağrılmıyor.** Buradaki Intent'lerin hepsi
- * başarısız olabilir — OEM muafiyet diyaloğunu kaldırmış olabilir, Samsung ekranı başka
- * bir cihazda hiç olmayabilir, çözülen bir hedef `exported=false` yüzünden açılmayabilir.
- * Yakalanmayan bir `ActivityNotFoundException` kurulum ekranında çökme demek olurdu; o
- * yüzden tek giriş noktası [launch] ve her dalın bir yedeği var.
+ * **`startActivity` hiçbir dalda çıplak çağrılmıyor** ([launchSystemScreen], gerekçesi
+ * orada) ve her dalın bir yedeği var.
  *
  * Prefs dosyası [NearbyWifiPermission] ile aynı (`proxcell.permissions`): ikisi de
  * "kurulumun neresindeyiz" bilgisini tutuyor, iki dosyaya bölmek teşhiste iki yere
@@ -101,27 +97,8 @@ class BatteryExemption(private val activity: Activity) : SetupGateway {
             data = Uri.fromParts("package", activity.packageName, null)
         }
 
-    /** Tek `startActivity` noktası: her hata burada yutuluyor ve `false` olarak dönüyor. */
-    private fun launch(intent: Intent): Boolean = try {
-        activity.startActivity(intent)
-        true
-    } catch (e: ActivityNotFoundException) {
-        Log.w(TAG, "ekran yok: ${intent.label()} (${e.message})")
-        false
-    } catch (e: SecurityException) {
-        // Çözülen hedef exported=false olabiliyor: resolveActivity görüyor, açılmıyor.
-        Log.w(TAG, "ekran açılamadı: ${intent.label()} (${e.message})")
-        false
-    }
-
-    /**
-     * Log satırının kimliği.
-     *
-     * `component` yazmak yetmiyordu: hedefler artık action + `setPackage` ile kuruluyor,
-     * yani `component` **null**. Bu projede logcat tek teşhis kaynağı (§7); "ekran
-     * açılamadı: null" satırı bir sonraki oturumu hiçbir yere götürmez.
-     */
-    private fun Intent.label(): String = action ?: component?.flattenToShortString() ?: "?"
+    /** Ortak yol — [launchSystemScreen], `SystemScreen.kt`. */
+    private fun launch(intent: Intent): Boolean = activity.launchSystemScreen(intent)
 
     companion object {
         private const val TAG = "Proxcell"

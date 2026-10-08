@@ -21,6 +21,39 @@ enum EngineStatus {
   };
 }
 
+/// Kotlin tarafındaki `Channels.ErrorCode` karşılığı.
+///
+/// **Niçin kod var, mesaj yetmiyor.** Ekran her hataya bir *çözüm düğmesi* koyuyor ve
+/// hangi düğme olduğunu bilmek zorunda. Mesaj metnini ayrıştırmak kırılgan olurdu:
+/// metin kullanıcıya göre değişir, kod değişmez.
+enum EngineErrorCode {
+  /// Wi-Fi radyosu kapalı. Açılınca başlatma kendiliğinden sürüyor (2 dk pencere).
+  wifiOff,
+
+  /// `createGroup` BUSY döndü ama Wi-Fi açık. Çözüm: radyoyu kapat-aç.
+  busy,
+
+  /// `NEARBY_WIFI_DEVICES` yok (§4.5). Çözüm: uygulama ayarları.
+  permission,
+
+  /// Cihaz Wi-Fi Direct desteklemiyor. **Çözümü yok** — düğme de konmuyor.
+  unsupported,
+
+  /// P2P kanalı düştü. Çözüm: yeniden Başlat.
+  channelLost,
+
+  unknown;
+
+  static EngineErrorCode parse(Object? raw) => switch (raw) {
+    'wifiOff' => EngineErrorCode.wifiOff,
+    'busy' => EngineErrorCode.busy,
+    'permission' => EngineErrorCode.permission,
+    'unsupported' => EngineErrorCode.unsupported,
+    'channelLost' => EngineErrorCode.channelLost,
+    _ => EngineErrorCode.unknown,
+  };
+}
+
 /// Kotlin tarafındaki `Channels.ProxyStatus` karşılığı — `ProxyState` alt tipleri.
 enum ProxyStatus {
   stopped,
@@ -43,6 +76,7 @@ class EngineState {
     this.connectedDeviceCount = 0,
     this.band,
     this.errorMessage,
+    this.errorCode = EngineErrorCode.unknown,
     this.proxyStatus = ProxyStatus.stopped,
     this.proxyPort,
     this.proxyHttpPort,
@@ -71,6 +105,7 @@ class EngineState {
     connectedDeviceCount: (map['connectedDeviceCount'] as int?) ?? 0,
     band: map['band'] as String?,
     errorMessage: map['errorMessage'] as String?,
+    errorCode: EngineErrorCode.parse(map['errorCode']),
     proxyStatus: ProxyStatus.parse(map['proxyStatus']),
     proxyPort: map['proxyPort'] as int?,
     proxyHttpPort: map['proxyHttpPort'] as int?,
@@ -106,6 +141,9 @@ class EngineState {
   final String? band;
 
   final String? errorMessage;
+
+  /// [errorMessage]'ın makine okunur eşi — ekranın çözüm düğmesi buna bakıyor.
+  final EngineErrorCode errorCode;
 
   // --- proxy katmanı (Aşama 2 / Adım 6) ---
 
@@ -170,7 +208,8 @@ class EngineState {
   @override
   String toString() =>
       'EngineState(${status.name}, ssid: $ssid, owner: $ownerAddress, '
-      'devices: $connectedDeviceCount, band: $band, error: $errorMessage, '
+      'devices: $connectedDeviceCount, band: $band, '
+      'error: $errorMessage (${errorCode.name}), '
       'proxy: ${proxyStatus.name}:$proxyPort, cellular: $cellularReady '
       '($cellularInterface))';
 }

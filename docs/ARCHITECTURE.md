@@ -240,6 +240,15 @@ Sadece macOS ve Windows dizüstü hedefleniyor.
 | VPN istemcileri | Proxy üzerinden çalışmaz |
 | Bazı Electron uygulamaları | Proxy ayarını yok sayabiliyor |
 
+### Platform sınırı: bildirim kaydırılarak atılabiliyor
+
+Android 13'ten beri ön plan servisi bildirimleri kullanıcı tarafından atılabiliyor ve
+`setOngoing(true)` bunu engellemiyor. Bu bildirim uygulama kapalıyken **tek teşhis
+yüzeyi** (§7): silinince tünelin açık olduğu unutuluyor, pil ve veri sessizce akıyor.
+
+Atılmayı yasaklamak mümkün değil. Uygulama bildirimin `deleteIntent`'ini dinliyor ve
+kaydırıldığı an yeniden basıyor; kaldırmanın tek yolu bildirimdeki **Durdur** eylemi.
+
 ### Sözleşme riski
 
 Bu kullanım büyük olasılıkla abonelik sözleşmesini ihlal ediyor. Tespit edilirse hız

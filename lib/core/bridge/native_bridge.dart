@@ -138,6 +138,16 @@ class NativeBridge {
   Future<void> markSetupSeen() =>
       _control.invokeMethod<void>('markSetupSeen');
 
+  // --- hata kartlarının çözüm düğmeleri (Adım 1b) ---
+  //
+  // Radyoyu uygulama açamıyor (`setWifiEnabled` Android 10'dan beri no-op); tek
+  // yapılabilecek doğru ekrana götürmek. Panel kayan bir yüzey, uygulamadan çıkılmıyor.
+
+  Future<void> openWifiPanel() => _control.invokeMethod<void>('openWifiPanel');
+
+  Future<void> openInternetPanel() =>
+      _control.invokeMethod<void>('openInternetPanel');
+
   /// Akış başlamadan önceki tek seferlik durum sorgusu.
   Future<EngineState> currentState() async {
     final map = await _control.invokeMethod<Map<Object?, Object?>>('getState');

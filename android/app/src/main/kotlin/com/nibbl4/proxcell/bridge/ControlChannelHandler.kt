@@ -14,6 +14,7 @@ class ControlChannelHandler(
     private val controller: GroupController,
     private val permissions: PermissionGateway,
     private val setup: SetupGateway,
+    private val screens: SystemScreenGateway,
 ) : MethodChannel.MethodCallHandler {
 
     override fun onMethodCall(call: MethodCall, result: MethodChannel.Result) {
@@ -84,6 +85,18 @@ class ControlChannelHandler(
 
             Channels.Method.MARK_SETUP_SEEN -> {
                 setup.markSetupSeen()
+                result.success(null)
+            }
+
+            // --- hata kartlarının çözüm düğmeleri ---
+
+            Channels.Method.OPEN_WIFI_PANEL -> {
+                screens.openWifiPanel()
+                result.success(null)
+            }
+
+            Channels.Method.OPEN_INTERNET_PANEL -> {
+                screens.openInternetPanel()
                 result.success(null)
             }
 

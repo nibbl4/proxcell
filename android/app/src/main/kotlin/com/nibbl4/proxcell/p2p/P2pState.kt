@@ -49,11 +49,21 @@ sealed interface P2pState {
         )
     }
 
-    data class Failed(val reason: String) : P2pState {
+    /**
+     * @param reason kullanıcıya gösterilecek **insan cümlesi**. Ham sebep (`BUSY` gibi)
+     *   cümlenin içinde parantezle duruyor: teşhisi atmadan okunur olmak gerekiyor.
+     * @param code ekranın çözüm düğmesi seçmesi için [Channels.ErrorCode]. Metni
+     *   ayrıştırmak kırılgan olurdu.
+     */
+    data class Failed(
+        val reason: String,
+        val code: String = Channels.ErrorCode.UNKNOWN,
+    ) : P2pState {
         override fun toMap(): Map<String, Any?> = mapOf(
             Channels.StateKey.STATUS to Channels.Status.FAILED,
             Channels.StateKey.DEVICE_COUNT to 0,
             Channels.StateKey.ERROR to reason,
+            Channels.StateKey.ERROR_CODE to code,
         )
     }
 }

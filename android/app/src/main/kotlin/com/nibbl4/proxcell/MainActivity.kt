@@ -8,6 +8,7 @@ import com.nibbl4.proxcell.engine.EngineHolder
 import com.nibbl4.proxcell.engine.StateListener
 import com.nibbl4.proxcell.permission.BatteryExemption
 import com.nibbl4.proxcell.permission.NearbyWifiPermission
+import com.nibbl4.proxcell.permission.SystemScreens
 import com.nibbl4.proxcell.service.ProxyServiceClient
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
@@ -44,6 +45,9 @@ class MainActivity : FlutterActivity() {
     /** §7 savunma katmanı 2'nin sistem ekranları — izinler gibi Activity'ye bağlı. */
     private val setup by lazy { BatteryExemption(this) }
 
+    /** Hata kartlarının çözüm düğmeleri (Wi-Fi / internet paneli). */
+    private val screens by lazy { SystemScreens(this) }
+
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
 
@@ -58,7 +62,9 @@ class MainActivity : FlutterActivity() {
         EngineHolder.relay.add(stateListener)
 
         MethodChannel(messenger, Channels.CONTROL)
-            .setMethodCallHandler(ControlChannelHandler(controller, permissions, setup))
+            .setMethodCallHandler(
+                ControlChannelHandler(controller, permissions, setup, screens),
+            )
 
         EventChannel(messenger, Channels.STATE)
             .setStreamHandler(streamer)

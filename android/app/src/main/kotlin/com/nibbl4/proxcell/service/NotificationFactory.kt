@@ -68,7 +68,13 @@ class NotificationFactory(private val context: Context) {
             .addAction(stopAction())
             // Kullanıcı kaydırarak atamasın: servis ayakta olduğu sürece bildirim de
             // ayakta kalmalı, yoksa "çalışıyor mu" sorusunun cevabı kaybolur.
+            //
+            // **Tek başına yetmiyor.** Android 13'ten beri ön plan servisi bildirimleri
+            // kaydırılarak atılabiliyor; `setOngoing` artık atılmayı engellemiyor, yalnız
+            // bildirimi sıralamada sabitliyor. Yasaklamak mümkün değil — altındaki
+            // [dismissed] bu yüzden var: atıldığı an geri konuyor.
             .setOngoing(true)
+            .setDeleteIntent(dismissed())
             // Zaman damgası bir olay bildirimi izlenimi veriyor; bu bir gösterge.
             .setShowWhen(false)
             .build()
@@ -105,8 +111,10 @@ class NotificationFactory(private val context: Context) {
         return when (state[Channels.StateKey.STATUS]) {
             Channels.Status.IDLE -> "Grup kapalı."
             Channels.Status.STARTING -> "Grup kuruluyor…"
+            // Mesaj Adım 1b'den beri **tam bir insan cümlesi** ("Wi-Fi kapalı. Açınca…"),
+            // ham `reasonName` değil: önüne "Grup kurulamadı:" eklemek fazlalık olurdu.
             Channels.Status.FAILED ->
-                "Grup kurulamadı: ${state[Channels.StateKey.ERROR] ?: "bilinmeyen hata"}"
+                state[Channels.StateKey.ERROR] as? String ?: "Grup kurulamadı."
             else -> proxyFault(state)
         }
     }
@@ -128,6 +136,25 @@ class NotificationFactory(private val context: Context) {
 
         else -> "Grup ayakta değil."
     }
+
+    /**
+     * Kullanıcı bildirimi kaydırdığında (ve "Tümünü temizle"de) servise haber verir.
+     *
+     * **Niçin gerekiyor.** Bildirim, uygulama kapalıyken tek teşhis yüzeyi (§7). Silinince
+     * tünelin açık olduğu unutuluyor ve pil ile veri sessizce akmaya devam ediyor —
+     * kullanıcının bildirdiği belirti tam olarak bu. Servis bu Intent'i alınca bildirimi
+     * anında geri koyuyor, yani **durdurmadan silmek mümkün olmuyor**; kaldırmanın tek
+     * yolu "Durdur" eylemi.
+     *
+     * Dakikalık servis tick'i de bildirimi yeniden çiziyordu, yani geri gelme davranışı
+     * zaten vardı; bu Intent gecikmeyi bir dakikadan sıfıra indiriyor.
+     */
+    private fun dismissed(): PendingIntent = PendingIntent.getService(
+        context,
+        REQUEST_DISMISS,
+        ProxyForegroundService.dismissIntent(context),
+        PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+    )
 
     /** Gövdeye dokunma: uygulamayı öne getiriyor. */
     private fun openApp(): PendingIntent = PendingIntent.getActivity(
@@ -183,5 +210,6 @@ class NotificationFactory(private val context: Context) {
         private const val CHANNEL_ID = "proxcell.service"
         private const val REQUEST_OPEN = 1
         private const val REQUEST_STOP = 2
+        private const val REQUEST_DISMISS = 3
     }
 }

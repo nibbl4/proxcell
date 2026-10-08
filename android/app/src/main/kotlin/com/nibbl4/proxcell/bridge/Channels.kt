@@ -52,6 +52,11 @@ object Channels {
         const val MARK_SLEEP_STEP_DONE = "markSleepStepDone"
 
         const val MARK_SETUP_SEEN = "markSetupSeen"
+
+        // --- hata kartlarının çözüm düğmeleri (Adım 1b) ---
+
+        const val OPEN_WIFI_PANEL = "openWifiPanel"
+        const val OPEN_INTERNET_PANEL = "openInternetPanel"
     }
 
     /**
@@ -71,6 +76,15 @@ object Channels {
         const val DEVICE_COUNT = "connectedDeviceCount"
         const val BAND = "band"
         const val ERROR = "errorMessage"
+
+        /**
+         * Hatanın makine okunur kimliği — [ErrorCode] değerlerinden biri.
+         *
+         * [ERROR] insan cümlesi, bu ise ekranın **çözüm düğmesi koyabilmesi** için.
+         * Mesaj metnini ayrıştırmak kırılgan olurdu: metin kullanıcıya göre değişir,
+         * kod değişmez.
+         */
+        const val ERROR_CODE = "errorCode"
 
         const val PROXY_STATUS = "proxyStatus"
         const val PROXY_PORT = "proxyPort"
@@ -116,6 +130,33 @@ object Channels {
         const val STARTING = "starting"
         const val ACTIVE = "active"
         const val FAILED = "failed"
+    }
+
+    /**
+     * [StateKey.ERROR_CODE] değerleri.
+     *
+     * Her kodun ekranda bir **çözümü** var (ya da bilinçli olarak yok): bir hata kodu
+     * eklemek, kullanıcıya ne yapacağını söylemeyi de üstlenmek demek. §7 uygulamanın
+     * işini "sessiz başarısızlığı önlemek" diye tanımlıyor; ham `reasonName` basmak
+     * (eski davranış) teşhis değil, yanıltma.
+     */
+    object ErrorCode {
+        /** Wi-Fi radyosu kapalı. Grup kurulamaz; açılınca otomatik yeniden denenir. */
+        const val WIFI_OFF = "wifiOff"
+
+        /** `createGroup` BUSY döndü ama Wi-Fi açık. Çözüm: radyoyu kapat-aç. */
+        const val BUSY = "busy"
+
+        /** `NEARBY_WIFI_DEVICES` yok (§4.5). Çözüm: uygulama ayarları. */
+        const val PERMISSION = "permission"
+
+        /** Cihaz Wi-Fi Direct desteklemiyor. Çözüm **yok** — düğme de konmuyor. */
+        const val UNSUPPORTED = "unsupported"
+
+        /** P2P kanalı düştü. Çözüm: yeniden Başlat. */
+        const val CHANNEL_LOST = "channelLost"
+
+        const val UNKNOWN = "unknown"
     }
 
     /** [StateKey.PROXY_STATUS] değerleri — `ProxyState` alt tiplerinin karşılığı. */

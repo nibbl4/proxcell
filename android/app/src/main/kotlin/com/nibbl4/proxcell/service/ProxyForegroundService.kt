@@ -86,6 +86,7 @@ class ProxyForegroundService : Service() {
         when (intent?.action) {
             ACTION_START -> startEngine()
             ACTION_STOP -> stopEngine()
+            ACTION_NOTIFICATION_DISMISSED -> restoreNotification()
             else -> {
                 // START_NOT_STICKY olduğu için buraya normalde gelinmiyor. Gelirse hiçbir
                 // şey varsayma: eylemi bilinmeyen bir başlatma, grubu kurma gerekçesi değil.
@@ -124,6 +125,25 @@ class ProxyForegroundService : Service() {
         stopForeground(STOP_FOREGROUND_REMOVE)
         stopSelf()
         Log.i(TAG, "ön plan servisi durdu")
+    }
+
+    /**
+     * Kullanıcı bildirimi kaydırdı — anında geri konuyor.
+     *
+     * Android 13'ten beri ön plan servisi bildirimi atılabiliyor ve `setOngoing` bunu
+     * engellemiyor; atılmasını **yasaklamak mümkün değil**, yapılabilecek olan atıldığı an
+     * yeniden basmak. Gerekçe §7: bildirim uygulama kapalıyken tek teşhis yüzeyi, silinince
+     * tünelin açık olduğu unutuluyor ve pil ile veri sessizce akıyor.
+     *
+     * **`foregrounded` koşulu şart.** `stopForeground(STOP_FOREGROUND_REMOVE)` ile
+     * programatik kaldırma `deleteIntent`'i tetiklemiyor, ama durdurma ile kaydırmanın
+     * yarıştığı bir anda gelen olay bildirimi diriltmemeli: durdurduktan sonra geri gelen
+     * bir bildirim, düzeltilen hatanın aynadaki hali olurdu.
+     */
+    private fun restoreNotification() {
+        if (!foregrounded) return
+        Log.i(TAG, "bildirim kaydırıldı — geri kondu (durdurmanın tek yolu Durdur)")
+        refreshNotification(EngineHolder.relay.last)
     }
 
     private fun goForeground() {
@@ -175,6 +195,8 @@ class ProxyForegroundService : Service() {
         private const val TAG = "Proxcell"
         private const val ACTION_START = "com.nibbl4.proxcell.action.START"
         private const val ACTION_STOP = "com.nibbl4.proxcell.action.STOP"
+        private const val ACTION_NOTIFICATION_DISMISSED =
+            "com.nibbl4.proxcell.action.NOTIFICATION_DISMISSED"
 
         /** Bildirimin ve kalıcı sayacın tazelenme aralığı. */
         private const val TICK_MS = 60_000L
@@ -185,5 +207,10 @@ class ProxyForegroundService : Service() {
         /** Bildirimdeki "Durdur" eyleminin ve köprünün durdurma yolunun hedefi. */
         fun stopIntent(context: Context): Intent =
             Intent(context, ProxyForegroundService::class.java).setAction(ACTION_STOP)
+
+        /** Bildirimin `deleteIntent`'i — kaydırma olayının geldiği yer. */
+        fun dismissIntent(context: Context): Intent =
+            Intent(context, ProxyForegroundService::class.java)
+                .setAction(ACTION_NOTIFICATION_DISMISSED)
     }
 }

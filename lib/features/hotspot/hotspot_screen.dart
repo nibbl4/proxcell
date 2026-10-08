@@ -43,6 +43,14 @@ class _HotspotScreenState extends State<HotspotScreen>
   /// açılışta ve her öne dönüşte bir kez okunuyor.
   SetupStatus _setup = SetupStatus.unknown;
 
+  /// Grup ne zamandan beri aktif — **yalnız hücresel ipucunun bekleme penceresi için.**
+  ///
+  /// `CellularBinder.start()` bir `requestNetwork` dosyalıyor ve hücresel ağ saniyeler
+  /// sonra gelebiliyor. O pencerede `cellularReady` zaten `false`, yani "hücresel veri
+  /// kapalı olabilir" ipucunu hemen göstermek yanlış alarm olurdu. Kartın mevcut metni
+  /// değişmiyor; gecikmeli olan yalnız ipucu ve çözüm düğmesi.
+  DateTime? _activeSince;
+
   @override
   void initState() {
     super.initState();
@@ -83,10 +91,28 @@ class _HotspotScreenState extends State<HotspotScreen>
   Future<void> _pollUsage() async {
     try {
       final state = await _bridge.currentState();
-      if (mounted) setState(() => _usage = state);
+      if (!mounted) return;
+      setState(() {
+        _usage = state;
+        // Pencere burada tutuluyor, `build` içinde değil: `build`'de zaman okumak
+        // çizime yan etki sokmak olurdu. Nabız zaten 2 saniyede bir yeniden çiziyor,
+        // yani ayrı bir timer'a gerek yok (§7, "seyrek arayüz güncellemesi").
+        if (state.isActive) {
+          _activeSince ??= DateTime.now();
+        } else {
+          _activeSince = null;
+        }
+      });
     } on PlatformException {
       // Motor henüz bağlanmadıysa sessiz geç: bir sonraki tik tekrar deneyecek.
     }
+  }
+
+  /// Hücresel ipucunu göstermek için yeterince beklendi mi (bkz. [_activeSince]).
+  bool get _cellularSettled {
+    final since = _activeSince;
+    return since != null &&
+        DateTime.now().difference(since) > const Duration(seconds: 5);
   }
 
   Future<void> _loadSetup() async {
@@ -221,11 +247,15 @@ class _HotspotScreenState extends State<HotspotScreen>
                             _SettingsRow(onEdit: () => _openSettings(false)),
                           if (state.isActive) ...[
                             const SizedBox(height: 12),
-                            _ProxyCard(state: state),
+                            _ProxyCard(
+                              state: state,
+                              onOpenInternetPanel: _bridge.openInternetPanel,
+                              cellularSettled: _cellularSettled,
+                            ),
                           ],
                           if (state.status == EngineStatus.failed) ...[
                             const SizedBox(height: 12),
-                            _ErrorCard(message: state.errorMessage),
+                            _ErrorCard(state: state, bridge: _bridge),
                           ],
                           const SizedBox(height: 12),
                           _UsageCard(usage: usage, onReset: _resetUsage),
@@ -390,25 +420,66 @@ class _CopyRow extends StatelessWidget {
   }
 }
 
+/// Grup kurulamadı — **ve mümkünse çözümü.**
+///
+/// Eskiden yalnız mesajı basıyordu, mesaj da ham `reasonName`'di: Wi-Fi kapalıyken
+/// ekranda "Grup kurulamadı: BUSY" yazıyordu. Teşhis değil yanıltma — üstelik bu tuzak
+/// PROGRESS'in kontrol listesinde zaten yazılıydı, yani *biz* biliyorduk, kullanıcı
+/// bilmiyordu. Artık cümle insan dilinde ve yanında onu çözen düğme duruyor.
+///
+/// Düğme `errorCode`'dan seçiliyor, mesaj metninden değil: metin değişir, kod değişmez.
 class _ErrorCard extends StatelessWidget {
-  const _ErrorCard({this.message});
+  const _ErrorCard({required this.state, required this.bridge});
 
-  final String? message;
+  final EngineState state;
+  final NativeBridge bridge;
 
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
+    final remedy = _remedy;
     return Card(
       color: scheme.errorContainer,
       child: Padding(
         padding: const EdgeInsets.all(16),
-        child: Text(
-          message ?? 'Bilinmeyen hata',
-          style: TextStyle(color: scheme.onErrorContainer),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              state.errorMessage ?? 'Bilinmeyen hata',
+              style: TextStyle(color: scheme.onErrorContainer),
+            ),
+            if (remedy != null) ...[
+              const SizedBox(height: 12),
+              OutlinedButton(
+                onPressed: remedy.onPressed,
+                child: Text(remedy.label),
+              ),
+            ],
+          ],
         ),
       ),
     );
   }
+
+  /// Hangi hatanın hangi ekranı açtığı. `unsupported` ve `channelLost` bilerek
+  /// düğmesiz: birincisinin çözümü yok, ikincisinin çözümü zaten dipteki Başlat.
+  _Remedy? get _remedy => switch (state.errorCode) {
+    EngineErrorCode.wifiOff => _Remedy("Wi-Fi'ı aç", bridge.openWifiPanel),
+    EngineErrorCode.busy => _Remedy('Wi-Fi ayarlarını aç', bridge.openWifiPanel),
+    EngineErrorCode.permission => _Remedy('Ayarları aç', bridge.openAppSettings),
+    EngineErrorCode.unsupported ||
+    EngineErrorCode.channelLost ||
+    EngineErrorCode.unknown => null,
+  };
+}
+
+/// Bir hatanın çözüm düğmesi.
+class _Remedy {
+  const _Remedy(this.label, this.onPressed);
+
+  final String label;
+  final VoidCallback onPressed;
 }
 
 /// Muafiyet alınmadığı sürece duran hatırlatma — ve oraya götüren yol.
@@ -464,9 +535,19 @@ class _SetupCard extends StatelessWidget {
 /// hücresel referans geçerli. Biri düştüyse kart hangisi olduğunu söylüyor — "çalışmıyor"
 /// demek teşhis değil.
 class _ProxyCard extends StatelessWidget {
-  const _ProxyCard({required this.state});
+  const _ProxyCard({
+    required this.state,
+    required this.onOpenInternetPanel,
+    required this.cellularSettled,
+  });
 
   final EngineState state;
+
+  final VoidCallback onOpenInternetPanel;
+
+  /// Hücresel ipucunu göstermek için grup yeterince uzun süre ayakta mı
+  /// (`_HotspotScreenState._activeSince`).
+  final bool cellularSettled;
 
   @override
   Widget build(BuildContext context) {
@@ -522,11 +603,31 @@ class _ProxyCard extends StatelessWidget {
                     color: scheme.error,
                   ),
                 ),
-            ] else
+            ] else ...[
               Text(
                 fault,
                 style: TextStyle(color: scheme.onErrorContainer),
               ),
+              // Hücresel yoksa tek olası sebep veri anahtarı değil (sinyal de olabilir)
+              // ve uygulama ikisini ek izin almadan güvenilir ayıramıyor — cümle bu
+              // yüzden "olabilir" diyor. Doğrulanamayan şeyi doğrulanmış gibi yazmamak
+              // Adım 1'in Samsung uyku adımındaki disiplinin aynısı.
+              if (_cellularFault && cellularSettled) ...[
+                const SizedBox(height: 8),
+                Text(
+                  'Hücresel veri kapalı olabilir — panelde veri anahtarını ve '
+                  'sinyali görebilirsin.',
+                  style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                    color: scheme.onErrorContainer,
+                  ),
+                ),
+                const SizedBox(height: 8),
+                OutlinedButton(
+                  onPressed: onOpenInternetPanel,
+                  child: const Text('İnternet ayarlarını aç'),
+                ),
+              ],
+            ],
             const SizedBox(height: 12),
             Text(
               ready
@@ -545,6 +646,11 @@ class _ProxyCard extends StatelessWidget {
       ),
     );
   }
+
+  /// Düşen koşul hücresel mi — ipucu ve düğme yalnız o zaman çıkıyor. Sıra [_fault]
+  /// ile aynı: dinleyici açık değilse hücreselin durumu zaten önemsiz.
+  bool get _cellularFault =>
+      state.proxyStatus == ProxyStatus.listening && !state.cellularReady;
 
   /// Üç koşuldan **hangisi** düştü. Sıra teşhis sırası: dinleyici yoksa hücresel
   /// referansın durumu zaten önemsiz.
