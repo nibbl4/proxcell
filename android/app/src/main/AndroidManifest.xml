@@ -26,6 +26,15 @@
          NEARBY_WIFI_DEVICES'ta bloklamaya devam ediyor. -->
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>
 
+    <!-- Aşama 4 / Adım 1: pil optimizasyonu muafiyeti diyaloğu
+         (ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS) bu izin olmadan açılmıyor.
+
+         ARCHITECTURE.md §8'in tablosunda yoktu, oraya eklendi: §7 savunma katmanı 2 muafiyeti
+         "opsiyonel ayar değil, kurulum adımı" diye yazıyor ve izinsiz yol kullanıcıyı
+         sistem listesinde uygulamayı aratmaya bırakıyor. Play politikası bu izne hassas;
+         uygulama sideload dağıtıldığı için bağlayıcı değil (PROGRESS, sapma tablosu). -->
+    <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS"/>
+
     <!-- Wi-Fi Direct olmayan cihazda uygulamanın anlamı yok -->
     <uses-feature android:name="android.hardware.wifi.direct" android:required="true"/>
 
@@ -80,6 +89,10 @@
 
          In particular, this is used by the Flutter engine in io.flutter.plugin.text.ProcessTextPlugin. -->
     <queries>
+        <!-- Aşama 4 / Adım 1: Samsung'un bakım ekranı (Device Care) `resolveActivity` ile
+             yoklanıyor. Android 11+ paket görünürlüğü olmadan bileşen cihazda dururken
+             `null` dönüyor ve kurulum ekranı "bu cihazda yok" diye yanlış bilgi veriyordu. -->
+        <package android:name="com.samsung.android.lool"/>
         <intent>
             <action android:name="android.intent.action.PROCESS_TEXT"/>
             <data android:mimeType="text/plain"/>

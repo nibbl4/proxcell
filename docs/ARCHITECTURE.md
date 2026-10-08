@@ -400,6 +400,7 @@ Kotlin tarafında ek bağımlılık yok: `java.nio` ve `kotlinx-coroutines-andro
 | `FOREGROUND_SERVICE` | Servis temeli |
 | `FOREGROUND_SERVICE_CONNECTED_DEVICE` | Servis tipi izni |
 | `POST_NOTIFICATIONS` | Kalıcı bildirim |
+| `REQUEST_IGNORE_BATTERY_OPTIMIZATIONS` | §7 savunma katmanı 2'nin muafiyet diyaloğu (Aşama 4 / Adım 1'de eklendi) |
 
 Servis bildirimi: `android:foregroundServiceType="connectedDevice"`.
 

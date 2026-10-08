@@ -35,6 +35,23 @@ object Channels {
         const val PERMISSION_STATUS = "permissionStatus"
         const val REQUEST_PERMISSION = "requestPermission"
         const val OPEN_APP_SETTINGS = "openAppSettings"
+
+        // --- kurulum adımları (§7 savunma katmanı 2) ---
+        //
+        // Durum burada **çekiliyor**, [STATE] akışına girmiyor: muafiyet olay güdümlü
+        // değil, yalnız kurulum ekranı ve hotspot kartı soruyor. Anahtarları
+        // `SetupGateway.Key` tutuyor.
+
+        const val SETUP_STATUS = "setupStatus"
+        const val OPEN_BATTERY_EXEMPTION = "openBatteryExemption"
+
+        /** Samsung'un bakım ekranı; cevabı "o ekran mı açıldı, yedeği mi". */
+        const val OPEN_APP_SLEEP_SETTINGS = "openAppSleepSettings"
+
+        /** Doğrulanamayan adımın tek kaydı — kullanıcının onayı. */
+        const val MARK_SLEEP_STEP_DONE = "markSleepStepDone"
+
+        const val MARK_SETUP_SEEN = "markSetupSeen"
     }
 
     /**

@@ -13,6 +13,7 @@ import io.flutter.plugin.common.MethodChannel
 class ControlChannelHandler(
     private val controller: GroupController,
     private val permissions: PermissionGateway,
+    private val setup: SetupGateway,
 ) : MethodChannel.MethodCallHandler {
 
     override fun onMethodCall(call: MethodCall, result: MethodChannel.Result) {
@@ -57,6 +58,32 @@ class ControlChannelHandler(
 
             Channels.Method.OPEN_APP_SETTINGS -> {
                 permissions.openAppSettings()
+                result.success(null)
+            }
+
+            // --- kurulum adımları (§7 savunma katmanı 2) ---
+
+            Channels.Method.SETUP_STATUS -> result.success(setup.status())
+
+            // Sistem ekranı açılıyor ve hemen dönülüyor: sonucu beklemek diye bir şey yok,
+            // kullanıcı geri geldiğinde ekran `setupStatus`'u yeniden okuyor.
+            Channels.Method.OPEN_BATTERY_EXEMPTION -> {
+                setup.openBatteryExemption()
+                result.success(null)
+            }
+
+            // Cevap "Samsung'un kendi ekranı mı açıldı": ekran kullanıcıya hangi ekranda
+            // olduğunu söylemek zorunda, yoksa yanlış ekran açıldı sanılıyor.
+            Channels.Method.OPEN_APP_SLEEP_SETTINGS ->
+                result.success(setup.openAppSleepSettings())
+
+            Channels.Method.MARK_SLEEP_STEP_DONE -> {
+                setup.markSleepStepDone(call.argument<Boolean>("done") ?: true)
+                result.success(setup.status())
+            }
+
+            Channels.Method.MARK_SETUP_SEEN -> {
+                setup.markSetupSeen()
                 result.success(null)
             }
 

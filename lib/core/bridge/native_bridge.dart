@@ -2,6 +2,7 @@ import 'package:flutter/services.dart';
 
 import '../models/engine_state.dart';
 import '../models/group_settings.dart';
+import '../models/setup_status.dart';
 
 /// Kotlin tarafındaki `PermissionGateway.Status` karşılığı.
 enum PermissionStatus {
@@ -102,6 +103,40 @@ class NativeBridge {
 
   Future<void> openAppSettings() =>
       _control.invokeMethod<void>('openAppSettings');
+
+  // --- kurulum adımları (§7 savunma katmanı 2) ---
+  //
+  // Durum akıştan değil **buradan** okunuyor: muafiyet olay güdümlü bir şey değil, ve
+  // kullanıcı sistem ekranından döndüğünde ekran kendisi soruyor.
+
+  Future<SetupStatus> setupStatus() async {
+    final map = await _control.invokeMethod<Map<Object?, Object?>>('setupStatus');
+    return map == null ? SetupStatus.unknown : SetupStatus.fromMap(map);
+  }
+
+  /// Muafiyet diyaloğunu açar. Hemen döner — sonuç, kullanıcı geri geldiğinde
+  /// [setupStatus] ile okunur.
+  Future<void> openBatteryExemption() =>
+      _control.invokeMethod<void>('openBatteryExemption');
+
+  /// Samsung'un bakım ekranını açar.
+  ///
+  /// `false` dönerse o ekran bu cihazda yok ve uygulama detay ayarlarına düşüldü —
+  /// çağıran bunu kullanıcıya söylemek zorunda, yoksa yanlış ekran açıldı sanılıyor.
+  Future<bool> openAppSleepSettings() async =>
+      await _control.invokeMethod<bool>('openAppSleepSettings') ?? false;
+
+  /// Doğrulanamayan adımın tek kaydı (bkz. [SetupStatus.sleepStepDone]).
+  Future<SetupStatus> markSleepStepDone(bool done) async {
+    final map = await _control.invokeMethod<Map<Object?, Object?>>(
+      'markSleepStepDone',
+      {'done': done},
+    );
+    return map == null ? SetupStatus.unknown : SetupStatus.fromMap(map);
+  }
+
+  Future<void> markSetupSeen() =>
+      _control.invokeMethod<void>('markSetupSeen');
 
   /// Akış başlamadan önceki tek seferlik durum sorgusu.
   Future<EngineState> currentState() async {

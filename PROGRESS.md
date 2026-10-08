@@ -3,10 +3,15 @@
 > Bu dosya "neredeyiz" sorusunun tek cevabı. Mimari ve kararlar için `ARCHITECTURE.md`.
 > Her adım tamamlandığında güncellenir. Kural (ARCHITECTURE.md §11): her oturumda tek aşama.
 
-**Şu an:** **Aşama 3 / Adım 1 tamamlandı ve cihazda doğrulandı (01.10 gece).** Proxy tek
-selector thread'inde: **60 eşzamanlı tünelde tepe 5 thread** (eskiden 51 tünelde 91).
-`BlockingSocksServer` silindi, `NioProxyServer` geldi; tavan, boşta süpürücüsü, REP eşlemesi
-ve T1 regresyonsuz geçti. Adım 4 (belirli adrese bind) **ölçümle kapandı**. 02.10'da kullanıcı
+**Şu an:** **Aşama 1-3 tamam ve cihazda doğrulandı. Aşama 4 [1/5]:** Adım 0 (ön plan
+servisi) 05.10'da ölçüldü ve kullanıcı gerçek kullanımda doğruladı; **Adım 1 (muafiyet
+akışı) 08.10'da yazıldı ama cihazda doğrulanmadı** — gerekçe aşağıdaki "Adım 1" bölümünde,
+kullanıcı o oturumda telefonda değişiklik yapılmasını istemedi. Tek açık ölçüm kalemi
+Aşama 3'ün §9 başarı ölçütü (insan gezinmesi penceresi).
+
+Geçmiş özeti: Aşama 3 / Adım 1 proxy'yi tek selector thread'ine aldı (**60 eşzamanlı
+tünelde tepe 5 thread**, eskiden 51 tünelde 91), `BlockingSocksServer` silindi,
+`NioProxyServer` geldi. Adım 4 (belirli adrese bind) **ölçümle kapandı**. 02.10'da kullanıcı
 isteğiyle ağ adı/parola düzenleme ve veri sayacı öne çekildi (aşağıda "Aşama 5'ten öne
 çekilenler").
 
@@ -27,9 +32,10 @@ tepe 8940k → 7848k). Ayrıntı "Adım 2 ölçümü"nde.
 
 **Saha belirtisi 2 (Firefox) kapandı** — kullanıcının gözlemi, aşağıdaki Firefox bölümü.
 
-**Sıradaki:** Aşama 4 / Adım 1 (muafiyet akışı). **Tek açık ölçüm:** §9'un Aşama 3 başarı
-ölçütü — insan gezinmesi penceresi. Betik hazır ve iki portu da görüyor, kullanıcının
-~5 dakikası gerekiyor.
+**Sıradaki:** **Adım 1'in cihaz doğrulaması** (kod hazır, telefona kurulum bekliyor),
+sonra Adım 2 (ölüm tespiti). **Tek açık ölçüm:** §9'un Aşama 3 başarı ölçütü — insan
+gezinmesi penceresi. Betik hazır ve iki portu da görüyor, kullanıcının ~5 dakikası
+gerekiyor.
 
 **03.10 — gerçek kullanım iki engel gösterdi, sıra bu yüzden değişti.** İkisi de kod hatası
 değil: biri eksik aşama, biri eksik protokol. Gerekçe aşağıdaki "Sıradaki oturum" bölümünde.
@@ -74,13 +80,18 @@ tek bağlantının beklenmedik hatası artık yalnız o bağlantıyı kapatıyor
    geri dönüşte üç proxy alanını da kapatıyor. Pencere metni Safari → Chrome → Firefox.
    Karşılaştırma tabanı Adım 4'ün ölçümü: tepe `live` 51, 189 bağlantı, 15 MB, sıfır hata
    — beklenen: hata yine sıfır, tepe thread **91 yerine ~5**.
-2. **Aşama 4'ün kalanı (Adım 1-4).** Pil optimizasyonu muafiyeti + Samsung uygulama uyku
-   akışı (kurulum adımı olarak), ölüm tespiti, periyodik sağlık kontrolü,
+2. **Adım 1'in cihaz doğrulaması.** Kod 08.10'da yazıldı, derlendi ve izin yolu release
+   APK'da kontrol edildi; **akış telefonda hiç çalıştırılmadı** (o oturumda telefona
+   dokunulmaması istendi). Yedi maddelik doğrulama sırası "Adım 1" bölümünde, ilk komut
+   `adb install -r` — **kaldırmadan**, yoksa kalıcı sayaç sıfırlanır.
+3. **Aşama 4'ün kalanı (Adım 2-4).** Ölüm tespiti, periyodik sağlık kontrolü,
    `IdleShutdownWatcher` + `BatteryPolicy`. **Başarı ölçütü ekran kapalı 2 saat**; §7'deki
-   pil yüzdeleri burada ölçülüp güncellenecek (hâlâ tahmin).
-3. **Aşama 5.** İstemci listesi, canlı hız, QR, pil uyarıları; `riverpod` + `freezed` model
+   pil yüzdeleri burada ölçülüp güncellenecek (hâlâ tahmin). Adım 2'nin sağlık kontrolü
+   `BatteryExemption.isExempt(context)`'i hazır bulacak — Activity istemiyor, bu yüzden
+   `companion`'a kondu.
+4. **Aşama 5.** İstemci listesi, canlı hız, QR, pil uyarıları; `riverpod` + `freezed` model
    sayısı artınca.
-4. **Windows dizüstü — cihaz geldiğinde.** §10 soru 2 (elle ayar mı PAC mi) ancak orada
+5. **Windows dizüstü — cihaz geldiğinde.** §10 soru 2 (elle ayar mı PAC mi) ancak orada
    kapanır. Elle ayar yolu artık **macOS'ta üç tarayıcıda da doğrulandı**: sistem
    HTTP/HTTPS alanlarına `192.168.49.1:8080`. PAC sunumu hâlâ kapsam dışı.
 
@@ -1314,13 +1325,102 @@ değişti". Aşama ikiye ayrıldı: Adım 0 saha belirtisini kaldırıyor, kalan
       `service/NotificationFactory.kt`, `connectedDevice` tipi, manifestte eksik üç izin,
       motorun sahipliği Activity'den servise. Pil/ölüm/sağlık **yok**.
       Başarı ölçütü: uygulama ekranda değilken Safari sayfa açmaya devam ediyor.
-- [ ] **Adım 1 — muafiyet akışı.** Pil optimizasyonu + Samsung uygulama uykusu, kurulum
-      adımı olarak sunulur (§7 savunma katmanı 2).
+- [ ] **Adım 1 — muafiyet akışı.** ⏳ **Kod yazıldı (08.10), cihazda doğrulanmadı** —
+      ayrıntı ve doğrulama komutları aşağıdaki "Adım 1" bölümünde. Pil optimizasyonu +
+      Samsung uygulama uykusu, kurulum adımı olarak sunuluyor (§7 savunma katmanı 2).
 - [ ] **Adım 2 — ölüm tespiti + kendini izleme** (§7 savunma katmanları 3-4).
 - [ ] **Adım 3 — `IdleShutdownWatcher` + `BatteryPolicy`** (§7'nin en etkili kalemi:
       boşta otomatik kapanma).
 - [ ] **Adım 4 — ekran kapalı 2 saat + pil ölçümü.** §7'deki tahminler burada gerçek
       ölçümle değiştirilecek.
+
+### Adım 1 — yazılan kod ve neden cihazda doğrulanmadı (08.10)
+
+Adım 0 motoru yaşatıyor ama §7'nin dört Samsung katmanından yalnız **Doze**'u
+savuşturuyor (`connectedDevice` tipi muaf). Kalan iki katman — "uygulamayı uyut" ve
+"adaptif pil" — kodla aşılamıyor: ikisi de kullanıcının bir sistem ekranında işaretleme
+yapmasını istiyor. Bu adımın tek işi o ekranlara **güvenilir biçimde** götürmek.
+
+#### İki adım, iki ayrı güven seviyesi
+
+Bu ayrım koda ve ekrana birlikte girdi; gizlenmesi §7'nin sessiz başarısızlığı olurdu.
+
+| Adım | Okunabilir mi | Nasıl |
+| --- | --- | --- |
+| Pil optimizasyonu muafiyeti | **Evet** | `PowerManager.isIgnoringBatteryOptimizations` — gerçek durum |
+| Samsung "uygulamayı uyut" | **Hayır** | Public API yok. Kullanıcının "yaptım" onayı `SharedPreferences`'ta; ekran bu adımın doğrulanamadığını **yazıyor** ve tikini farklı çiziyor |
+
+#### Yazılan kod
+
+| Dosya | İş |
+| --- | --- |
+| `bridge/SetupGateway.kt` (yeni) | Port — `PermissionGateway`'in ikizi; `ControlChannelHandler` Android API'si görmüyor |
+| `permission/BatteryExemption.kt` (yeni) | Muafiyeti okuyor, üç sistem ekranını açıyor. `startActivity` hiçbir dalda çıplak değil |
+| `bridge/Channels.kt` + `ControlChannelHandler.kt` + `MainActivity.kt` | Beş komut, mevcut izin dallarının kalıbında |
+| `AndroidManifest.xml` | `REQUEST_IGNORE_BATTERY_OPTIMIZATIONS` + Samsung paketi için `<queries>` |
+| `core/models/setup_status.dart` (yeni) | Elle model (`freezed` yok, §8 sapması aynen) |
+| `features/setup/setup_steps_screen.dart` (yeni) | Kurulum ekranı + `SetupGate` |
+| `main.dart`, `hotspot_screen.dart` | Kapı zinciri ve muafiyet alınmadıkça duran kart |
+
+#### Sunum kararı: kapı değil, atlanabilir ekran + kalıcı kart
+
+`PermissionGate`'in **bloklaması doğru** — `NEARBY_WIFI_DEVICES` olmadan grup hiç
+kurulamıyor. Muafiyet öyle değil: proxy muafiyetsiz de çalışıyor, yalnız öldürülmeye açık
+kalıyor. Üstelik ikinci adım okunamıyor, yani bloklayan bir kapı "yaptım" onayına güvenmek
+zorunda kalır ve kullanıcı hiçbir şey yapmadan geçebilir — **kapı olmayan bir kapı**.
+Onun yerine: ekran ilk açılışta bir kez öne çıkıyor (`setupSeen`), atlanabiliyor, ve
+muafiyet alınmadıkça hotspot ekranındaki kart durup oraya geri götürüyor.
+
+#### Cihazdan öğrenilen ve kodu değiştiren şey
+
+Telefonda **hiçbir değişiklik yapılmadı** (kullanıcının isteği); yalnız salt okunur
+`dumpsys package com.samsung.android.lool` dökümü okundu. İlk taslak Samsung ekranını
+`ComponentName` ile açıyordu; döküm daha iyisini gösterdi:
+
+| Bulgu | Sonuç |
+| --- | --- |
+| Ekranların **kendi action'ları** var ve `category.DEFAULT` ile ilan edilmiş | Intent `ComponentName` yerine action tabanlı; dışarıdan açılmak üzere tasarlanmışlar |
+| `...sm.ACTION_START_APP_POWER_MANAGEMENT_SETTING` → `AppPowerManagementActivity` | Kullanıcının işaretleme yapacağı **tam ekran** ("Arka planda kullanım sınırları"), yedek olarak `...ACTION_BATTERY` (Pil ana sayfası) |
+| Bileşen adı sürümle değişmiş (`sm.ui.battery` → `sm.battery.ui`) | Sabit bileşen adına güvenmek, bir sonraki One UI'da **sessizce yedeğe düşmek** olurdu; action sabit kalıyor |
+
+Kod `resolveActivity` ile yokluyor, çözülen adayları **tek tek deniyor** (çözülmek
+açılmayı garanti etmiyor — `exported=false` olabilir), hiçbiri açılmazsa uygulama detay
+ayarlarına düşüyor ve köprüye `false` dönüyor; ekran o zaman hangi ekranda olduğunu
+söylüyor.
+
+#### Doğrulanan
+
+| Kontrol | Sonuç |
+| --- | --- |
+| `flutter analyze` | Temiz |
+| `flutter build apk --debug` / `--release` | İkisi de derlendi |
+| Yeni action'lar gerçekten derlendi mi | APK dex'inde `ACTION_START_APP_POWER_MANAGEMENT_SETTING` + `BatteryExemption` var |
+| §4.5'in tek izin yolu bozuldu mu | **Bozulmadı.** Release APK'da izinler §8'in tablosu + yeni `REQUEST_IGNORE_BATTERY_OPTIMIZATIONS`; `ACCESS_FINE_LOCATION`/`COARSE` **yok**, tek `LOCATION` eşleşmesi `NEARBY_WIFI_DEVICES`'ın `neverForLocation` bayrağı |
+| Samsung ekranı bu cihazda var mı | İki action da test device'da çözülüyor (salt okunur döküm) |
+
+#### Doğrulanmayan — sonraki telefon oturumunun işi
+
+Kullanıcı bu oturumda telefona kurulum/ayar değişikliği yapılmasını istemedi, o yüzden
+**akışın hiçbir adımı cihazda çalıştırılmadı.** Doğrulama sırası:
+
+1. `adb install -r build/app/outputs/flutter-apk/app-debug.apk` — **`-r`, kaldırma yok:**
+   temiz kurulum kalıcı veri sayacını sıfırlar (Adım 0'ın notu)
+2. Taban: `adb shell dumpsys deviceidle whitelist | grep -i proxcell` → **şu an listede
+   yok** (08.10'da okundu)
+3. İlk açılışta kurulum ekranı geliyor mu; "İzin ver" → diyalog → whitelist'te görünüyor
+   mu, kart düşüyor mu
+4. **Reddetme yolu:** diyalogda reddet → whitelist'te yok, kart duruyor (sessiz
+   başarısızlık yok)
+5. "Ayarları aç" → `dumpsys activity activities | grep topResumedActivity` Device Care'in
+   `AppPowerManagementActivity`'sini göstermeli; "yaptım" işareti
+   `run-as com.nibbl4.proxcell cat shared_prefs/proxcell.permissions.xml`'de
+6. Motor regresyonu: `scripts/usbtest.sh` — bu adım ağ katmanına tek satır girmedi,
+   HTTP 200 / HTTPS 200 / 12 paralel beklenir
+7. **Resolve edilemeyen dal** test device'da tetiklenemez (iki ekran da var); kod yolu okunarak
+   doğrulandı
+
+Adımın uzun vadeli etkisi (muafiyetli süreç gerçekten ölmüyor mu) **Adım 4'ün ölçümü** —
+bu adım onu iddia etmiyor.
 
 ### Adım 0 ölçümü — ön plan servisi (05.10, test device)
 
@@ -1479,6 +1579,17 @@ Türkçe klavyeyle denenmedi).
   tepe tahsis değişmiyor, havuz dinlenmede ~1.5 MB tutuyor. Adımdan kalan erken bırakma
   `NioProxyServer.Conn`'da. Gerekçe "Adım 2 ölçümü"nde; başka bir iş yükünde (çok daha
   yüksek bağlantı açılma hızı) yeniden değerlendirilebilir. |
+| **`REQUEST_IGNORE_BATTERY_OPTIMIZATIONS` §8'in izin tablosunda yoktu** | Aşama 4 / Adım 1
+  ekledi ve **ARCHITECTURE.md §8 tablosuna da yazıldı**. İzinsiz yol
+  (`ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS`) kullanıcıyı sistem listesinde uygulamayı
+  aratmaya bırakıyor; §7 savunma katmanı 2 muafiyeti "opsiyonel ayar değil, kurulum adımı"
+  diye yazıyor. Play politikası bu izne hassas, uygulama sideload dağıtıldığı için
+  bağlayıcı değil. |
+| **`permission/` paketi §8'in ağacında yok** | Aşama 1'de `NearbyWifiPermission.kt`
+  (`permission_handler` düşünce), Aşama 4 / Adım 1'de `BatteryExemption.kt`. İkisi de
+  "kurulumun neresindeyiz" bilgisini tutuyor ve aynı prefs dosyasını paylaşıyor
+  (`proxcell.permissions`) — teşhiste tek yere bakılsın. §8 `power/`'ı ayrı tutuyor ve o
+  hâlâ Adım 3'ün işi (pil profilleri), bu paket izin/kurulum akışı. |
 | **`permission_handler` yok** | Paket `compileSdk 37` dayatıyor, AGP 9.0.1 azami 36
   öneriyor ve android-37 platformu kurulu değil. İzin native tarafa alındı
   (`permission/NearbyWifiPermission.kt` + köprüde 3 metot), UI Flutter'da kaldı.

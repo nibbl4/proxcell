@@ -6,6 +6,7 @@ import com.nibbl4.proxcell.bridge.GroupController
 import com.nibbl4.proxcell.bridge.StateEventStreamer
 import com.nibbl4.proxcell.engine.EngineHolder
 import com.nibbl4.proxcell.engine.StateListener
+import com.nibbl4.proxcell.permission.BatteryExemption
 import com.nibbl4.proxcell.permission.NearbyWifiPermission
 import com.nibbl4.proxcell.service.ProxyServiceClient
 import io.flutter.embedding.android.FlutterActivity
@@ -40,6 +41,9 @@ class MainActivity : FlutterActivity() {
 
     private val permissions by lazy { NearbyWifiPermission(this) }
 
+    /** §7 savunma katmanı 2'nin sistem ekranları — izinler gibi Activity'ye bağlı. */
+    private val setup by lazy { BatteryExemption(this) }
+
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
 
@@ -54,7 +58,7 @@ class MainActivity : FlutterActivity() {
         EngineHolder.relay.add(stateListener)
 
         MethodChannel(messenger, Channels.CONTROL)
-            .setMethodCallHandler(ControlChannelHandler(controller, permissions))
+            .setMethodCallHandler(ControlChannelHandler(controller, permissions, setup))
 
         EventChannel(messenger, Channels.STATE)
             .setStreamHandler(streamer)

@@ -6,7 +6,9 @@ import 'package:flutter/services.dart';
 import '../../core/bridge/native_bridge.dart';
 import '../../core/models/engine_state.dart';
 import '../../core/models/group_settings.dart';
+import '../../core/models/setup_status.dart';
 import '../../shared/format.dart';
+import '../setup/setup_steps_screen.dart';
 import 'group_settings_sheet.dart';
 
 /// Kontrol ekranı: başlat/durdur, bağlantı bilgileri, tünel durumu, veri sayacı.
@@ -36,11 +38,17 @@ class _HotspotScreenState extends State<HotspotScreen>
   /// sayacın her olayda sıfıra düşüp titremesi demekti.
   EngineState? _usage;
 
+  /// Kurulum adımları (§7 savunma katmanı 2). Sayaçlar gibi **nabızla çekilmiyor**:
+  /// muafiyet yalnızca kullanıcı sistem ekranına gidip geldiğinde değişiyor, o yüzden
+  /// açılışta ve her öne dönüşte bir kez okunuyor.
+  SetupStatus _setup = SetupStatus.unknown;
+
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
     _pollUsage();
+    _loadSetup();
     _startPolling();
   }
 
@@ -58,6 +66,8 @@ class _HotspotScreenState extends State<HotspotScreen>
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.resumed) {
       _pollUsage();
+      // Muafiyet sistem ekranında veriliyor: kullanıcı oradan dönerken kart düşmeli.
+      _loadSetup();
       _startPolling();
     } else {
       _poll?.cancel();
@@ -77,6 +87,28 @@ class _HotspotScreenState extends State<HotspotScreen>
     } on PlatformException {
       // Motor henüz bağlanmadıysa sessiz geç: bir sonraki tik tekrar deneyecek.
     }
+  }
+
+  Future<void> _loadSetup() async {
+    try {
+      final setup = await _bridge.setupStatus();
+      if (mounted) setState(() => _setup = setup);
+    } on PlatformException {
+      // Köprü henüz bağlanmadıysa sessiz geç: bir sonraki dönüşte okunur.
+    }
+  }
+
+  /// Kurulum ekranına geri dönüş yolu — kart yalnız hatırlatmıyor, götürüyor.
+  Future<void> _openSetup() async {
+    await Navigator.of(context).push(
+      MaterialPageRoute<void>(
+        builder: (context) => SetupStepsScreen(
+          bridge: _bridge,
+          onDone: () => Navigator.of(context).pop(),
+        ),
+      ),
+    );
+    await _loadSetup();
   }
 
   Future<void> _openSettings(bool groupLive) async {
@@ -173,6 +205,12 @@ class _HotspotScreenState extends State<HotspotScreen>
                         crossAxisAlignment: CrossAxisAlignment.stretch,
                         children: [
                           _StatusBadge(state: state),
+                          // Muafiyet alınmadıkça kart duruyor: kurulum ekranı
+                          // atlanabilir, adım kaybolmuyor (§7 savunma katmanı 2).
+                          if (!_setup.batteryExempt) ...[
+                            const SizedBox(height: 12),
+                            _SetupCard(onOpen: _openSetup),
+                          ],
                           const SizedBox(height: 20),
                           if (state.hasCredentials)
                             _Credentials(
@@ -367,6 +405,49 @@ class _ErrorCard extends StatelessWidget {
         child: Text(
           message ?? 'Bilinmeyen hata',
           style: TextStyle(color: scheme.onErrorContainer),
+        ),
+      ),
+    );
+  }
+}
+
+/// Muafiyet alınmadığı sürece duran hatırlatma — ve oraya götüren yol.
+///
+/// §7 savunma katmanı 2 muafiyeti "opsiyonel ayar değil, kurulum adımı" diye yazıyor.
+/// Kurulum ekranı atlanabiliyor ama adım burada görünür kalıyor: muafiyetsiz bir
+/// proxy'nin öldürülmesi tam olarak §7'nin sessiz başarısızlığı — dizüstü internetini
+/// kaybediyor, kullanıcı anında fark etmiyor.
+class _SetupCard extends StatelessWidget {
+  const _SetupCard({required this.onOpen});
+
+  final VoidCallback onOpen;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return Card(
+      margin: EdgeInsets.zero,
+      color: theme.colorScheme.secondaryContainer,
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(16, 12, 8, 12),
+        child: Row(
+          children: [
+            Icon(
+              Icons.battery_alert_outlined,
+              color: theme.colorScheme.onSecondaryContainer,
+            ),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Text(
+                'Pil optimizasyonu muafiyeti verilmedi — telefon tüneli '
+                'uyutabilir.',
+                style: theme.textTheme.bodyMedium?.copyWith(
+                  color: theme.colorScheme.onSecondaryContainer,
+                ),
+              ),
+            ),
+            TextButton(onPressed: onOpen, child: const Text('Kur')),
+          ],
         ),
       ),
     );
