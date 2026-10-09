@@ -43,7 +43,7 @@ class ProxcellEngine(
     /** Taşınan baytların kalıcı toplamı — proxy'den, gruptan ve süreçten uzun yaşıyor. */
     private val usage = UsageStore(context)
 
-    private val p2p = P2pGroupManager(context, settings, ::onP2pState)
+    private val p2p = P2pGroupManager(context, settings, ::onP2pState, ::abandon)
 
     private val binder = CellularBinder(context)
 
@@ -85,6 +85,16 @@ class ProxcellEngine(
      */
     @Volatile
     private var running = false
+
+    /**
+     * Motor kendi kendine kapandığında servisin de kapanması için.
+     *
+     * `ProxyForegroundService` başlatırken kuruyor. Tek çağıranı [abandon]: kullanıcının
+     * bastığı Durdur zaten servisten geçiyor, bu yol yalnız "kimse istemediği halde
+     * ayakta kalan servis" halini kapatıyor.
+     */
+    @Volatile
+    var onSelfStop: (() -> Unit)? = null
 
     // ---------------------------------------------------------------- komutlar
 
@@ -156,6 +166,24 @@ class ProxcellEngine(
         put(Channels.StateKey.SESSION_DOWN, usage.sessionDown)
         put(Channels.StateKey.TOTAL_UP, usage.totalUp)
         put(Channels.StateKey.TOTAL_DOWN, usage.totalDown)
+    }
+
+    /**
+     * Wi-Fi beklemesi zaman aşımına uğradı — motoru kapat, **ekrandaki açıklamayı bırak.**
+     *
+     * [stop] kullanılamıyor: o `p2p.stop()` çağırıp `Idle` yayınlıyor ve kullanıcının
+     * görmesi gereken "Wi-Fi açılmadı, başlatma iptal edildi" mesajını siliyor. Burada
+     * grup zaten hiç kurulmadı, yani kaldırılacak bir şey de yok.
+     */
+    private fun abandon() {
+        if (!running) return
+        running = false
+        shutdownProxy()
+        usage.flush()
+        binder.stop()
+        cellularReady = false
+        publishCurrent()
+        onSelfStop?.invoke()
     }
 
     /**

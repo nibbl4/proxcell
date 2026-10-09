@@ -3,12 +3,13 @@
 > Bu dosya "neredeyiz" sorusunun tek cevabı. Mimari ve kararlar için `ARCHITECTURE.md`.
 > Her adım tamamlandığında güncellenir. Kural (ARCHITECTURE.md §11): her oturumda tek aşama.
 
-**Şu an:** **Aşama 1-3 tamam ve cihazda doğrulandı. Aşama 4:** Adım 0 (ön plan servisi)
-05.10'da ölçüldü ve kullanıcı gerçek kullanımda doğruladı. **08.10'da iki iş yazıldı ama
-cihazda doğrulanmadı:** Adım 1 (muafiyet akışı) ve Adım 1b (silinemez bildirim + hata
-yollarının insanlaşması, kullanıcı isteğiyle araya girdi). O oturumda telefonda değişiklik
-yapılması istenmedi; ikisinin de doğrulama listeleri aşağıdaki kendi bölümlerinde. Tek açık
-ölçüm kalemi Aşama 3'ün §9 başarı ölçütü (insan gezinmesi penceresi).
+**Şu an:** **Aşama 1-3 tamam. Aşama 4:** Adım 0 (ön plan servisi) 05.10'da ölçüldü,
+Adım 1 (muafiyet) ve Adım 1b (silinemez bildirim + hata yollarının insanlaşması) 08.10'da
+yazıldı, **09.10'da cihazda doğrulandı.** Aynı gün kullanıcı arayüzü reddetti ("açılış
+sayfası rezalet, indirdiğim vpnler daha modern ve kolay") ve **Adım 1c** araya girdi:
+kurulum sayfası ile izin kapısı silindi, izinler akış içine alındı, ana ekran yeniden
+kuruldu. Tek açık ölçüm kalemi hâlâ Aşama 3'ün §9 başarı ölçütü (insan gezinmesi
+penceresi).
 
 Geçmiş özeti: Aşama 3 / Adım 1 proxy'yi tek selector thread'ine aldı (**60 eşzamanlı
 tünelde tepe 5 thread**, eskiden 51 tünelde 91), `BlockingSocksServer` silindi,
@@ -33,8 +34,8 @@ tepe 8940k → 7848k). Ayrıntı "Adım 2 ölçümü"nde.
 
 **Saha belirtisi 2 (Firefox) kapandı** — kullanıcının gözlemi, aşağıdaki Firefox bölümü.
 
-**Sıradaki:** **Adım 1 + 1b'nin cihaz doğrulaması** (kod hazır, telefona kurulum
-bekliyor — tek kurulumla ikisi birden doğrulanıyor), sonra Adım 2 (ölüm tespiti). **Tek açık ölçüm:** §9'un Aşama 3 başarı ölçütü — insan
+**Sıradaki:** Adım 2 (ölüm tespiti + kendini izleme). Adım 1c'den kalan dört küçük
+doğrulama aşağıda. **Tek açık ölçüm:** §9'un Aşama 3 başarı ölçütü — insan
 gezinmesi penceresi. Betik hazır ve iki portu da görüyor, kullanıcının ~5 dakikası
 gerekiyor.
 
@@ -81,11 +82,9 @@ tek bağlantının beklenmedik hatası artık yalnız o bağlantıyı kapatıyor
    geri dönüşte üç proxy alanını da kapatıyor. Pencere metni Safari → Chrome → Firefox.
    Karşılaştırma tabanı Adım 4'ün ölçümü: tepe `live` 51, 189 bağlantı, 15 MB, sıfır hata
    — beklenen: hata yine sıfır, tepe thread **91 yerine ~5**.
-2. **Adım 1 + 1b'nin cihaz doğrulaması.** Kod 08.10'da yazıldı, derlendi ve izin yolu
-   release APK'da kontrol edildi; **hiçbiri telefonda çalıştırılmadı** (o oturumda
-   telefona dokunulmaması istendi). İki doğrulama listesi kendi bölümlerinde ve **tek
-   kurulumla ikisi birden** yürüyor; ilk komut `adb install -r` — **kaldırmadan**, yoksa
-   kalıcı sayaç sıfırlanır.
+2. **Adım 1c'den kalan doğrulamalar** (aşağıdaki "Adım 1c" bölümünde): vazgeçme
+   zamanlayıcısı (2 dk), hücresel uyarısı + internet paneli, pil alt sayfası (muafiyet
+   zaten verili olduğu için tetiklenemedi) ve `usbtest.sh` regresyonu.
 3. **Aşama 4'ün kalanı (Adım 2-4).** Ölüm tespiti, periyodik sağlık kontrolü,
    `IdleShutdownWatcher` + `BatteryPolicy`. **Başarı ölçütü ekran kapalı 2 saat**; §7'deki
    pil yüzdeleri burada ölçülüp güncellenecek (hâlâ tahmin). Adım 2'nin sağlık kontrolü
@@ -1341,6 +1340,66 @@ değişti". Aşama ikiye ayrıldı: Adım 0 saha belirtisini kaldırıyor, kalan
       boşta otomatik kapanma).
 - [ ] **Adım 4 — ekran kapalı 2 saat + pil ölçümü.** §7'deki tahminler burada gerçek
       ölçümle değiştirilecek.
+
+### Adım 1c — arayüz yeniden kuruldu (09.10, kullanıcı isteği)
+
+Doğrulama turunun ortasında kullanıcı akışı reddetti: *"açılış sayfası zaten rezalet ama
+izinleri bu şekilde almamız saçma geldi, indirdiğim vpnler falan daha modern ve kolay."*
+İtiraz haklıydı — uygulama kullanıcıyı **iki kapıyla** karşılıyordu (izin ekranı, sonra
+kurulum sayfası) ve asıl ekranı görmeden iki ekran dolusu metin okutuyordu.
+
+#### Ne değişti
+
+| Önce | Sonra |
+| --- | --- |
+| `PermissionGate` uygulamanın önünde bloklayan tam ekran | **Silindi.** İzin Başlat'a basınca isteniyor (`features/setup/permission_prompt.dart`) — o noktada *niçin* istendiği zaten belli. Kalıcı rette snackbar + "Ayarlar" eylemi |
+| `SetupStepsScreen` + `SetupGate` — iki adımlı kurulum sayfası, açılışta | **Silindi.** Muafiyet **ilk başarılı başlatmadan sonra** tek düğmelik alt sayfayla soruluyor (`features/setup/battery_sheet.dart`); kullanıcı neyi koruduğunu görmüş oluyor |
+| Samsung uyku adımı: açıklama + "yaptım" onay kutusu | Alt sayfada **ikincil bir bağlantı**. Durumu zaten okunamıyordu (public API yok); onay kutusu kullanıcıya iş çıkarmaktan başka bir şey değildi. `markSleepStepDone`/`setupSeen` native taraftan da kalktı, yerine tek bayrak: `batteryPromptShown` |
+| Ana ekran: yukarıdan aşağı altı kart, üçü aynı anda hata anlatabiliyordu | Tek durum göstergesi (büyük halka + tek cümle + varsa çözüm düğmesi), dipte tek birincil düğme, altında tek bağlantı kartı ve tek satırlık veri sayacı |
+
+**§7 savunma katmanı 2 silinmedi, sunumu değişti** — ARCHITECTURE.md'ye de bu şekilde yazıldı.
+Muafiyet alınmadıkça ana ekrandaki satır hatırlatmaya devam ediyor.
+
+#### Aynı turda çıkan iki gerçek kusur
+
+**1. Bekleyen ön plan servisi.** Kullanıcı sordu: *"hata olunca arkada sürekli deniyor
+mu?"* Deneme döngüsü yoktu (tetikleyici tek bir sistem yayını, en fazla bir kez, 2
+dakikalık pencerede) **ama** Wi-Fi kapalıyken Başlat'a basılınca servis ön planda
+başlıyor, grup kurulamıyor ve "Wi-Fi kapalı" bildirimi kullanıcı Durdur'a basana kadar
+duruyordu. Pencere dolduğunda onu durduran hiçbir şey yoktu. Eklendi: pencere dolunca
+bekleme bitiyor, motor kapanıyor (`ProxcellEngine.abandon` → `onSelfStop` → servis),
+ekranda *"Wi-Fi açılmadı, başlatma iptal edildi"* kalıyor. `stop()` kullanılamıyordu —
+o `Idle` yayınlayıp kullanıcının görmesi gereken açıklamayı siliyor.
+
+**2. Teşhis körlüğü.** Kullanıcı "Wi-Fi'ı aç düğmesi ayara gitmiyor" dedi ve **logda
+hiçbir iz yoktu**: `publishWifiOff` da sistem ekranı açma yolu da hiçbir şey
+loglamıyordu. Bu projede logcat tek teşhis kaynağı (§7); "ekranda ne gördün" sorusunun
+cevabı kullanıcının hafızasında kalıyordu. Kapatıldı: her `Failed` yayını
+`hata [kod]: mesaj` olarak, her sistem ekranı açılışı `sistem ekranı açıldı: <action>`
+olarak loglanıyor — **başarı da**, yoksa "açtığını sandı" ile "hiç denemedi" ayrılamıyor.
+
+#### Cihazda doğrulananlar (09.10, test device)
+
+| Doğrulanan | Kanıt |
+| --- | --- |
+| Pil muafiyeti akışı | Diyalog → `dumpsys deviceidle whitelist` → `user,com.nibbl4.proxcell,10359`; ekran kendini tazeledi (adım yeşile döndü) |
+| **Bildirim durdurmadan silinemiyor** | Kaydırıldı → logcat `bildirim kaydırıldı — geri kondu`, bildirim anında geri geldi |
+| **Wi-Fi kapalıyken doğru mesaj** | `hata [wifiOff]: Wi-Fi kapalı. Açınca erişim noktası kendiliğinden kurulacak.` — **BUSY yok** |
+| **Çözüm düğmesi paneli açıyor** | `sistem ekranı açıldı: android.settings.panel.action.WIFI` (ilk şüphe düğmedeydi; panel kabuktan da açılıp ekranda kaldığı için aklandı) |
+| **Otomatik yeniden deneme** | `Wi-Fi açıldı — bekleyen başlatma sürdürülüyor` → 5 sn sonra `grup kuruldu (band: 5GHz)`, kullanıcı Başlat'a bir daha basmadan |
+| Yeni arayüz kapısız açılıyor | Ekran görüntüsü: doğrudan kontrol ekranı, kurulum sayfası yok |
+| `adb install -r` kalıcı veriyi koruyor | Kurulum öncesi/sonrası `proxcell.xml` birebir aynı (ad, parola, ↑1970106 ↓66174065 = toplam 68 MB) |
+| Derleme | `flutter analyze` temiz, debug + release derlendi; release izinleri değişmedi (§4.5 sağlam) |
+
+#### Doğrulanmayanlar
+
+- **Vazgeçme zamanlayıcısı** — 2 dakika beklemek gerekiyor; kod yolu yazıldı, tetiklenmedi
+- **Hücresel uyarısı ve internet paneli** — hücresel veri kapatılmadı
+- **Pil alt sayfası** — muafiyet zaten verili olduğu için tetiklenemedi; görmek için
+  `dumpsys deviceidle whitelist -com.nibbl4.proxcell` ile muafiyeti geri almak lazım
+- **`usbtest.sh` regresyonu** — bu turda koşulmadı. Ağ katmanına tek satır girmedi ama
+  ölçülmedi
+- **Samsung uyku bağlantısı** alt sayfadan açılmadı
 
 ### Adım 1 — yazılan kod ve neden cihazda doğrulanmadı (08.10)
 

@@ -120,7 +120,8 @@ class _GroupSettingsSheetState extends State<GroupSettingsSheet> {
             decoration: InputDecoration(
               labelText: 'Parola',
               border: const OutlineInputBorder(),
-              helperText: 'En az ${widget.settings.minPassphraseLength} karakter',
+              helperText:
+                  'En az ${widget.settings.minPassphraseLength} karakter',
             ),
           ),
           if (_error != null) ...[
@@ -140,7 +141,9 @@ class _GroupSettingsSheetState extends State<GroupSettingsSheet> {
             children: [
               Expanded(
                 child: OutlinedButton(
-                  onPressed: _saving ? null : () => Navigator.of(context).pop(false),
+                  onPressed: _saving
+                      ? null
+                      : () => Navigator.of(context).pop(false),
                   child: const Text('Vazgeç'),
                 ),
               ),

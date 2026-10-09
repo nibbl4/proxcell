@@ -4,6 +4,8 @@ import android.content.Context
 import android.net.wifi.WifiManager
 import android.net.wifi.p2p.WifiP2pConfig
 import android.net.wifi.p2p.WifiP2pManager
+import android.os.Handler
+import android.os.Looper
 import android.os.SystemClock
 import android.util.Log
 import com.nibbl4.proxcell.bridge.Channels
@@ -34,7 +36,20 @@ class P2pGroupManager(
      */
     private val settings: GroupSettings,
     private val onState: (P2pState) -> Unit,
+    /**
+     * Wi-Fi beklemesi zaman aşımına uğradı: motor da kapansın.
+     *
+     * Olmadığında **ön plan servisi sonsuza kadar ayakta kalıyordu**: Wi-Fi kapalıyken
+     * Başlat'a basıldığında servis başlıyor, grup kurulamıyor ve "Wi-Fi kapalı" bildirimi
+     * kullanıcı Durdur'a basana kadar duruyor. Kullanıcı bunu haklı olarak "arkada
+     * sürekli deniyor" diye okudu. Deneme döngüsü yok (tetikleyici tek bir sistem yayını)
+     * ama bekleyen servis gerçekten vardı.
+     */
+    private val onGiveUp: () -> Unit = {},
 ) {
+
+    /** Vazgeçme zamanlayıcısı. Ana looper: bu sınıfın bütün durum geçişleri orada. */
+    private val handler = Handler(Looper.getMainLooper())
 
     private val manager: WifiP2pManager? =
         context.getSystemService(Context.WIFI_P2P_SERVICE) as? WifiP2pManager
@@ -72,6 +87,27 @@ class P2pGroupManager(
      * açardı. Kullanıcı kararı: otomatik yeniden deneme, ama sınırlı pencerede.
      */
     private var startRequestedAt = 0L
+
+    /**
+     * Pencere dolduğunda beklemeyi bitirir.
+     *
+     * §7'nin disiplini: boşta duran bir ön plan servisi pil yakıyor ve kullanıcıya
+     * "çalışıyor" diye görünüyor. Beklemenin sonu açıkça söyleniyor, sessizce bırakılmıyor.
+     */
+    private val giveUp = Runnable {
+        if (!awaitingWifi) return@Runnable
+        awaitingWifi = false
+        wanted = false
+        startRequestedAt = 0L
+        unregisterReceiver()
+        publish(
+            P2pState.Failed(
+                "Wi-Fi açılmadı, başlatma iptal edildi. Wi-Fi'ı açıp tekrar dene.",
+                Channels.ErrorCode.WIFI_OFF,
+            ),
+        )
+        onGiveUp()
+    }
 
     /**
      * Wi-Fi'ın açılması bekleniyor mu — yeniden denemenin **tek** tetikleyici koşulu.
@@ -128,6 +164,7 @@ class P2pGroupManager(
 
         wanted = true
         awaitingWifi = false
+        handler.removeCallbacks(giveUp)
         passphrase = settings.passphrase
 
         // Alıcı ön kontrolden **önce**: Wi-Fi'ın açılışını duyan şey o. Kapalı Wi-Fi
@@ -157,6 +194,7 @@ class P2pGroupManager(
         // grup kendiliğinden kurulmamalı.
         startRequestedAt = 0L
         awaitingWifi = false
+        handler.removeCallbacks(giveUp)
         val channel = channel
         if (channel == null) {
             publish(P2pState.Idle)
@@ -186,6 +224,7 @@ class P2pGroupManager(
     fun currentState(): P2pState = state
 
     fun dispose() {
+        handler.removeCallbacks(giveUp)
         unregisterReceiver()
         channel?.close()
         channel = null
@@ -268,6 +307,9 @@ class P2pGroupManager(
      */
     private fun publishWifiOff() {
         awaitingWifi = true
+        // Tek atışlık: pencere dolunca bekleme biter ve motor kapanır. Döngü yok.
+        handler.removeCallbacks(giveUp)
+        handler.postDelayed(giveUp, RETRY_WINDOW_MS)
         publish(
             P2pState.Failed(
                 "Wi-Fi kapalı. Açınca erişim noktası kendiliğinden kurulacak.",
@@ -390,6 +432,10 @@ class P2pGroupManager(
     }
 
     private fun publish(next: P2pState) {
+        // Hata **her zaman** loglanıyor: bu projede logcat tek teşhis kaynağı (§7) ve
+        // ekranda ne yazdığı sonradan okunabilmeli. Adım 1b'de bu satır yoktu ve
+        // "ekranda ne gördün" sorusunun cevabı yalnız kullanıcının hafızasındaydı.
+        if (next is P2pState.Failed) Log.w(TAG, "hata [${next.code}]: ${next.reason}")
         state = next
         onState(next)
     }

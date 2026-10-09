@@ -1,24 +1,24 @@
 package com.nibbl4.proxcell.bridge
 
 /**
- * Köprünün kurulum adımlarından beklediği tek şey — ARCHITECTURE.md §7 savunma katmanı 2.
+ * Pil muafiyeti — ARCHITECTURE.md §7 savunma katmanı 2.
  *
- * [PermissionGateway]'in ikizi: sistem ekranlarını *açmak* Activity'ye bağlı bir iş, ama
- * akış Flutter'da (§8, `features/setup/`). Arayüz burada duruyor ki
- * [ControlChannelHandler] Android API'lerini hiç görmesin.
+ * [PermissionGateway] ile aynı kalıp: sistem ekranını *açmak* Activity'ye bağlı bir iş,
+ * akış Flutter'da. [ControlChannelHandler] Android API'si görmüyor.
  *
- * **İki adımın doğası farklı ve bu arayüz farkı gizlemiyor.** Pil optimizasyonu muafiyeti
- * sistemden *okunabiliyor* ([Key.BATTERY_EXEMPT] gerçek durumdur). Samsung'un "uygulamayı
- * uyut" listesi için public API **yok**: [Key.SLEEP_STEP_DONE] yalnızca kullanıcının
- * "yaptım" dediğinin kaydı, doğrulama değil. Ekran bunu kullanıcıya da söylüyor —
- * doğrulanamayan bir adımı doğrulanmış gibi göstermek §7'nin sessiz başarısızlığı olurdu.
+ * **Sunum 09.10'da değişti.** Önce tam ekran bir kurulum sayfası vardı ve uygulama ona
+ * açılıyordu; kullanıcı bunu reddetti ("indirdiğim vpnler daha modern ve kolay"). Katman
+ * duruyor, karşılama ekranı gitti: muafiyet artık **ilk başarılı başlatmadan sonra**,
+ * tek düğmelik bir alt sayfayla soruluyor. [Key.BATTERY_PROMPT_SHOWN] o sayfanın bir kez
+ * gösterildiğinin kaydı — ikinci kez rahatsız etmemek için.
  *
- * Durum bu arayüzden **çekiliyor**, durum akışına girmiyor: olay güdümlü değil, yalnız
- * kurulum ekranı ve hotspot kartı soruyor.
+ * Samsung'un uygulama uyku listesi de kaldı ama **ikincil**: public API'si yok, yani
+ * durumu okunamıyor ve bir onay kutusuyla "yaptım" dedirtmek kullanıcıya iş çıkarmaktan
+ * başka bir şey değildi. Artık yalnız ekranı açan bir bağlantı.
  */
 interface SetupGateway {
 
-    /** [Key] anahtarlarıyla kurulum adımlarının son hali. */
+    /** [Key] anahtarlarıyla muafiyetin son hali. */
     fun status(): Map<String, Any?>
 
     /**
@@ -38,23 +38,17 @@ interface SetupGateway {
      */
     fun openAppSleepSettings(): Boolean
 
-    /** Kullanıcı uyku adımını yaptığını bildirdi. Doğrulama yok (bkz. sınıf yorumu). */
-    fun markSleepStepDone(done: Boolean)
-
-    /** Kurulum ekranı görüldü: bir sonraki açılışta önüne çıkmıyor, karta düşüyor. */
-    fun markSetupSeen()
+    /** Alt sayfa gösterildi: bir daha kendiliğinden açılmıyor. */
+    fun markBatteryPromptShown()
 
     object Key {
         /** Sistemden okunan **gerçek** durum. */
         const val BATTERY_EXEMPT = "batteryExempt"
 
-        /** Kullanıcının onayı — doğrulanmış durum **değil**. */
-        const val SLEEP_STEP_DONE = "sleepStepDone"
+        /** Alt sayfa daha önce gösterildi mi. */
+        const val BATTERY_PROMPT_SHOWN = "batteryPromptShown"
 
-        /** Kurulum ekranı bir kez görüldü mü (ilk açılış kapısı için). */
-        const val SETUP_SEEN = "setupSeen"
-
-        /** Samsung'un bakım ekranı bu cihazda açılabiliyor mu — ekran metni buna bakıyor. */
+        /** Samsung'un bakım ekranı bu cihazda açılabiliyor mu — bağlantı buna göre çiziliyor. */
         const val SLEEP_SCREEN_AVAILABLE = "sleepScreenAvailable"
     }
 }

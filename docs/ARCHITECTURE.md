@@ -283,9 +283,15 @@ internetini kaybeder ama kullanıcı anında anlamaz. Sessiz başarısızlık.
 
 1. **Doğru servis tipi.** `connectedDevice` — Android 15'in ön plan servisi zaman
    aşımlarının dışında.
-2. **İlk açılışta muafiyet akışı.** Kullanıcı iki ekrana yönlendirilir: pil
-   optimizasyonu muafiyeti ve Samsung uygulama uyku ayarı. Opsiyonel ayar değil,
-   kurulum adımı olarak sunulmalı.
+2. **Muafiyet akışı.** Pil optimizasyonu muafiyeti ve Samsung uygulama uyku ayarı.
+   Opsiyonel ayar değil, kurulum adımı olarak sunulmalı.
+
+   **Sunum 09.10'da değişti (katman değil).** İlk sürüm bunu açılışta tam ekran bir
+   kurulum sayfası yapmıştı; kullanıcı reddetti ("indirdiğim vpnler daha modern ve
+   kolay"). Artık: muafiyet **ilk başarılı başlatmadan sonra** tek düğmelik bir alt
+   sayfayla isteniyor, alınmadıkça ana ekranda bir satır hatırlatıyor. Samsung uyku
+   adımı o sayfada ikincil bir bağlantı — durumu okunamadığı için (public API yok)
+   onay kutusu tutulmuyor.
 3. **Ölüm tespiti.** Servis öldürülüp yeniden başlatıldığında P2P grubu ve soketler
    gitmiş olur. "Yeniden doğdum ama durumum kayıp" hali fark edilip bildirim
    atılmalı.
@@ -371,9 +377,9 @@ proxcell/
 │   │       ├── connected_client.dart
 │   │       └── engine_state.dart
 │   ├── features/
-│   │   ├── hotspot/   (kontrol ekranı)
+│   │   ├── hotspot/   (kontrol ekranı — uygulamanın tek ekranı)
 │   │   ├── clients/   (istemci listesi)
-│   │   └── setup/     (izin + muafiyet akışı)
+│   │   └── setup/     (izin istemi + pil alt sayfası; kapı/kurulum sayfası yok)
 │   └── shared/widgets/
 └── pubspec.yaml
 ```

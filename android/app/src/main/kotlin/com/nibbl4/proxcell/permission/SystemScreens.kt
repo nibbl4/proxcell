@@ -27,9 +27,18 @@ class SystemScreens(private val activity: Activity) : SystemScreenGateway {
     )
 
     private fun open(panel: String, fallback: String) {
-        if (activity.launchSystemScreen(Intent(panel))) return
+        // Başarı da loglanıyor: kullanıcı "ayara gitmiyor" dediğinde, uygulamanın ekranı
+        // açtığını sandığı mı yoksa hiç denemediği mi olduğu logdan ayırt edilebilmeli.
+        // Adım 1b'de yalnız hata loglanıyordu ve bu ayrım yapılamadı (§7).
+        if (activity.launchSystemScreen(Intent(panel))) {
+            Log.i(TAG, "sistem ekranı açıldı: $panel")
+            return
+        }
         Log.w(TAG, "panel açılamadı ($panel) — tam ayarlar ekranına düşülüyor")
-        if (activity.launchSystemScreen(Intent(fallback))) return
+        if (activity.launchSystemScreen(Intent(fallback))) {
+            Log.i(TAG, "sistem ekranı açıldı (yedek): $fallback")
+            return
+        }
         Log.w(TAG, "ayarlar ekranı da açılamadı ($fallback)")
     }
 

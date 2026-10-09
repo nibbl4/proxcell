@@ -33,8 +33,7 @@ class BatteryExemption(private val activity: Activity) : SetupGateway {
 
     override fun status(): Map<String, Any?> = mapOf(
         SetupGateway.Key.BATTERY_EXEMPT to isExempt(activity),
-        SetupGateway.Key.SLEEP_STEP_DONE to prefs.getBoolean(KEY_SLEEP_DONE, false),
-        SetupGateway.Key.SETUP_SEEN to prefs.getBoolean(KEY_SEEN, false),
+        SetupGateway.Key.BATTERY_PROMPT_SHOWN to prefs.getBoolean(KEY_PROMPT_SHOWN, false),
         SetupGateway.Key.SLEEP_SCREEN_AVAILABLE to sleepIntents().isNotEmpty(),
     )
 
@@ -64,12 +63,8 @@ class BatteryExemption(private val activity: Activity) : SetupGateway {
         return false
     }
 
-    override fun markSleepStepDone(done: Boolean) {
-        prefs.edit().putBoolean(KEY_SLEEP_DONE, done).apply()
-    }
-
-    override fun markSetupSeen() {
-        prefs.edit().putBoolean(KEY_SEEN, true).apply()
+    override fun markBatteryPromptShown() {
+        prefs.edit().putBoolean(KEY_PROMPT_SHOWN, true).apply()
     }
 
     /**
@@ -103,8 +98,7 @@ class BatteryExemption(private val activity: Activity) : SetupGateway {
     companion object {
         private const val TAG = "Proxcell"
         private const val PREFS = "proxcell.permissions"
-        private const val KEY_SLEEP_DONE = "app_sleep_step_done"
-        private const val KEY_SEEN = "setup_seen"
+        private const val KEY_PROMPT_SHOWN = "battery_prompt_shown"
 
         /** Samsung Device Care. */
         private const val SAMSUNG_CARE = "com.samsung.android.lool"

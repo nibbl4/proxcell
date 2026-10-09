@@ -48,10 +48,8 @@ object Channels {
         /** Samsung'un bakım ekranı; cevabı "o ekran mı açıldı, yedeği mi". */
         const val OPEN_APP_SLEEP_SETTINGS = "openAppSleepSettings"
 
-        /** Doğrulanamayan adımın tek kaydı — kullanıcının onayı. */
-        const val MARK_SLEEP_STEP_DONE = "markSleepStepDone"
-
-        const val MARK_SETUP_SEEN = "markSetupSeen"
+        /** Alt sayfa gösterildi — bir daha kendiliğinden açılmıyor. */
+        const val MARK_BATTERY_PROMPT_SHOWN = "markBatteryPromptShown"
 
         // --- hata kartlarının çözüm düğmeleri (Adım 1b) ---
 

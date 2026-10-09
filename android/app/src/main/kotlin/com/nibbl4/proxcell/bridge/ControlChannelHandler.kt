@@ -78,13 +78,8 @@ class ControlChannelHandler(
             Channels.Method.OPEN_APP_SLEEP_SETTINGS ->
                 result.success(setup.openAppSleepSettings())
 
-            Channels.Method.MARK_SLEEP_STEP_DONE -> {
-                setup.markSleepStepDone(call.argument<Boolean>("done") ?: true)
-                result.success(setup.status())
-            }
-
-            Channels.Method.MARK_SETUP_SEEN -> {
-                setup.markSetupSeen()
+            Channels.Method.MARK_BATTERY_PROMPT_SHOWN -> {
+                setup.markBatteryPromptShown()
                 result.success(null)
             }
 

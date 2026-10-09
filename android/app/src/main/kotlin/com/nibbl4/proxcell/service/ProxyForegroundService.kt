@@ -109,7 +109,11 @@ class ProxyForegroundService : Service() {
      */
     private fun startEngine() {
         goForeground()
-        EngineHolder.of(this).start()
+        val engine = EngineHolder.of(this)
+        // Motor kendi kendine kapanırsa (Wi-Fi beklemesi zaman aşımı) servis de kapansın:
+        // yoksa "Wi-Fi kapalı" bildirimi kullanıcı Durdur'a basana kadar ayakta kalıyordu.
+        engine.onSelfStop = { stopEngine() }
+        engine.start()
         ticker.removeCallbacks(tick)
         ticker.postDelayed(tick, TICK_MS)
         Log.i(TAG, "ön plan servisi başladı (connectedDevice)")

@@ -54,7 +54,9 @@ class NativeBridge {
   // WPA2'nin 8-63 karakteri), yani bilginin kaynağı o taraf. Buradaki iş sadece taşımak.
 
   Future<GroupSettings> settings() async {
-    final map = await _control.invokeMethod<Map<Object?, Object?>>('getSettings');
+    final map = await _control.invokeMethod<Map<Object?, Object?>>(
+      'getSettings',
+    );
     return GroupSettings.fromMap(map ?? const {});
   }
 
@@ -81,7 +83,9 @@ class NativeBridge {
   }
 
   Future<EngineState> resetUsage() async {
-    final map = await _control.invokeMethod<Map<Object?, Object?>>('resetUsage');
+    final map = await _control.invokeMethod<Map<Object?, Object?>>(
+      'resetUsage',
+    );
     return map == null ? EngineState.initial : EngineState.fromMap(map);
   }
 
@@ -90,16 +94,14 @@ class NativeBridge {
   // Flutter paketi yerine köprü kullanılıyor: tek izin için 10 paketlik
   // bağımlılık ağacı ve compileSdk 37 zorunluluğu geliyordu.
 
-  Future<PermissionStatus> permissionStatus() async =>
-      PermissionStatus.parse(
-        await _control.invokeMethod<String>('permissionStatus'),
-      );
+  Future<PermissionStatus> permissionStatus() async => PermissionStatus.parse(
+    await _control.invokeMethod<String>('permissionStatus'),
+  );
 
   /// Sistem diyaloğunu açar ve kapanmasını bekler.
-  Future<PermissionStatus> requestPermission() async =>
-      PermissionStatus.parse(
-        await _control.invokeMethod<String>('requestPermission'),
-      );
+  Future<PermissionStatus> requestPermission() async => PermissionStatus.parse(
+    await _control.invokeMethod<String>('requestPermission'),
+  );
 
   Future<void> openAppSettings() =>
       _control.invokeMethod<void>('openAppSettings');
@@ -110,7 +112,9 @@ class NativeBridge {
   // kullanıcı sistem ekranından döndüğünde ekran kendisi soruyor.
 
   Future<SetupStatus> setupStatus() async {
-    final map = await _control.invokeMethod<Map<Object?, Object?>>('setupStatus');
+    final map = await _control.invokeMethod<Map<Object?, Object?>>(
+      'setupStatus',
+    );
     return map == null ? SetupStatus.unknown : SetupStatus.fromMap(map);
   }
 
@@ -126,17 +130,9 @@ class NativeBridge {
   Future<bool> openAppSleepSettings() async =>
       await _control.invokeMethod<bool>('openAppSleepSettings') ?? false;
 
-  /// Doğrulanamayan adımın tek kaydı (bkz. [SetupStatus.sleepStepDone]).
-  Future<SetupStatus> markSleepStepDone(bool done) async {
-    final map = await _control.invokeMethod<Map<Object?, Object?>>(
-      'markSleepStepDone',
-      {'done': done},
-    );
-    return map == null ? SetupStatus.unknown : SetupStatus.fromMap(map);
-  }
-
-  Future<void> markSetupSeen() =>
-      _control.invokeMethod<void>('markSetupSeen');
+  /// Alt sayfa gösterildi — bir daha kendiliğinden açılmıyor.
+  Future<void> markBatteryPromptShown() =>
+      _control.invokeMethod<void>('markBatteryPromptShown');
 
   // --- hata kartlarının çözüm düğmeleri (Adım 1b) ---
   //

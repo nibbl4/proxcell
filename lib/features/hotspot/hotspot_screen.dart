@@ -8,18 +8,27 @@ import '../../core/models/engine_state.dart';
 import '../../core/models/group_settings.dart';
 import '../../core/models/setup_status.dart';
 import '../../shared/format.dart';
-import '../setup/setup_steps_screen.dart';
+import '../setup/battery_sheet.dart';
+import '../setup/permission_prompt.dart';
 import 'group_settings_sheet.dart';
 
-/// Kontrol ekranı: başlat/durdur, bağlantı bilgileri, tünel durumu, veri sayacı.
+/// Uygulamanın **tek** ekranı: durum, başlat/durdur, bağlantı bilgileri, veri sayacı.
 ///
-/// **İki veri yolu var ve karıştırılmamalı (ARCHITECTURE.md §3, §7).** Durum akışı
-/// ([NativeBridge.state]) olay güdümlü ve nadir: başlat, durdur, ağ flap'i. Bayt
-/// sayaçları akışta **yok** — bir sayfa yüklemede binlerce kez değişiyorlar ve olay
-/// başına yayın §7'nin "seyrek arayüz güncellemesi" maddesini ihlal ederdi. O yüzden
-/// sayaçlar [_pollUsage] ile çekiliyor ve yalnız ekran ön plandayken.
+/// **09.10'da yeniden kuruldu.** Önceki hali kullanıcıyı iki kapıyla karşılıyordu (izin
+/// ekranı, kurulum sayfası) ve asıl ekran da yukarıdan aşağı sıralanmış kartlardan
+/// ibaretti — kullanıcının değerlendirmesi: *"açılış sayfası rezalet, indirdiğim vpnler
+/// daha modern ve kolay."* Yeni düzen o geri bildirimin karşılığı:
 ///
-/// İstemci listesi ve canlı hız hâlâ Aşama 5'e ait.
+/// - **Kapı yok.** Uygulama doğrudan buraya açılıyor; izin Başlat'a basınca isteniyor,
+///   pil muafiyeti ilk başarılı başlatmadan sonra alt sayfayla soruluyor.
+/// - **Tek bakışta cevap.** Ekranın üstü büyük bir durum göstergesi ve altında tek bir
+///   birincil düğme; ayrıntı kartları ancak anlamlı olduklarında beliriyor.
+/// - **Teşhis kaybolmadı.** Tünel hazır değilken *hangi* koşulun düştüğü ve varsa
+///   çözüm düğmesi aynı yerde duruyor (§7: sessiz başarısızlığı önlemek).
+///
+/// **İki veri yolu var ve karıştırılmamalı (§3, §7).** Durum akışı olay güdümlü ve
+/// nadir. Bayt sayaçları akışta **yok** — bir sayfa yüklemede binlerce kez değişiyorlar;
+/// onlar [_pollUsage] ile ve yalnız ekran öndeyken çekiliyor.
 class HotspotScreen extends StatefulWidget {
   const HotspotScreen({super.key});
 
@@ -38,17 +47,13 @@ class _HotspotScreenState extends State<HotspotScreen>
   /// sayacın her olayda sıfıra düşüp titremesi demekti.
   EngineState? _usage;
 
-  /// Kurulum adımları (§7 savunma katmanı 2). Sayaçlar gibi **nabızla çekilmiyor**:
-  /// muafiyet yalnızca kullanıcı sistem ekranına gidip geldiğinde değişiyor, o yüzden
-  /// açılışta ve her öne dönüşte bir kez okunuyor.
   SetupStatus _setup = SetupStatus.unknown;
 
   /// Grup ne zamandan beri aktif — **yalnız hücresel ipucunun bekleme penceresi için.**
   ///
   /// `CellularBinder.start()` bir `requestNetwork` dosyalıyor ve hücresel ağ saniyeler
   /// sonra gelebiliyor. O pencerede `cellularReady` zaten `false`, yani "hücresel veri
-  /// kapalı olabilir" ipucunu hemen göstermek yanlış alarm olurdu. Kartın mevcut metni
-  /// değişmiyor; gecikmeli olan yalnız ipucu ve çözüm düğmesi.
+  /// kapalı olabilir" ipucunu hemen göstermek yanlış alarm olurdu.
   DateTime? _activeSince;
 
   @override
@@ -95,24 +100,19 @@ class _HotspotScreenState extends State<HotspotScreen>
       setState(() {
         _usage = state;
         // Pencere burada tutuluyor, `build` içinde değil: `build`'de zaman okumak
-        // çizime yan etki sokmak olurdu. Nabız zaten 2 saniyede bir yeniden çiziyor,
-        // yani ayrı bir timer'a gerek yok (§7, "seyrek arayüz güncellemesi").
+        // çizime yan etki sokmak olurdu.
         if (state.isActive) {
           _activeSince ??= DateTime.now();
         } else {
           _activeSince = null;
         }
       });
+      // Tünel ilk kez gerçekten ayağa kalktıysa muafiyeti **şimdi** sor: kullanıcı
+      // neyi koruduğunu görmüş oluyor.
+      if (state.isActive) await _maybeAskBattery();
     } on PlatformException {
       // Motor henüz bağlanmadıysa sessiz geç: bir sonraki tik tekrar deneyecek.
     }
-  }
-
-  /// Hücresel ipucunu göstermek için yeterince beklendi mi (bkz. [_activeSince]).
-  bool get _cellularSettled {
-    final since = _activeSince;
-    return since != null &&
-        DateTime.now().difference(since) > const Duration(seconds: 5);
   }
 
   Future<void> _loadSetup() async {
@@ -120,21 +120,46 @@ class _HotspotScreenState extends State<HotspotScreen>
       final setup = await _bridge.setupStatus();
       if (mounted) setState(() => _setup = setup);
     } on PlatformException {
-      // Köprü henüz bağlanmadıysa sessiz geç: bir sonraki dönüşte okunur.
+      // Köprü henüz bağlanmadıysa sessiz geç.
     }
   }
 
-  /// Kurulum ekranına geri dönüş yolu — kart yalnız hatırlatmıyor, götürüyor.
-  Future<void> _openSetup() async {
-    await Navigator.of(context).push(
-      MaterialPageRoute<void>(
-        builder: (context) => SetupStepsScreen(
-          bridge: _bridge,
-          onDone: () => Navigator.of(context).pop(),
-        ),
+  /// Alt sayfa en fazla bir kez. `markBatteryPromptShown` **açılmadan önce** yazılıyor:
+  /// sonra yazılsa, kullanıcı sayfayı kapatmadan uygulamayı arka plana atınca bir
+  /// sonraki nabız ikinci bir sayfa daha açardı.
+  Future<void> _maybeAskBattery() async {
+    if (!_setup.shouldPrompt || !mounted) return;
+    setState(
+      () => _setup = SetupStatus(
+        batteryExempt: _setup.batteryExempt,
+        batteryPromptShown: true,
+        sleepScreenAvailable: _setup.sleepScreenAvailable,
       ),
     );
-    await _loadSetup();
+    try {
+      await _bridge.markBatteryPromptShown();
+    } on PlatformException {
+      // Kaydedilemese bile sayfayı açmak doğru; kart zaten hatırlatmaya devam ediyor.
+    }
+    if (mounted) await showBatterySheet(context, _bridge, _setup);
+  }
+
+  /// Başlat — **izin burada isteniyor**, uygulamanın önünde bir kapıda değil.
+  Future<void> _start() async {
+    if (!await ensureNearbyPermission(context, _bridge)) return;
+    try {
+      await _bridge.startGroup();
+    } on PlatformException catch (e) {
+      _say('Başlatılamadı: ${e.message}');
+    }
+  }
+
+  Future<void> _stop() async {
+    try {
+      await _bridge.stopGroup();
+    } on PlatformException catch (e) {
+      _say('Durdurulamadı: ${e.message}');
+    }
   }
 
   Future<void> _openSettings(bool groupLive) async {
@@ -142,10 +167,7 @@ class _HotspotScreenState extends State<HotspotScreen>
     try {
       settings = await _bridge.settings();
     } on PlatformException catch (e) {
-      if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('Ayarlar okunamadı: ${e.message}')),
-      );
+      _say('Ayarlar okunamadı: ${e.message}');
       return;
     }
     if (!mounted) return;
@@ -159,15 +181,7 @@ class _HotspotScreenState extends State<HotspotScreen>
       ),
     );
     if (saved == true && mounted) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(
-            groupLive
-                ? 'Kaydedildi — grup yeniden kuruluyor'
-                : 'Kaydedildi',
-          ),
-        ),
-      );
+      _say(groupLive ? 'Kaydedildi — grup yeniden kuruluyor' : 'Kaydedildi');
     }
   }
 
@@ -198,17 +212,37 @@ class _HotspotScreenState extends State<HotspotScreen>
       final state = await _bridge.resetUsage();
       if (mounted) setState(() => _usage = state);
     } on PlatformException catch (e) {
-      if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('Sıfırlanamadı: ${e.message}')),
-      );
+      _say('Sıfırlanamadı: ${e.message}');
     }
+  }
+
+  void _say(String message) {
+    if (!mounted) return;
+    ScaffoldMessenger.of(
+      context,
+    ).showSnackBar(SnackBar(content: Text(message)));
+  }
+
+  /// Hücresel ipucunu göstermek için yeterince beklendi mi (bkz. [_activeSince]).
+  bool get _cellularSettled {
+    final since = _activeSince;
+    return since != null &&
+        DateTime.now().difference(since) > const Duration(seconds: 5);
   }
 
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar: AppBar(title: const Text('Proxcell')),
+      appBar: AppBar(
+        title: const Text('Proxcell'),
+        actions: [
+          IconButton(
+            onPressed: () => _openSettings(_usage?.isActive ?? false),
+            icon: const Icon(Icons.tune_rounded),
+            tooltip: 'Ağ adı ve parola',
+          ),
+        ],
+      ),
       body: SafeArea(
         child: StreamBuilder<EngineState>(
           stream: _bridge.state,
@@ -217,54 +251,58 @@ class _HotspotScreenState extends State<HotspotScreen>
             final state = snapshot.hasError
                 ? EngineState.initial
                 : (snapshot.data ?? EngineState.initial);
-            final usage = _usage;
             return Padding(
-              padding: const EdgeInsets.fromLTRB(20, 8, 20, 20),
+              padding: const EdgeInsets.fromLTRB(20, 4, 20, 20),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  // Kartlar kaydırılıyor, buton dipte sabit: veri kartı ve ayar
-                  // satırıyla içerik küçük ekranda taşıyordu.
+                  // İçerik az olduğunda dikeyde ortalanıyor, çoğaldığında kayıyor:
+                  // `minHeight` görünür yüksekliğe eşitlenince `Column` boşluğu
+                  // paylaştırabiliyor. Düz bir `SingleChildScrollView`'da her şey
+                  // yukarı yapışıyordu ve ekranın yarısı boş kalıyordu.
                   Expanded(
-                    child: SingleChildScrollView(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.stretch,
-                        children: [
-                          _StatusBadge(state: state),
-                          // Muafiyet alınmadıkça kart duruyor: kurulum ekranı
-                          // atlanabilir, adım kaybolmuyor (§7 savunma katmanı 2).
-                          if (!_setup.batteryExempt) ...[
-                            const SizedBox(height: 12),
-                            _SetupCard(onOpen: _openSetup),
-                          ],
-                          const SizedBox(height: 20),
-                          if (state.hasCredentials)
-                            _Credentials(
-                              state: state,
-                              onEdit: () => _openSettings(true),
-                            )
-                          else
-                            _SettingsRow(onEdit: () => _openSettings(false)),
-                          if (state.isActive) ...[
-                            const SizedBox(height: 12),
-                            _ProxyCard(
-                              state: state,
-                              onOpenInternetPanel: _bridge.openInternetPanel,
-                              cellularSettled: _cellularSettled,
-                            ),
-                          ],
-                          if (state.status == EngineStatus.failed) ...[
-                            const SizedBox(height: 12),
-                            _ErrorCard(state: state, bridge: _bridge),
-                          ],
-                          const SizedBox(height: 12),
-                          _UsageCard(usage: usage, onReset: _resetUsage),
-                        ],
+                    child: LayoutBuilder(
+                      builder: (context, constraints) => SingleChildScrollView(
+                        child: ConstrainedBox(
+                          constraints: BoxConstraints(
+                            minHeight: constraints.maxHeight,
+                          ),
+                          child: Column(
+                            mainAxisAlignment: MainAxisAlignment.center,
+                            crossAxisAlignment: CrossAxisAlignment.stretch,
+                            children: [
+                              _StatusHero(
+                                state: state,
+                                cellularSettled: _cellularSettled,
+                                bridge: _bridge,
+                              ),
+                              if (state.isActive) ...[
+                                const SizedBox(height: 20),
+                                _ConnectionCard(state: state),
+                              ],
+                              if (!_setup.batteryExempt) ...[
+                                const SizedBox(height: 12),
+                                _BatteryChip(
+                                  onOpen: () async {
+                                    await showBatterySheet(
+                                      context,
+                                      _bridge,
+                                      _setup,
+                                    );
+                                    await _loadSetup();
+                                  },
+                                ),
+                              ],
+                              const SizedBox(height: 12),
+                              _UsageRow(usage: _usage, onReset: _resetUsage),
+                            ],
+                          ),
+                        ),
                       ),
                     ),
                   ),
-                  const SizedBox(height: 12),
-                  _Actions(state: state, bridge: _bridge),
+                  const SizedBox(height: 16),
+                  _PrimaryAction(state: state, onStart: _start, onStop: _stop),
                 ],
               ),
             );
@@ -276,18 +314,31 @@ class _HotspotScreenState extends State<HotspotScreen>
 }
 
 /// `getState` nabzı. İki saniye: sayaç akıcı görünüyor ama köprü çağrısı seyrek kalıyor
-/// (§7, "seyrek arayüz güncellemesi"). Kalıcı toplamın diske yazılması bundan bağımsız ve
-/// daha da seyrek — o native tarafın kararı.
+/// (§7, "seyrek arayüz güncellemesi").
 const Duration _pollInterval = Duration(seconds: 2);
 
-class _StatusBadge extends StatelessWidget {
-  const _StatusBadge({required this.state});
+/// Ekranın tek bakışta cevabı: **çalışıyor mu, çalışmıyorsa neden.**
+///
+/// Eski ekranda bu bilgi üç ayrı karta (`_StatusBadge`, `_ProxyCard`, `_ErrorCard`)
+/// dağılmıştı ve üçü aynı anda görünebiliyordu. Burada tek bir yüzey var: büyük durum
+/// halkası, tek cümlelik gerekçe, ve varsa çözüm düğmesi.
+class _StatusHero extends StatelessWidget {
+  const _StatusHero({
+    required this.state,
+    required this.cellularSettled,
+    required this.bridge,
+  });
 
   final EngineState state;
+  final bool cellularSettled;
+  final NativeBridge bridge;
 
   @override
   Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    final ready = state.isTunnelReady;
+
     final (label, color, icon) = switch (state.status) {
       EngineStatus.idle => ('Kapalı', scheme.outline, Icons.wifi_tethering_off),
       EngineStatus.starting => (
@@ -295,77 +346,198 @@ class _StatusBadge extends StatelessWidget {
         scheme.tertiary,
         Icons.wifi_tethering,
       ),
-      EngineStatus.active => ('Yayında', scheme.primary, Icons.wifi_tethering),
-      EngineStatus.failed => ('Hata', scheme.error, Icons.error_outline),
+      EngineStatus.active when ready => (
+        'Tünel hazır',
+        Colors.green.shade700,
+        Icons.vpn_lock_rounded,
+      ),
+      EngineStatus.active => (
+        'Tünel hazır değil',
+        scheme.error,
+        Icons.error_outline_rounded,
+      ),
+      EngineStatus.failed => (
+        'Hata',
+        scheme.error,
+        Icons.error_outline_rounded,
+      ),
     };
 
-    return Row(
+    final remedy = _remedy;
+
+    return Column(
       children: [
-        Icon(icon, color: color, size: 32),
-        const SizedBox(width: 12),
-        Expanded(
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(
-                label,
-                style: Theme.of(
-                  context,
-                ).textTheme.titleLarge?.copyWith(color: color),
-              ),
-              if (state.isActive)
-                Text(
-                  state.connectedDeviceCount == 0
-                      ? 'Bağlı cihaz yok'
-                      : '${state.connectedDeviceCount} cihaz bağlı',
-                  style: Theme.of(context).textTheme.bodySmall,
-                ),
-            ],
+        const SizedBox(height: 12),
+        Container(
+          width: 108,
+          height: 108,
+          decoration: BoxDecoration(
+            shape: BoxShape.circle,
+            color: color.withValues(alpha: 0.12),
+          ),
+          child: Icon(icon, size: 48, color: color),
+        ),
+        const SizedBox(height: 16),
+        Text(
+          label,
+          textAlign: TextAlign.center,
+          style: theme.textTheme.headlineSmall?.copyWith(color: color),
+        ),
+        const SizedBox(height: 6),
+        Text(
+          _detail,
+          textAlign: TextAlign.center,
+          style: theme.textTheme.bodyMedium?.copyWith(
+            color: scheme.onSurfaceVariant,
           ),
         ),
+        if (remedy != null) ...[
+          const SizedBox(height: 12),
+          OutlinedButton(
+            onPressed: remedy.onPressed,
+            child: Text(remedy.label),
+          ),
+        ],
       ],
     );
   }
+
+  /// Tek cümlelik gerekçe. Sıra teşhis sırası: grup yoksa proxy'nin durumu önemsiz,
+  /// dinleyici yoksa hücreselin durumu önemsiz.
+  String get _detail {
+    switch (state.status) {
+      case EngineStatus.idle:
+        return 'Erişim noktası kapalı. Dizüstü bağlanamaz.';
+      case EngineStatus.starting:
+        return 'Grup kuruluyor, birkaç saniye sürebilir.';
+      case EngineStatus.failed:
+        return state.errorMessage ?? 'Bilinmeyen hata.';
+      case EngineStatus.active:
+        if (state.isTunnelReady) {
+          final devices = state.connectedDeviceCount == 0
+              ? 'Bağlı cihaz yok'
+              : '${state.connectedDeviceCount} cihaz bağlı';
+          return '$devices · proxy ayarlanmadan internet gelmez.';
+        }
+        return _fault;
+    }
+  }
+
+  String get _fault {
+    if (state.proxyStatus == ProxyStatus.failed) {
+      return 'Dinleyici açılamadı: ${state.proxyErrorMessage ?? "bilinmeyen hata"}';
+    }
+    if (state.proxyStatus != ProxyStatus.listening) {
+      return 'Dinleyici henüz açık değil.';
+    }
+    if (!state.cellularReady) {
+      // cellularInterface'in asıl işi bu satır: "internet çalışmıyor"u adb kablosu
+      // olmadan, ekranda okunabilir bir şeye çeviriyor (§4.4).
+      final iface = state.cellularInterface;
+      final base =
+          'Hücresel ağ yok — dış bağlantılar açılamıyor.'
+          '${iface == null ? "" : " Arayüz: $iface."}';
+      // "Veri kapalı" ile "sinyal yok" ayrımı ek izin olmadan güvenilir okunamıyor:
+      // cümle bu yüzden "olabilir" diyor.
+      return cellularSettled ? '$base Hücresel veri kapalı olabilir.' : base;
+    }
+    return 'Grup ayakta değil.';
+  }
+
+  /// Hangi hatanın hangi ekranı açtığı. Düğme `errorCode`'dan seçiliyor, mesaj
+  /// metninden değil: metin değişir, kod değişmez. `unsupported` ve `channelLost`
+  /// bilerek düğmesiz — birincisinin çözümü yok, ikincisinin çözümü zaten Başlat.
+  _Remedy? get _remedy {
+    if (state.status == EngineStatus.failed) {
+      return switch (state.errorCode) {
+        EngineErrorCode.wifiOff => _Remedy("Wi-Fi'ı aç", bridge.openWifiPanel),
+        EngineErrorCode.busy => _Remedy(
+          'Wi-Fi ayarlarını aç',
+          bridge.openWifiPanel,
+        ),
+        EngineErrorCode.permission => _Remedy(
+          'Ayarları aç',
+          bridge.openAppSettings,
+        ),
+        EngineErrorCode.unsupported ||
+        EngineErrorCode.channelLost ||
+        EngineErrorCode.unknown => null,
+      };
+    }
+    // Hücresel yoksa çözüm internet paneli — veri anahtarı ve sinyal orada görünüyor.
+    final cellularFault =
+        state.isActive &&
+        state.proxyStatus == ProxyStatus.listening &&
+        !state.cellularReady;
+    if (cellularFault && cellularSettled) {
+      return _Remedy('İnternet ayarlarını aç', bridge.openInternetPanel);
+    }
+    return null;
+  }
 }
 
-/// SSID ve parola — dizüstünü bağlamak için gereken her şey.
-class _Credentials extends StatelessWidget {
-  const _Credentials({required this.state, required this.onEdit});
+/// Bir hatanın çözüm düğmesi.
+class _Remedy {
+  const _Remedy(this.label, this.onPressed);
+
+  final String label;
+  final VoidCallback onPressed;
+}
+
+/// Dizüstünü bağlamak için gereken her şey — **tek kart.**
+///
+/// Eskiden ikiye bölünmüştü (`_Credentials` ağ bilgisini, `_ProxyCard` proxy adreslerini
+/// taşıyordu) ama kullanıcı açısından ikisi aynı iş: "dizüstüne ne yazacağım".
+class _ConnectionCard extends StatelessWidget {
+  const _ConnectionCard({required this.state});
 
   final EngineState state;
-  final VoidCallback onEdit;
 
   @override
   Widget build(BuildContext context) {
+    final theme = Theme.of(context);
     return Card(
+      margin: EdgeInsets.zero,
       child: Padding(
         padding: const EdgeInsets.all(16),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Row(
-              children: [
-                Expanded(child: _CopyRow(label: 'Ağ adı', value: state.ssid!)),
-                const SizedBox(width: 8),
-                IconButton(
-                  onPressed: onEdit,
-                  icon: const Icon(Icons.edit_outlined),
-                  tooltip: 'Ağ adı ve parolayı değiştir',
-                ),
-              ],
-            ),
-            const Divider(height: 24),
-            _CopyRow(label: 'Parola', value: state.passphrase!, mono: true),
-            if (state.ownerAddress != null) ...[
+            if (state.ssid != null)
+              _CopyRow(label: 'Ağ adı', value: state.ssid!),
+            if (state.passphrase != null) ...[
               const Divider(height: 24),
-              _CopyRow(label: 'Telefon adresi', value: state.ownerAddress!),
+              _CopyRow(label: 'Parola', value: state.passphrase!, mono: true),
+            ],
+            if (state.proxyStatus == ProxyStatus.listening &&
+                state.ownerAddress != null) ...[
+              const Divider(height: 24),
+              // Adres ve portlar köprüden geliyor, hardcode değil.
+              _CopyRow(
+                label: 'SOCKS5 proxy',
+                value: '${state.ownerAddress}:${state.proxyPort}',
+                mono: true,
+              ),
+              const Divider(height: 24),
+              if (state.proxyHttpPort != null)
+                _CopyRow(
+                  label: 'HTTP proxy (Windows, Firefox)',
+                  value: '${state.ownerAddress}:${state.proxyHttpPort}',
+                  mono: true,
+                )
+              else
+                // Yarım çalışmayı gizlemiyoruz: SOCKS5 ayakta ama HTTP portu yok.
+                Text(
+                  'HTTP portu açılamadı — başka bir uygulama tutuyor olabilir. '
+                  'SOCKS5 çalışmaya devam ediyor.',
+                  style: theme.textTheme.bodySmall?.copyWith(
+                    color: theme.colorScheme.error,
+                  ),
+                ),
             ],
             if (state.band != null) ...[
               const SizedBox(height: 12),
-              Text(
-                'Band: ${state.band}',
-                style: Theme.of(context).textTheme.bodySmall,
-              ),
+              Text('Band: ${state.band}', style: theme.textTheme.bodySmall),
             ],
           ],
         ),
@@ -420,76 +592,13 @@ class _CopyRow extends StatelessWidget {
   }
 }
 
-/// Grup kurulamadı — **ve mümkünse çözümü.**
+/// Muafiyet alınmadığı sürece duran hatırlatma — kurulum sayfasının yerini alan satır.
 ///
-/// Eskiden yalnız mesajı basıyordu, mesaj da ham `reasonName`'di: Wi-Fi kapalıyken
-/// ekranda "Grup kurulamadı: BUSY" yazıyordu. Teşhis değil yanıltma — üstelik bu tuzak
-/// PROGRESS'in kontrol listesinde zaten yazılıydı, yani *biz* biliyorduk, kullanıcı
-/// bilmiyordu. Artık cümle insan dilinde ve yanında onu çözen düğme duruyor.
-///
-/// Düğme `errorCode`'dan seçiliyor, mesaj metninden değil: metin değişir, kod değişmez.
-class _ErrorCard extends StatelessWidget {
-  const _ErrorCard({required this.state, required this.bridge});
-
-  final EngineState state;
-  final NativeBridge bridge;
-
-  @override
-  Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
-    final remedy = _remedy;
-    return Card(
-      color: scheme.errorContainer,
-      child: Padding(
-        padding: const EdgeInsets.all(16),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text(
-              state.errorMessage ?? 'Bilinmeyen hata',
-              style: TextStyle(color: scheme.onErrorContainer),
-            ),
-            if (remedy != null) ...[
-              const SizedBox(height: 12),
-              OutlinedButton(
-                onPressed: remedy.onPressed,
-                child: Text(remedy.label),
-              ),
-            ],
-          ],
-        ),
-      ),
-    );
-  }
-
-  /// Hangi hatanın hangi ekranı açtığı. `unsupported` ve `channelLost` bilerek
-  /// düğmesiz: birincisinin çözümü yok, ikincisinin çözümü zaten dipteki Başlat.
-  _Remedy? get _remedy => switch (state.errorCode) {
-    EngineErrorCode.wifiOff => _Remedy("Wi-Fi'ı aç", bridge.openWifiPanel),
-    EngineErrorCode.busy => _Remedy('Wi-Fi ayarlarını aç', bridge.openWifiPanel),
-    EngineErrorCode.permission => _Remedy('Ayarları aç', bridge.openAppSettings),
-    EngineErrorCode.unsupported ||
-    EngineErrorCode.channelLost ||
-    EngineErrorCode.unknown => null,
-  };
-}
-
-/// Bir hatanın çözüm düğmesi.
-class _Remedy {
-  const _Remedy(this.label, this.onPressed);
-
-  final String label;
-  final VoidCallback onPressed;
-}
-
-/// Muafiyet alınmadığı sürece duran hatırlatma — ve oraya götüren yol.
-///
-/// §7 savunma katmanı 2 muafiyeti "opsiyonel ayar değil, kurulum adımı" diye yazıyor.
-/// Kurulum ekranı atlanabiliyor ama adım burada görünür kalıyor: muafiyetsiz bir
-/// proxy'nin öldürülmesi tam olarak §7'nin sessiz başarısızlığı — dizüstü internetini
-/// kaybediyor, kullanıcı anında fark etmiyor.
-class _SetupCard extends StatelessWidget {
-  const _SetupCard({required this.onOpen});
+/// §7 savunma katmanı 2 muafiyeti "opsiyonel ayar değil" diye yazıyor; alt sayfa bir kez
+/// soruyor, bu satır da ondan sonra görünür kalıyor. Muafiyetsiz bir proxy'nin
+/// öldürülmesi tam olarak §7'nin sessiz başarısızlığı.
+class _BatteryChip extends StatelessWidget {
+  const _BatteryChip({required this.onOpen});
 
   final VoidCallback onOpen;
 
@@ -499,336 +608,113 @@ class _SetupCard extends StatelessWidget {
     return Card(
       margin: EdgeInsets.zero,
       color: theme.colorScheme.secondaryContainer,
-      child: Padding(
-        padding: const EdgeInsets.fromLTRB(16, 12, 8, 12),
-        child: Row(
-          children: [
-            Icon(
-              Icons.battery_alert_outlined,
-              color: theme.colorScheme.onSecondaryContainer,
-            ),
-            const SizedBox(width: 12),
-            Expanded(
-              child: Text(
-                'Pil optimizasyonu muafiyeti verilmedi — telefon tüneli '
-                'uyutabilir.',
-                style: theme.textTheme.bodyMedium?.copyWith(
-                  color: theme.colorScheme.onSecondaryContainer,
-                ),
+      child: InkWell(
+        onTap: onOpen,
+        borderRadius: BorderRadius.circular(12),
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(16, 12, 12, 12),
+          child: Row(
+            children: [
+              Icon(
+                Icons.battery_saver_outlined,
+                size: 20,
+                color: theme.colorScheme.onSecondaryContainer,
               ),
-            ),
-            TextButton(onPressed: onOpen, child: const Text('Kur')),
-          ],
-        ),
-      ),
-    );
-  }
-}
-
-/// Tünel hazır mı — ve hazır değilse **neden**.
-///
-/// ARCHITECTURE.md §7 uygulamanın işini "sessiz başarısızlığı önlemek" diye tanımlıyor:
-/// proxy ölünce dizüstü internetini kaybeder ama kullanıcı anında anlamaz. Aşama 2'nin
-/// o borcu ödediği yer bu kart.
-///
-/// Üç koşulun hepsi gerekiyor (`isTunnelReady`): grup ayakta + dinleyici açık +
-/// hücresel referans geçerli. Biri düştüyse kart hangisi olduğunu söylüyor — "çalışmıyor"
-/// demek teşhis değil.
-class _ProxyCard extends StatelessWidget {
-  const _ProxyCard({
-    required this.state,
-    required this.onOpenInternetPanel,
-    required this.cellularSettled,
-  });
-
-  final EngineState state;
-
-  final VoidCallback onOpenInternetPanel;
-
-  /// Hücresel ipucunu göstermek için grup yeterince uzun süre ayakta mı
-  /// (`_HotspotScreenState._activeSince`).
-  final bool cellularSettled;
-
-  @override
-  Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
-    final ready = state.isTunnelReady;
-    final fault = _fault;
-
-    return Card(
-      color: ready ? null : scheme.errorContainer,
-      child: Padding(
-        padding: const EdgeInsets.all(16),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Row(
-              children: [
-                Icon(
-                  ready ? Icons.vpn_lock_rounded : Icons.error_outline_rounded,
-                  size: 18,
-                  color: ready ? null : scheme.onErrorContainer,
-                ),
-                const SizedBox(width: 8),
-                Text(
-                  ready ? 'Tünel hazır' : 'Tünel hazır değil',
-                  style: Theme.of(context).textTheme.titleSmall?.copyWith(
-                    color: ready ? null : scheme.onErrorContainer,
+              const SizedBox(width: 12),
+              Expanded(
+                child: Text(
+                  'Telefon tüneli uyutabilir — pil izni verilmedi',
+                  style: theme.textTheme.bodyMedium?.copyWith(
+                    color: theme.colorScheme.onSecondaryContainer,
                   ),
                 ),
-              ],
-            ),
-            const SizedBox(height: 12),
-            if (ready) ...[
-              // Dizüstüne elle girilecek satırlar. Adres ve portlar köprüden geliyor,
-              // hardcode değil.
-              _CopyRow(
-                label: 'SOCKS5 proxy',
-                value: '${state.ownerAddress}:${state.proxyPort}',
-                mono: true,
               ),
-              const SizedBox(height: 8),
-              if (state.proxyHttpPort != null)
-                _CopyRow(
-                  label: 'HTTP proxy',
-                  value: '${state.ownerAddress}:${state.proxyHttpPort}',
-                  mono: true,
-                )
-              else
-                // Yarım çalışmayı gizlemiyoruz: SOCKS5 ayakta ama HTTP portu yok.
-                Text(
-                  'HTTP portu açılamadı — başka bir uygulama tutuyor olabilir. '
-                  'SOCKS5 çalışmaya devam ediyor.',
-                  style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                    color: scheme.error,
-                  ),
-                ),
-            ] else ...[
-              Text(
-                fault,
-                style: TextStyle(color: scheme.onErrorContainer),
+              Icon(
+                Icons.chevron_right,
+                color: theme.colorScheme.onSecondaryContainer,
               ),
-              // Hücresel yoksa tek olası sebep veri anahtarı değil (sinyal de olabilir)
-              // ve uygulama ikisini ek izin almadan güvenilir ayıramıyor — cümle bu
-              // yüzden "olabilir" diyor. Doğrulanamayan şeyi doğrulanmış gibi yazmamak
-              // Adım 1'in Samsung uyku adımındaki disiplinin aynısı.
-              if (_cellularFault && cellularSettled) ...[
-                const SizedBox(height: 8),
-                Text(
-                  'Hücresel veri kapalı olabilir — panelde veri anahtarını ve '
-                  'sinyali görebilirsin.',
-                  style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                    color: scheme.onErrorContainer,
-                  ),
-                ),
-                const SizedBox(height: 8),
-                OutlinedButton(
-                  onPressed: onOpenInternetPanel,
-                  child: const Text('İnternet ayarlarını aç'),
-                ),
-              ],
             ],
-            const SizedBox(height: 12),
-            Text(
-              ready
-                  // §6: proxy ayarlanmadan internet gelmemesi doğru davranış.
-                  // Yazılmazsa regresyon gibi okunur.
-                  ? 'macOS: sistem SOCKS ayarına ilk adresi gir. '
-                        'Windows ve Firefox: HTTP/HTTPS proxy alanlarına ikinci adresi. '
-                        'Proxy ayarlanmadan internet gelmez.'
-                  : 'Bu haldeyken dizüstü internete çıkamaz.',
-              style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                color: ready ? null : scheme.onErrorContainer,
-              ),
-            ),
-          ],
+          ),
         ),
       ),
     );
   }
-
-  /// Düşen koşul hücresel mi — ipucu ve düğme yalnız o zaman çıkıyor. Sıra [_fault]
-  /// ile aynı: dinleyici açık değilse hücreselin durumu zaten önemsiz.
-  bool get _cellularFault =>
-      state.proxyStatus == ProxyStatus.listening && !state.cellularReady;
-
-  /// Üç koşuldan **hangisi** düştü. Sıra teşhis sırası: dinleyici yoksa hücresel
-  /// referansın durumu zaten önemsiz.
-  String get _fault {
-    if (state.proxyStatus == ProxyStatus.failed) {
-      return 'Dinleyici açılamadı: ${state.proxyErrorMessage ?? "bilinmeyen hata"}';
-    }
-    if (state.proxyStatus != ProxyStatus.listening) {
-      return 'Dinleyici henüz açık değil.';
-    }
-    if (!state.cellularReady) {
-      // cellularInterface'in asıl işi bu satır: "internet çalışmıyor"u adb kablosu
-      // olmadan, ekranda okunabilir bir şeye çeviriyor (§4.4).
-      return 'Hücresel ağ yok — dış bağlantılar açılamıyor.'
-          '${state.cellularInterface == null ? "" : " Arayüz: ${state.cellularInterface}."}';
-    }
-    return 'Grup ayakta değil.';
-  }
 }
 
-class _Actions extends StatelessWidget {
-  const _Actions({required this.state, required this.bridge});
-
-  final EngineState state;
-  final NativeBridge bridge;
-
-  @override
-  Widget build(BuildContext context) {
-    if (state.isActive) {
-      return OutlinedButton.icon(
-        onPressed: bridge.stopGroup,
-        icon: const Icon(Icons.stop_rounded),
-        label: const Text('Durdur'),
-      );
-    }
-    return FilledButton.icon(
-      onPressed: state.isBusy ? null : bridge.startGroup,
-      icon: const Icon(Icons.play_arrow_rounded),
-      label: Text(state.isBusy ? 'Kuruluyor…' : 'Erişim noktasını başlat'),
-    );
-  }
-}
-
-/// Grup yokken ayarlara giden satır.
-///
-/// Ad ve parola grup ayakta değilken de düzenlenebilir olmalı: kullanıcı dizüstünü
-/// bağlamadan önce parolayı belirlemek isteyebilir ve o sırada ekranda bilgi kartı yok.
-class _SettingsRow extends StatelessWidget {
-  const _SettingsRow({required this.onEdit});
-
-  final VoidCallback onEdit;
-
-  @override
-  Widget build(BuildContext context) {
-    return Card(
-      child: ListTile(
-        leading: const Icon(Icons.wifi_password_outlined),
-        title: const Text('Ağ adı ve parola'),
-        subtitle: const Text('Başlatmadan önce değiştirebilirsin'),
-        trailing: const Icon(Icons.chevron_right),
-        onTap: onEdit,
-      ),
-    );
-  }
-}
-
-/// Taşınan veri: bu oturum ve kurulumdan beri toplam.
+/// Taşınan veri — **tek satır.**
 ///
 /// **Neden iki sayı.** Oturum değeri teşhis için ("şu indirme gerçekten proxy'den mi
 /// geçti"), kalıcı toplam ise projenin asıl sorusu için ("bu pakette ne kadar yaktım").
-/// İkisi ayrı kaynaklardan geliyor: oturum `start()`'ta sıfırlanıyor, toplam
-/// `SharedPreferences`'ta yaşıyor ve süreç ölse de duruyor.
-///
-/// Değerler **akıştan değil** `getState`ten; akış olayları sayaç taşımıyor (§7).
-class _UsageCard extends StatelessWidget {
-  const _UsageCard({required this.usage, required this.onReset});
+/// Değerler akıştan değil `getState`ten geliyor (§7).
+class _UsageRow extends StatelessWidget {
+  const _UsageRow({required this.usage, required this.onReset});
 
   final EngineState? usage;
   final VoidCallback onReset;
 
   @override
   Widget build(BuildContext context) {
-    final state = usage;
     final theme = Theme.of(context);
-    return Card(
-      child: Padding(
-        padding: const EdgeInsets.all(16),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Row(
-              children: [
-                const Icon(Icons.data_usage_rounded, size: 18),
-                const SizedBox(width: 8),
-                Expanded(
-                  child: Text('Taşınan veri', style: theme.textTheme.titleSmall),
-                ),
-                if (state != null && state.totalBytes > 0)
-                  TextButton(onPressed: onReset, child: const Text('Sıfırla')),
-              ],
-            ),
-            const SizedBox(height: 12),
-            if (state == null)
-              // Motor henüz cevap vermedi. "0 B" yazmak yanlış bilgi olurdu.
-              Text('Ölçülüyor…', style: theme.textTheme.bodySmall)
-            else ...[
-              _UsageRow(
-                label: 'Bu oturum',
-                total: state.sessionBytes,
-                up: state.sessionUp,
-                down: state.sessionDown,
-                emphasize: false,
-              ),
-              const Divider(height: 20),
-              _UsageRow(
-                label: 'Toplam',
-                total: state.totalBytes,
-                up: state.totalUp,
-                down: state.totalDown,
-                emphasize: true,
-              ),
-              if (state.activeConnections > 0) ...[
-                const SizedBox(height: 12),
-                Text(
-                  '${state.activeConnections} açık bağlantı',
-                  style: theme.textTheme.bodySmall,
-                ),
-              ],
-            ],
-          ],
+    final state = usage;
+    return Row(
+      children: [
+        Icon(
+          Icons.swap_vert_rounded,
+          size: 20,
+          color: theme.colorScheme.onSurfaceVariant,
         ),
-      ),
+        const SizedBox(width: 10),
+        Expanded(
+          child: Text(
+            state == null
+                ? 'Veri sayacı yükleniyor…'
+                : 'Bu oturum ${formatBytes(state.sessionBytes)} · '
+                      'toplam ${formatBytes(state.totalBytes)}',
+            style: theme.textTheme.bodyMedium,
+          ),
+        ),
+        IconButton(
+          onPressed: onReset,
+          icon: const Icon(Icons.restart_alt_rounded, size: 20),
+          tooltip: 'Toplam sayacı sıfırla',
+        ),
+      ],
     );
   }
 }
 
-class _UsageRow extends StatelessWidget {
-  const _UsageRow({
-    required this.label,
-    required this.total,
-    required this.up,
-    required this.down,
-    required this.emphasize,
+/// Ekranın tek birincil eylemi, dipte sabit.
+class _PrimaryAction extends StatelessWidget {
+  const _PrimaryAction({
+    required this.state,
+    required this.onStart,
+    required this.onStop,
   });
 
-  final String label;
-  final int total;
-  final int up;
-  final int down;
-  final bool emphasize;
+  final EngineState state;
+  final VoidCallback onStart;
+  final VoidCallback onStop;
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    return Row(
-      crossAxisAlignment: CrossAxisAlignment.end,
-      children: [
-        Expanded(
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(label, style: theme.textTheme.bodySmall),
-              const SizedBox(height: 2),
-              Text(
-                formatBytes(total),
-                style: emphasize
-                    ? theme.textTheme.headlineSmall
-                    : theme.textTheme.titleMedium,
-              ),
-            ],
-          ),
-        ),
-        // Yön kırılımı teşhis için: yalnız indirme varsa yükleme yolu çalışmıyor demek.
-        Text(
-          '↓ ${formatBytes(down)}   ↑ ${formatBytes(up)}',
-          style: theme.textTheme.bodySmall,
-        ),
-      ],
+    final style = FilledButton.styleFrom(
+      minimumSize: const Size.fromHeight(56),
+      textStyle: Theme.of(context).textTheme.titleMedium,
+    );
+
+    if (state.isActive) {
+      return FilledButton.tonalIcon(
+        onPressed: onStop,
+        style: style,
+        icon: const Icon(Icons.stop_rounded),
+        label: const Text('Durdur'),
+      );
+    }
+    return FilledButton.icon(
+      onPressed: state.isBusy ? null : onStart,
+      style: style,
+      icon: const Icon(Icons.play_arrow_rounded),
+      label: Text(state.isBusy ? 'Kuruluyor…' : 'Başlat'),
     );
   }
 }

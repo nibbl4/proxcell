@@ -1,41 +1,36 @@
-/// §7 savunma katmanı 2'nin iki kurulum adımının hali.
+/// Pil muafiyetinin hali — §7 savunma katmanı 2.
 ///
-/// Elle yazıldı, `freezed` yok — `engine_state.dart` ile aynı gerekçe (model sayısı
-/// Aşama 5'te artınca). Alan isimleri Kotlin tarafındaki `SetupGateway.Key` ile birebir.
-///
-/// **İki alan, iki ayrı güven seviyesi.** [batteryExempt] sistemden okunuyor, yani
-/// gerçek. [sleepStepDone] yalnızca kullanıcının "yaptım" dediğinin kaydı: Samsung'un
-/// uygulama uyku listesi için public API yok. Ekran ikisini aynı görünümde göstermiyor —
-/// doğrulanamayan adımı doğrulanmış gibi çizmek §7'nin sessiz başarısızlığı olurdu.
+/// Elle yazıldı, `freezed` yok (`engine_state.dart` ile aynı gerekçe).
+/// Alan isimleri Kotlin tarafındaki `SetupGateway.Key` ile birebir.
 class SetupStatus {
   const SetupStatus({
     this.batteryExempt = false,
-    this.sleepStepDone = false,
-    this.setupSeen = false,
+    this.batteryPromptShown = false,
     this.sleepScreenAvailable = false,
   });
 
-  /// Köprüden cevap gelene kadar geçerli olan varsayım: hiçbir adım yapılmadı.
-  static const SetupStatus unknown = SetupStatus();
+  /// Köprüden cevap gelene kadar geçerli olan varsayım.
+  ///
+  /// `batteryPromptShown` burada **true**: bilinmezken alt sayfayı açmak, cevap geç
+  /// geldiği için kullanıcının önüne gereksiz bir sayfa atmak olurdu. Bir sonraki
+  /// başlatmada gerçek değerle açılır.
+  static const SetupStatus unknown = SetupStatus(batteryPromptShown: true);
 
   factory SetupStatus.fromMap(Map<Object?, Object?> map) => SetupStatus(
     batteryExempt: (map['batteryExempt'] as bool?) ?? false,
-    sleepStepDone: (map['sleepStepDone'] as bool?) ?? false,
-    setupSeen: (map['setupSeen'] as bool?) ?? false,
+    batteryPromptShown: (map['batteryPromptShown'] as bool?) ?? false,
     sleepScreenAvailable: (map['sleepScreenAvailable'] as bool?) ?? false,
   );
 
   /// `PowerManager.isIgnoringBatteryOptimizations` — **okunan** durum.
   final bool batteryExempt;
 
-  /// Kullanıcının onayı — doğrulama değil.
-  final bool sleepStepDone;
+  /// Alt sayfa daha önce gösterildi mi (ikinci kez rahatsız etmemek için).
+  final bool batteryPromptShown;
 
-  /// Kurulum ekranı bir kez görüldü mü; ilk açılış kapısının tek ölçütü.
-  final bool setupSeen;
-
-  /// Samsung'un bakım ekranı bu cihazda açılabiliyor mu (metin buna göre değişiyor).
+  /// Samsung'un bakım ekranı bu cihazda açılabiliyor mu.
   final bool sleepScreenAvailable;
 
-  bool get complete => batteryExempt && sleepStepDone;
+  /// Alt sayfa kendiliğinden açılmalı mı: muafiyet yok **ve** daha önce sorulmadı.
+  bool get shouldPrompt => !batteryExempt && !batteryPromptShown;
 }
