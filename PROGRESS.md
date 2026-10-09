@@ -1319,7 +1319,7 @@ veya "stay awake" **değiştirilmedi** — `precheck.sh` de hiçbir şeyi deği�
 rapor ediyor. Kalıcı çözüm Aşama 4'ün ön plan servisi.
 
 
-## Aşama 4 — Servise taşı  [0/?]
+## Aşama 4 — Servise taşı  [3/6]
 
 **03.10'da bu aşamanın bir parçası sıranın başına geçti** — gerekçe yukarıdaki "Sıra neden
 değişti". Aşama ikiye ayrıldı: Adım 0 saha belirtisini kaldırıyor, kalanı §7'nin asıl işi.
@@ -1328,13 +1328,17 @@ değişti". Aşama ikiye ayrıldı: Adım 0 saha belirtisini kaldırıyor, kalan
       `service/NotificationFactory.kt`, `connectedDevice` tipi, manifestte eksik üç izin,
       motorun sahipliği Activity'den servise. Pil/ölüm/sağlık **yok**.
       Başarı ölçütü: uygulama ekranda değilken Safari sayfa açmaya devam ediyor.
-- [ ] **Adım 1 — muafiyet akışı.** ⏳ **Kod yazıldı (08.10), cihazda doğrulanmadı** —
-      ayrıntı ve doğrulama komutları aşağıdaki "Adım 1" bölümünde. Pil optimizasyonu +
-      Samsung uygulama uykusu, kurulum adımı olarak sunuluyor (§7 savunma katmanı 2).
-- [ ] **Adım 1b — iki sertleştirme (kullanıcı isteği, 08.10).** ⏳ **Kod yazıldı, cihazda
-      doğrulanmadı.** Bildirim durdurmadan silinemiyor; grup hatalarının mesajı insan
-      cümlesine ve çözüm düğmesine kavuştu. §9'un listesinde yoktu — araya girdi,
-      gerekçe aşağıdaki "Adım 1b" bölümünde. Adım 2'nin yerine geçmiyor.
+- [x] **Adım 1 — muafiyet akışı.** ✅ **09.10'da test device'da doğrulandı** (muafiyet
+      `deviceidle whitelist`'te). Sunumu Adım 1c'de değişti: kurulum sayfası yerine
+      ilk başarılı başlatmadan sonra alt sayfa (§7 savunma katmanı 2 duruyor).
+- [x] **Adım 1b — iki sertleştirme (kullanıcı isteği).** ✅ **09.10'da doğrulandı.**
+      Bildirim durdurmadan silinemiyor (`bildirim kaydırıldı — geri kondu`); Wi-Fi
+      kapalıyken BUSY yerine insan cümlesi + çözüm düğmesi + otomatik yeniden deneme
+      (`Wi-Fi açıldı — bekleyen başlatma sürdürülüyor` → `grup kuruldu`). §9'un
+      listesinde yoktu, araya girdi. Adım 2'nin yerine geçmiyor.
+- [x] **Adım 1c — kapılar kalktı, arayüz yeniden kuruldu (kullanıcı isteği).** ✅
+      **09.10.** Ayrıntı aşağıdaki "Adım 1c" bölümünde; oradan dört küçük doğrulama
+      açık kaldı.
 - [ ] **Adım 2 — ölüm tespiti + kendini izleme** (§7 savunma katmanları 3-4).
 - [ ] **Adım 3 — `IdleShutdownWatcher` + `BatteryPolicy`** (§7'nin en etkili kalemi:
       boşta otomatik kapanma).
