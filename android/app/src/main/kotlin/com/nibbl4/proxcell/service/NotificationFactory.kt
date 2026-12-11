@@ -83,13 +83,20 @@ class NotificationFactory(private val context: Context) {
     fun notify(notification: Notification) = manager.notify(NOTIFICATION_ID, notification)
 
     /**
+     * The persistent notification - **three facts and one button**: is it working, how many
+     * devices are on it, how much data this session used, and Stop.
+     *
+     * Addresses and ports were dropped from it: they are needed once, while setting up the
+     * laptop, and the app shows them; in a notification that stays for hours they were noise.
+     * When something is wrong the text switches to **which** condition failed - "not working" is
+     * not a diagnosis (section 7).
+     *
      * @param state the last state from `StateRelay`; null if the service has not seen a publish yet.
-     * @param sessionBytes the total bytes carried in this session; if null no line is written.
+     * @param sessionBytes the total bytes carried in this session.
      * @param notes lines added by the policy layers (battery level, approaching idle shutdown).
-     *   The text is **produced by the policy**, not this class: the side that knows the threshold
-     *   and hysteresis is `BatteryPolicy`/`IdleShutdownWatcher`, keeping a copy of them here
-     *   would let the two places drift apart. An empty list is the normal state - the
-     *   notification stays narrow.
+     *   They appear only when the notification is expanded: the collapsed line stays the same
+     *   three facts, and the urgent version of each note already arrives as its own notification
+     *   ([notice]). The text is produced by the policy, not here, so the thresholds live in one place.
      */
     fun build(
         state: Map<String, Any?>?,
@@ -97,19 +104,19 @@ class NotificationFactory(private val context: Context) {
         notes: List<String> = emptyList(),
     ): Notification {
         val ready = isTunnelReady(state)
-        val detail = if (ready) readyLine(state) else fault(state)
-        val usage = sessionBytes?.takeIf { it > 0 }?.let { " · ${formatBytes(it)}" } ?: ""
-        // Notes go on the second line: the first line is "what runs where", the notes are "what
-        // is about to change". Folding them into a single line made both unreadable.
-        val extra = if (notes.isEmpty()) "" else "\n" + notes.joinToString("\n")
+        val title = when {
+            ready -> "Proxcell is on"
+            state?.get(Channels.StateKey.STATUS) == Channels.Status.STARTING -> "Proxcell is starting"
+            else -> "Proxcell is not working"
+        }
+        val summary = if (ready) usageLine(state, sessionBytes ?: 0L) else fault(state)
+        val expanded = if (notes.isEmpty()) summary else summary + "\n" + notes.joinToString("\n")
 
         return Notification.Builder(context, CHANNEL_SERVICE)
             .setSmallIcon(R.drawable.ic_proxcell_notification)
-            .setContentTitle(if (ready) "Proxcell - tunnel ready" else "Proxcell - tunnel not ready")
-            // In the collapsed form the first of the notes shows; all of it is read when expanded.
-            .setContentText(notes.firstOrNull() ?: (detail + usage))
-            // A long diagnostic text does not fit on one line; it should be fully readable when expanded.
-            .setStyle(Notification.BigTextStyle().bigText(detail + usage + extra))
+            .setContentTitle(title)
+            .setContentText(summary)
+            .setStyle(Notification.BigTextStyle().bigText(expanded))
             .setContentIntent(openApp())
             .addAction(stopAction())
             // So the user cannot swipe it away: while the service is up the notification should
@@ -123,7 +130,20 @@ class NotificationFactory(private val context: Context) {
             .setDeleteIntent(dismissed())
             // A timestamp gives the impression of an event notification; this is an indicator.
             .setShowWhen(false)
+            // The device count changes during the session; re-posting must not buzz or flash.
+            .setOnlyAlertOnce(true)
             .build()
+    }
+
+    /** "2 devices · 148 MB used" - the device count comes from the proxy layer (section 4.3). */
+    private fun usageLine(state: Map<String, Any?>?, sessionBytes: Long): String {
+        val devices = (state?.get(Channels.StateKey.CLIENT_COUNT) as? Int) ?: 0
+        val who = when (devices) {
+            0 -> "No device yet"
+            1 -> "1 device"
+            else -> "$devices devices"
+        }
+        return "$who · ${formatBytes(sessionBytes)} used"
     }
 
     /**
@@ -201,18 +221,6 @@ class NotificationFactory(private val context: Context) {
         return state[Channels.StateKey.STATUS] == Channels.Status.ACTIVE &&
             state[Channels.StateKey.PROXY_STATUS] == Channels.ProxyStatus.LISTENING &&
             state[Channels.StateKey.CELLULAR_READY] == true
-    }
-
-    /** The line to enter on the laptop - the address and ports come from the state, not hardcoded. */
-    private fun readyLine(state: Map<String, Any?>?): String {
-        val address = state?.get(Channels.StateKey.OWNER_ADDRESS) as? String
-        val port = state?.get(Channels.StateKey.PROXY_PORT) as? Int
-        val httpPort = state?.get(Channels.StateKey.PROXY_HTTP_PORT) as? Int
-        val ssid = state?.get(Channels.StateKey.SSID) as? String
-        val socks = if (address != null && port != null) "SOCKS5 $address:$port" else "SOCKS5 ready"
-        // If the HTTP port could not be opened the line is not written at all; the notification is narrow, the screen gives the detail.
-        val http = if (address != null && httpPort != null) " · HTTP $address:$httpPort" else ""
-        return if (ssid == null) socks + http else "$ssid · $socks$http"
     }
 
     /**
