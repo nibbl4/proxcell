@@ -5,36 +5,35 @@ import java.net.InetAddress
 import java.nio.ByteBuffer
 
 /**
- * HTTP proxy el sıkışması — ikinci portun (8080) protokolü.
+ * The HTTP proxy handshake - the second port's (8080) protocol.
  *
- * **Niçin SOCKS5 yetmedi (ARCHITECTURE.md §6, §10).** Windows'un SOCKS desteği zayıf ve NetShare
- * de PAC yoluna gitmiş; Firefox ise macOS'un sistem SOCKS ayarını devralmıyor görünüyor.
- * İkisinin de sağlam devraldığı şey sistem **HTTP proxy** ayarı. Proje iki hedef
- * istemciden birini (Windows) hiç deneyemedi; bu port o kapıyı açıyor.
+ * **Why SOCKS5 was not enough (ARCHITECTURE.md sections 6, 10).** Windows' SOCKS support is weak
+ * and the closed-source app this replaces also went the PAC way; Firefox does not seem to inherit
+ * macOS's system SOCKS setting. What both inherit reliably is the system **HTTP proxy** setting.
+ * The project could never try one of its two target clients (Windows); this port opens that door.
  *
- * **İki biçim, tek ayrıştırıcı.** Sistem HTTP proxy ayarlandığında istemci iki farklı
- * şekilde konuşuyor:
+ * **Two forms, one parser.** When the system HTTP proxy is set the client talks in two different ways:
  *
- * | İstek | Biçim | Bizim işimiz |
+ * | Request | Form | Our job |
  * | --- | --- | --- |
- * | `https://…` | `CONNECT host:443 HTTP/1.1` | Kör tünel — TLS'e dokunulmuyor (§5) |
- * | `http://…` | `GET http://host/yol HTTP/1.1` (absolute-form) | Başlık yeniden yazılıyor (Adım 3b) |
+ * | `https://...` | `CONNECT host:443 HTTP/1.1` | Blind tunnel - TLS is not touched (section 5) |
+ * | `http://...` | `GET http://host/path HTTP/1.1` (absolute-form) | The header is rewritten (Step 3b) |
  *
- * **Düz HTTP'nin zor kısmı keep-alive'dı.** Bir proxy bağlantısı arka arkaya *farklı*
- * host'lara istek taşıyabiliyor; körü körüne röle yapan bir proxy ikinci isteği yanlış
- * sunucuya gönderir — sessiz ve kötü bir hata. Gerçek çözümü cevabı ayrıştırmak
- * (`Content-Length`/chunked), yani tam bir HTTP proxy yazmak; §10 onu kapsam dışı
- * bırakıyor. Gerek de kalmadı: istek başlığı yeniden yazılırken **`Connection: close`**
- * konuyor. Sunucu cevabı verip kapatıyor, cevabın kendi `Connection: close`'u istemciye
- * olduğu gibi geçiyor, istemci sonraki istek için yeni bağlantı açıyor — tek bağlantı,
- * tek istek, tek host. Bedeli istek başına bir TCP el sıkışması; düz HTTP zaten seyrek ve
- * TLS maliyeti yok. **Cevaba hiç dokunulmuyor.**
+ * **The hard part of plain HTTP was keep-alive.** A proxy connection can carry requests to
+ * *different* hosts back to back; a blindly relaying proxy would send the second request to the
+ * wrong server - a silent and nasty bug. The real fix is parsing the response
+ * (`Content-Length`/chunked), i.e. writing a full HTTP proxy; section 10 leaves that out of
+ * scope. It also turned out not to be needed: when the request header is rewritten **`Connection: close`**
+ * is added. The server gives the reply and closes, the reply's own `Connection: close` passes to
+ * the client as is, the client opens a new connection for the next request - one connection,
+ * one request, one host. The cost is a TCP handshake per request; plain HTTP is rare anyway and
+ * has no TLS cost. **The reply is never touched.**
  *
- * `Socks5Handshake` ile aynı sözleşme: bloklamıyor, soket görmüyor, eksik baytta
- * [ProxyHandshake.Step.NeedMore] dönüp tamponu olduğu gibi bırakıyor.
+ * The same contract as `Socks5Handshake`: does not block, sees no socket, on missing bytes
+ * returns [ProxyHandshake.Step.NeedMore] and leaves the buffer as it is.
  */
 class HttpProxyHandshake(
-    /** İstek proxy'nin kendisine geldiğinde sunulacak PAC ve kurulum sayfası. */
+    /** The PAC and setup page to serve when the request comes to the proxy itself. */
     private val pages: SetupPages? = null,
 ) : ProxyHandshake {
 
@@ -43,18 +42,18 @@ class HttpProxyHandshake(
     override val bufferSize get() = BUFFER_SIZE
 
     /**
-     * Ret cevabı durum satırı + başlık + okunabilir gövde: en uzun hal ~300 bayt.
-     * 1 KiB rahat yetiyor ve yalnız el sıkışma süresince duruyor.
+     * The reject reply is a status line + headers + a readable body: the longest case is ~300 bytes.
+     * 1 KiB is comfortably enough and it is held only for the duration of the handshake.
      */
     override val controlBufferSize get() = 1024
 
     override var lastWarning: String? = null
         private set
 
-    /** CONNECT mi absolute-form mu — cevabın şeklini bu belirliyor. */
+    /** CONNECT or absolute-form - this determines the shape of the reply. */
     private var tunnelMode = true
 
-    /** Düz HTTP'de upstream'e gidecek yeniden yazılmış başlık. */
+    /** The rewritten header to go to upstream in plain HTTP. */
     private var rewritten: ByteArray = ProxyHandshake.EMPTY
 
     override fun feed(buffer: ByteBuffer): ProxyHandshake.Step {
@@ -63,37 +62,37 @@ class HttpProxyHandshake(
         val start = buffer.position()
         val headEnd = findHeadEnd(buffer)
         if (headEnd < 0) {
-            // Başlık bloğu bitmemiş. Tamponu doldurmaya devam — ama sonsuza kadar değil.
+            // The header block has not ended. Keep filling the buffer - but not forever.
             if (buffer.remaining() >= MAX_HEAD) {
                 done = true
                 return ProxyHandshake.Step.Reject(
                     Rep.GENERAL_FAILURE,
-                    "başlık bloğu $MAX_HEAD baytı aştı",
+                    "header block exceeded $MAX_HEAD bytes",
                 )
             }
             return ProxyHandshake.Step.NeedMore
         }
 
-        // Başlığın tamamı elimizde: tüketiyoruz, artanlar (TLS ClientHello ya da POST
-        // gövdesi) tamponda kalıyor ve röleye devredilecek.
+        // We have the whole header: we consume it, the remainder (a TLS ClientHello or a POST
+        // body) stays in the buffer and will be handed to the relay.
         val head = ByteArray(headEnd - start)
         buffer.get(head)
         done = true
 
-        // ISO-8859-1: her bayt tek karaktere birebir eşleniyor, yani 3b'de başlığı geri
-        // bayta çevirirken hiçbir şey bozulmuyor. HTTP başlıkları zaten ASCII.
+        // ISO-8859-1: every byte maps one-to-one to a single character, so nothing is corrupted
+        // when converting the header back to bytes in 3b. HTTP headers are ASCII anyway.
         val text = String(head, Charsets.ISO_8859_1)
         val lines = text.split("\r\n")
         val requestLine = lines.firstOrNull().orEmpty()
         if (requestLine.length > MAX_REQUEST_LINE) {
-            return ProxyHandshake.Step.Reject(Rep.GENERAL_FAILURE, "istek satırı çok uzun")
+            return ProxyHandshake.Step.Reject(Rep.GENERAL_FAILURE, "request line too long")
         }
 
         val parts = requestLine.split(' ')
         if (parts.size < 3) {
             return ProxyHandshake.Step.Reject(
                 Rep.GENERAL_FAILURE,
-                "bozuk istek satırı: ${requestLine.take(80)}",
+                "malformed request line: ${requestLine.take(80)}",
             )
         }
         val method = parts[0]
@@ -109,11 +108,11 @@ class HttpProxyHandshake(
     }
 
     /**
-     * `GET http://host/yol HTTP/1.1` — proxy'ye gelen düz HTTP isteği.
+     * `GET http://host/path HTTP/1.1` - a plain HTTP request that arrived at the proxy.
      *
-     * İstek satırı origin-form'a çevriliyor, hop-by-hop başlıklar atılıyor ve
-     * `Connection: close` ekleniyor. Sonuç [upstreamPrefix]'ten çıkıp upstream'e,
-     * istemciden artan gövde baytlarından önce gidiyor.
+     * The request line is converted to origin-form, hop-by-hop headers are dropped and
+     * `Connection: close` is added. The result leaves through [upstreamPrefix] to upstream,
+     * before the body bytes left over from the client.
      */
     private fun absoluteForm(
         method: String,
@@ -122,14 +121,14 @@ class HttpProxyHandshake(
         lines: List<String>,
     ): ProxyHandshake.Step {
         if (!uri.startsWith(SCHEME, ignoreCase = true)) {
-            // Origin-form (`GET /yol`): istek proxy'nin kendisine. PAC ve kurulum sayfası
-            // buradan çıkıyor — işletim sistemi PAC'i doğrudan, proxy'siz çekiyor.
+            // Origin-form (`GET /path`): the request is for the proxy itself. The PAC and the setup
+            // page come out of here - the operating system fetches the PAC directly, without a proxy.
             serveSelf(method, uri, lines)?.let { return it }
-            // Başka bir yol ya da `OPTIONS *`: istemci bizi proxy değil hedef sanıyor.
-            // Mesaj tarayıcıda görünecek.
+            // Some other path or `OPTIONS *`: the client takes us for the destination, not a proxy.
+            // The message will be visible in the browser.
             return ProxyHandshake.Step.Reject(
                 Rep.COMMAND_NOT_SUPPORTED,
-                "proxy isteği değil ($method ${uri.take(60)})",
+                "not a proxy request ($method ${uri.take(60)})",
             )
         }
 
@@ -137,21 +136,21 @@ class HttpProxyHandshake(
         val slash = authority.indexOf('/')
         val path = if (slash < 0) "/" else authority.substring(slash)
         if (slash >= 0) authority = authority.substring(0, slash)
-        // `user:pass@host` — kimlik bilgisi upstream'e taşınmıyor.
+        // `user:pass@host` - the credentials are not carried to upstream.
         authority.lastIndexOf('@').let { if (it >= 0) authority = authority.substring(it + 1) }
 
         val (host, port) = splitHostPort(authority)
             ?: return ProxyHandshake.Step.Reject(
                 Rep.ADDRESS_NOT_SUPPORTED,
-                "hedef ayrıştırılamadı: ${uri.take(80)}",
+                "could not parse the destination: ${uri.take(80)}",
             )
         val realPort = port ?: DEFAULT_HTTP_PORT
         if (realPort !in 1..65535) {
-            return ProxyHandshake.Step.Reject(Rep.ADDRESS_NOT_SUPPORTED, "geçersiz port: $realPort")
+            return ProxyHandshake.Step.Reject(Rep.ADDRESS_NOT_SUPPORTED, "invalid port: $realPort")
         }
 
-        // Proxy'si elle ayarlı bir tarayıcı kurulum sayfasını açarsa istek bize
-        // absolute-form geliyor. Hücresel ağdan kendimize bağlanmaya çalışmak yerine sun.
+        // If a browser with a manually set proxy opens the setup page the request reaches us as
+        // absolute-form. Serve it instead of trying to connect to ourselves over cellular.
         if (pages != null && host == pages.host && realPort == pages.httpPort) {
             serveSelf(method, path, lines)?.let { return it }
         }
@@ -161,12 +160,12 @@ class HttpProxyHandshake(
     }
 
     /**
-     * Başlığı yeniden yazar: origin-form istek satırı + hop-by-hop'suz başlıklar +
+     * Rewrites the header: origin-form request line + headers without hop-by-hop +
      * `Connection: close`.
      *
-     * Atılan başlıklar bağlantıya aittir, mesaja değil (RFC 7230 §6.1) ve upstream'e
-     * taşınmaları yanlış olur. `Transfer-Encoding` **atılmıyor**: gövde onunla
-     * çerçeveleniyor ve biz gövdeyi olduğu gibi aktarıyoruz.
+     * The dropped headers belong to the connection, not the message (RFC 7230 section 6.1) and
+     * carrying them to upstream would be wrong. `Transfer-Encoding` is **not dropped**: the body is
+     * framed with it and we pass the body through as is.
      */
     private fun rewriteHead(requestLine: String, headerLines: List<String>): ByteArray {
         val out = StringBuilder(requestLine).append(CRLF)
@@ -176,18 +175,17 @@ class HttpProxyHandshake(
             if (name in HOP_BY_HOP) continue
             out.append(line).append(CRLF)
         }
-        // Bu bağlantı tek istek taşıyacak — keep-alive belirsizliğinin tamamı burada bitiyor.
+        // This connection will carry a single request - the whole keep-alive ambiguity ends here.
         out.append("Connection: close").append(CRLF).append(CRLF)
         return out.toString().toByteArray(Charsets.ISO_8859_1)
     }
 
     /**
-     * [SetupPages]'in yollarından biriyse hazır cevap; değilse null.
+     * A ready reply if it is one of [SetupPages]'s paths; null otherwise.
      *
-     * `Accept`'te `text/html` olup olmadığı kökte (`/`) sayfa ile PAC arasında seçiyor:
-     * tarayıcı gezinmesi her zaman `text/html` ister, sistemin PAC çekicisi (macOS
-     * CFNetwork, Windows WinHTTP) istemez. Böylece ayar kutusuna `192.168.49.1:8080`
-     * yazmak yetiyor.
+     * Whether `Accept` contains `text/html` chooses between the page and the PAC at the root (`/`):
+     * browser navigation always asks for `text/html`, the system's PAC fetcher (macOS CFNetwork,
+     * Windows WinHTTP) does not. So typing `192.168.49.1:8080` into the setting box is enough.
      */
     private fun serveSelf(method: String, path: String, lines: List<String>): ProxyHandshake.Step? {
         if (pages == null) return null
@@ -197,34 +195,34 @@ class HttpProxyHandshake(
             it.startsWith("accept:", ignoreCase = true) && it.contains("text/html", ignoreCase = true)
         }
         val bytes = pages.respond(path, head, wantsHtml) ?: return null
-        return ProxyHandshake.Step.Serve(bytes, "sunuldu: $method ${path.take(60)}")
+        return ProxyHandshake.Step.Serve(bytes, "served: $method ${path.take(60)}")
     }
 
-    /** `CONNECT host:port HTTP/1.1` — authority-form, port zorunlu. */
+    /** `CONNECT host:port HTTP/1.1` - authority-form, the port is mandatory. */
     private fun connect(spec: String): ProxyHandshake.Step {
         val (host, port) = splitHostPort(spec)
             ?: return ProxyHandshake.Step.Reject(
                 Rep.ADDRESS_NOT_SUPPORTED,
-                "CONNECT hedefi ayrıştırılamadı: ${spec.take(80)}",
+                "could not parse the CONNECT target: ${spec.take(80)}",
             )
         if (port == null) {
             return ProxyHandshake.Step.Reject(
                 Rep.ADDRESS_NOT_SUPPORTED,
-                "CONNECT'te port zorunlu: ${spec.take(80)}",
+                "the port is mandatory in CONNECT: ${spec.take(80)}",
             )
         }
         if (port !in 1..65535) {
-            return ProxyHandshake.Step.Reject(Rep.ADDRESS_NOT_SUPPORTED, "geçersiz port: $port")
+            return ProxyHandshake.Step.Reject(Rep.ADDRESS_NOT_SUPPORTED, "invalid port: $port")
         }
         return ProxyHandshake.Step.Ready(target(host, port))
     }
 
     /**
-     * Sayısal adresi DNS'e sokmadan ayırıyoruz.
+     * We separate a numeric address without putting it through DNS.
      *
-     * SOCKS5'te bunu ATYP bayrağı söylüyordu; HTTP'de hedef metin, yani ayrımı biz
-     * yapmalıyız. `InetAddresses.isNumericAddress` (API 29+, minSdk 33) ad çözümlemesi
-     * yapmadan karar veriyor — `getByName` ile aynı şey değil, o bir adı DNS'e sorar.
+     * In SOCKS5 the ATYP flag said this; in HTTP the target is text, so we have to make the
+     * distinction. `InetAddresses.isNumericAddress` (API 29+, minSdk 33) decides without doing name
+     * resolution - not the same as `getByName`, which asks DNS for a name.
      */
     private fun target(host: String, port: Int): ProxyTarget =
         if (InetAddresses.isNumericAddress(host)) {
@@ -233,7 +231,7 @@ class HttpProxyHandshake(
             ProxyTarget(host, null, port)
         }
 
-    /** `host:port`, `host`, `[v6]:port`, `[v6]` → (host, port?) */
+    /** `host:port`, `host`, `[v6]:port`, `[v6]` -> (host, port?) */
     private fun splitHostPort(spec: String): Pair<String, Int?>? {
         if (spec.isEmpty()) return null
         if (spec.startsWith('[')) {
@@ -254,11 +252,11 @@ class HttpProxyHandshake(
     }
 
     /**
-     * `\r\n\r\n`'in **sonrasındaki** indeks, yoksa -1. Tampon ilerletilmiyor.
+     * The index **after** `\r\n\r\n`, or -1 if absent. The buffer is not advanced.
      *
-     * Yalnız CRLF kabul ediliyor: HTTP/1.1 bunu şart koşuyor ve tarayıcılarla curl
-     * istisnasız böyle gönderiyor. Çıplak `\n\n` kabul etmek, araya giren bir vekilin
-     * başlık sınırını bizden farklı görmesi anlamına gelir.
+     * Only CRLF is accepted: HTTP/1.1 requires it and browsers and curl send it this way without
+     * exception. Accepting a bare `\n\n` would mean an intervening proxy could see the header
+     * boundary differently from us.
      */
     private fun findHeadEnd(buffer: ByteBuffer): Int {
         var i = buffer.position()
@@ -275,36 +273,36 @@ class HttpProxyHandshake(
     }
 
     override fun replySuccess(): ByteArray = if (tunnelMode) {
-        // Gövde yok, başlık yok: bu satırdan sonrası istemciyle hedef arasında.
+        // No body, no headers: what comes after this line is between the client and the destination.
         "HTTP/1.1 200 Connection Established\r\n\r\n".toByteArray(Charsets.ISO_8859_1)
     } else {
-        // Düz HTTP'de cevabı sunucu yazıyor (Adım 3b).
+        // In plain HTTP the server writes the reply (Step 3b).
         ProxyHandshake.EMPTY
     }
 
     /**
-     * [Rep] kodunu HTTP durum satırına çevirir.
+     * Translates a [Rep] code to an HTTP status line.
      *
-     * Gövdeye tek satır Türkçe açıklama konuyor: tarayıcıda "bu site açılamadı" yerine
-     * **sebebi** görünsün. §7 uygulamanın işini sessiz başarısızlığı önlemek diye
-     * tanımlıyor; proxy'nin hata sayfası da o işin parçası.
+     * A one-line explanation goes into the body: so that the browser shows the **reason**
+     * instead of "this site can't be reached". Section 7 defines the app's job as preventing silent
+     * failure; the proxy's error page is part of that job too.
      */
     override fun upstreamPrefix(): ByteArray = rewritten
 
     override fun reply(rep: Int): ByteArray {
         val (code, reason, detail) = when (rep) {
             Rep.NETWORK_UNREACHABLE ->
-                Triple(502, "Bad Gateway", "Telefonun hücresel ağı yok — dış bağlantı açılamadı.")
+                Triple(502, "Bad Gateway", "The phone has no cellular network - the outbound connection could not be opened.")
             Rep.HOST_UNREACHABLE ->
-                Triple(502, "Bad Gateway", "Hedefe ulaşılamadı ya da adı çözümlenemedi.")
+                Triple(502, "Bad Gateway", "The destination was unreachable or its name could not be resolved.")
             Rep.CONNECTION_REFUSED ->
-                Triple(502, "Bad Gateway", "Hedef bağlantıyı reddetti.")
+                Triple(502, "Bad Gateway", "The destination refused the connection.")
             Rep.COMMAND_NOT_SUPPORTED ->
-                Triple(405, "Method Not Allowed", "Bu porta proxy isteği bekleniyor.")
+                Triple(405, "Method Not Allowed", "This port expects a proxy request.")
             Rep.ADDRESS_NOT_SUPPORTED ->
-                Triple(400, "Bad Request", "Hedef adresi ayrıştırılamadı.")
+                Triple(400, "Bad Request", "The destination address could not be parsed.")
             else ->
-                Triple(502, "Bad Gateway", "İstek karşılanamadı.")
+                Triple(502, "Bad Gateway", "The request could not be fulfilled.")
         }
         val body = "Proxcell: $detail\n"
         val bytes = body.toByteArray(Charsets.UTF_8)
@@ -312,7 +310,7 @@ class HttpProxyHandshake(
             append("HTTP/1.1 $code $reason\r\n")
             append("Content-Type: text/plain; charset=utf-8\r\n")
             append("Content-Length: ${bytes.size}\r\n")
-            // Bu bağlantı bitti: istemci yeniden kullanmaya çalışmasın.
+            // This connection is finished: the client should not try to reuse it.
             append("Connection: close\r\n\r\n")
         }
         return head.toByteArray(Charsets.ISO_8859_1) + bytes
@@ -320,16 +318,16 @@ class HttpProxyHandshake(
 
     companion object {
         /**
-         * El sıkışma tamponu — SOCKS5'in 512'sinin yerine 8 KiB.
+         * The handshake buffer - 8 KiB instead of SOCKS5's 512.
          *
-         * Tarayıcı bir CONNECT'te 300-900 bayt başlık gönderiyor (User-Agent, çerez yok),
-         * ama absolute-form istekte çerezlerle birlikte kilobaytlara çıkabiliyor. Tampon
-         * yalnız HTTP portundaki bağlantılar için ayrıldığı için SOCKS tarafı bu bedeli
-         * ödemiyor (bkz. [ProxyHandshake.bufferSize]).
+         * A browser sends 300-900 bytes of header on a CONNECT (User-Agent, no cookies), but in an
+         * absolute-form request it can reach kilobytes with cookies. Since the buffer is allocated
+         * only for connections on the HTTP port, the SOCKS side does not pay this cost (see
+         * [ProxyHandshake.bufferSize]).
          */
         const val BUFFER_SIZE = 8 * 1024
 
-        /** Bu boyuta kadar başlık biriktiriyoruz; aşarsa açık ret. */
+        /** We accumulate headers up to this size; beyond it, an explicit reject. */
         private const val MAX_HEAD = BUFFER_SIZE - 512
 
         private const val MAX_REQUEST_LINE = 4 * 1024
@@ -341,10 +339,10 @@ class HttpProxyHandshake(
         private const val DEFAULT_HTTP_PORT = 80
 
         /**
-         * Bağlantıya ait, mesaja değil (RFC 7230 §6.1) — upstream'e taşınmıyor.
+         * Belongs to the connection, not the message (RFC 7230 section 6.1) - not carried to upstream.
          *
-         * `Transfer-Encoding` bilerek listede **yok**: gövdeyi çerçeveleyen başlık o ve
-         * gövde olduğu gibi aktarılıyor.
+         * `Transfer-Encoding` is deliberately **not** in the list: it is the header that frames the
+         * body and the body is passed through as is.
          */
         private val HOP_BY_HOP = setOf(
             "proxy-connection",

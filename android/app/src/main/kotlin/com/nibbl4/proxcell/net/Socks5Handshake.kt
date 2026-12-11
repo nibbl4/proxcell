@@ -4,24 +4,24 @@ import java.net.InetAddress
 import java.nio.ByteBuffer
 
 /**
- * RFC 1928 el sıkışması — **sadece el sıkışma**, ve **bloklamadan.**
+ * The RFC 1928 handshake - **only the handshake**, and **non-blocking.**
  *
- * Soket açmaz, [CellularBinder]'ı tanımaz, röle bilmez, kanal görmez: tek girdisi bir
- * [ByteBuffer], tek çıktısı bir [Step].
+ * It opens no socket, does not know [CellularBinder], knows no relay, sees no channel: its only
+ * input is a [ByteBuffer], its only output a [Step].
  *
- * **Neden artımlı (Aşama 3 / Adım 1).** Aşama 2'de gövde `DataInputStream.readFully()`
- * ile bloklayordu ve bağlantı başına bir thread vardı. Selector döngüsünde bloklamak
- * yasak: tek thread bütün bağlantılara hizmet veriyor, bir istemcinin yarım gönderdiği
- * selam hepsini kitlerdi. El sıkışma ise minik ve sabit formatlı (ARCHITECTURE.md §2: "4 kısa
- * ikili mesaj") — eksik bayt gelince [ProxyHandshake.Step.NeedMore] dönüp tamponu olduğu gibi bırakmak
- * yeterli. Aşama 3 / Adım 3'ün HTTP CONNECT'i de aynı şekle ihtiyaç duyacak.
+ * **Why incremental (Stage 3 / Step 1).** In Stage 2 the body blocked with
+ * `DataInputStream.readFully()` and there was a thread per connection. Blocking in the selector
+ * loop is forbidden: a single thread serves all connections, a greeting a client sent halfway
+ * would lock them all up. The handshake is tiny and fixed-format (ARCHITECTURE.md section 2:
+ * "4 short binary messages") - when bytes are missing, returning [ProxyHandshake.Step.NeedMore]
+ * and leaving the buffer as it is is enough. Stage 3 / Step 3's HTTP CONNECT needs the same shape.
  *
- * **Kotlin `Byte` işaretli.** NMETHODS, domain uzunluk baytı ve iki port baytı — hepsi
- * `and 0xFF` ister. Beklenen el sıkışma hatalarının çoğu burada yaşıyor.
+ * **Kotlin `Byte` is signed.** NMETHODS, the domain length byte and the two port bytes all want
+ * `and 0xFF`. Most of the expected handshake bugs live here.
  *
- * Çağrı sözleşmesi: [feed]'e verilen tampon **drain modunda** (flip'lenmiş) olmalı.
- * Ayrıştırıcı tükettiği kadarını ilerletir; yetmeyen bir mesajda `position`'ı mesajın
- * başına geri alır, yani çağıran tamponu `compact()` ile doldurmaya devam edebilir.
+ * Call contract: the buffer given to [feed] must be in **drain mode** (flipped). The parser
+ * advances as much as it consumed; on an incomplete message it rewinds `position` to the start of
+ * the message, so the caller can keep filling the buffer with `compact()`.
  */
 class Socks5Handshake : ProxyHandshake {
 
@@ -30,45 +30,45 @@ class Socks5Handshake : ProxyHandshake {
     private var state = State.GREET
 
 
-    /** Reddedilmeyen ama kayda değer bir tuhaflık varsa burada. */
+    /** If there is a quirk that is not rejected but worth noting, it goes here. */
     override var lastWarning: String? = null
         private set
 
     override val bufferSize get() = BUFFER_SIZE
 
     /**
-     * 16 bayt yetiyor ve bu bir tesadüf değil: en kötü hal yöntem cevabı (2) + REP (10)
-     * = 12 bayt. Röle tamponu (16 KiB) ancak tünel kurulunca ayrıldığı için reddedilen
-     * bir bağlantı 16 KiB heap tutmuyor — 170 paralel bağlantılı ret ölçümünde (Adım 4b)
-     * bu fark 2.7 MB.
+     * 16 bytes is enough and this is no coincidence: the worst case is the method reply (2) + REP (10)
+     * = 12 bytes. Since the relay buffer (16 KiB) is allocated only once the tunnel is established, a
+     * rejected connection does not hold 16 KiB of heap - in the 170-parallel-connection reject
+     * measurement (Step 4b) this difference was 2.7 MB.
      */
     override val controlBufferSize get() = 16
 
     /**
-     * Tampondaki baytları tüketir.
+     * Consumes the bytes in the buffer.
      *
-     * Her mesaj **ya tamamen** okunur ya da hiç: yetmezse `position` mesajın başına
-     * döner. Tampon kapasitesi bir mesajı taşıyacak kadar olmalı (en büyük istek
-     * 4 + 1 + 255 + 2 = 262 bayt, en büyük selam 2 + 255 = 257).
+     * Each message is read **either completely** or not at all: if insufficient `position` goes
+     * back to the start of the message. The buffer capacity must be enough to carry one message (the
+     * largest request is 4 + 1 + 255 + 2 = 262 bytes, the largest greeting 2 + 255 = 257).
      */
     override fun feed(buffer: ByteBuffer): ProxyHandshake.Step = when (state) {
         State.GREET -> greet(buffer)
         State.REQUEST -> request(buffer)
-        // Ready ya da Reject döndükten sonra çağrılmaz; yine de sessiz kalsın —
-        // "bir daha ayrıştırmaya çalışma" durumu tek yerde.
+        // Not called after Ready or Reject; stay silent anyway -
+        // the "do not try to parse again" state lives in one place.
         State.DONE -> ProxyHandshake.Step.NeedMore
     }
 
     /**
-     * Sabit 10 baytlık cevap: `05 | REP | 00 | 01 | 0.0.0.0 | 0`.
+     * A fixed 10-byte reply: `05 | REP | 00 | 01 | 0.0.0.0 | 0`.
      *
-     * İstemciler CONNECT için `BND.*`'ı yok sayar; sabit `ATYP=0x01` hücresel yerel
-     * adresin IPv6 olma sorusunu da ortadan kaldırıyor.
+     * Clients ignore `BND.*` for CONNECT; a fixed `ATYP=0x01` also removes the question of whether
+     * the cellular local address is IPv6.
      *
-     * **Cevap vermeden asla kapatma.** curl'ün "proxy el sıkışma ortasında kapattı"
-     * teşhisi işe yaramaz; açık bir REP kodu hatanın adını verir. Selector'da bu kural
-     * bir adım daha ileri gidiyor: cevap tampona konur ve **tampon boşalmadan soket
-     * kapatılmaz** (bkz. `NioProxyServer.closeAfterFlush`).
+     * **Never close without a reply.** curl's "proxy closed in the middle of the handshake"
+     * diagnosis is useless; an explicit REP code names the error. In the selector this rule goes one
+     * step further: the reply is put in the buffer and **the socket is not closed until the buffer
+     * drains** (see `NioProxyServer.closeAfterFlush`).
      */
     override fun reply(rep: Int): ByteArray = byteArrayOf(
         VERSION, rep.toByte(), 0x00, ATYP_IPV4,
@@ -78,7 +78,7 @@ class Socks5Handshake : ProxyHandshake {
 
     override fun replySuccess(): ByteArray = reply(Rep.SUCCESS)
 
-    /** `VER | NMETHODS | METHODS…` → `05 00` (no-auth) veya `05 FF` + ret. */
+    /** `VER | NMETHODS | METHODS...` -> `05 00` (no-auth) or `05 FF` + reject. */
     private fun greet(buffer: ByteBuffer): ProxyHandshake.Step {
         val start = buffer.position()
         if (buffer.remaining() < 2) return ProxyHandshake.Step.NeedMore
@@ -87,7 +87,7 @@ class Socks5Handshake : ProxyHandshake {
         if (version != VERSION_INT) return ProxyHandshake.Step.Reject(Rep.SILENT, diagnose(version))
 
         val count = buffer.get().toInt() and 0xFF
-        if (count == 0) return ProxyHandshake.Step.Reject(Rep.SILENT, "NMETHODS=0, bozuk selam")
+        if (count == 0) return ProxyHandshake.Step.Reject(Rep.SILENT, "NMETHODS=0, malformed greeting")
         if (buffer.remaining() < count) {
             buffer.position(start)
             return ProxyHandshake.Step.NeedMore
@@ -95,12 +95,12 @@ class Socks5Handshake : ProxyHandshake {
         val methods = ByteArray(count)
         buffer.get(methods)
 
-        // §10 kimlik doğrulamayı kapattı — sınır ağ parolası. Sadece 0x00 kabul.
+        // Section 10 turned authentication off - the boundary is the network passphrase. Only 0x00 is accepted.
         if (methods.none { it == METHOD_NO_AUTH }) {
             state = State.DONE
             return ProxyHandshake.Step.Reject(
                 Rep.SILENT,
-                "no-auth sunulmadı (yöntemler: ${methods.joinToString { hex(it) }})",
+                "no-auth not offered (methods: ${methods.joinToString { hex(it) }})",
                 preface = byteArrayOf(VERSION, METHOD_NONE_ACCEPTABLE),
             )
         }
@@ -114,25 +114,25 @@ class Socks5Handshake : ProxyHandshake {
         if (buffer.remaining() < 4) return ProxyHandshake.Step.NeedMore
 
         val version = buffer.get().toInt() and 0xFF
-        if (version != VERSION_INT) return ProxyHandshake.Step.Reject(Rep.SILENT, "istekte VER=${hex(version)}")
+        if (version != VERSION_INT) return ProxyHandshake.Step.Reject(Rep.SILENT, "VER=${hex(version)} in the request")
 
         val cmd = buffer.get().toInt() and 0xFF
         val rsv = buffer.get().toInt() and 0xFF
         val atyp = buffer.get().toInt() and 0xFF
 
-        // RSV'yi logla, reddetme — istemci uyumluluğu ucuz.
-        if (rsv != 0x00) lastWarning = "RSV=${hex(rsv)} (0x00 olmalı)"
+        // Log RSV, do not reject it - client compatibility is cheap.
+        if (rsv != 0x00) lastWarning = "RSV=${hex(rsv)} (should be 0x00)"
 
-        // CMD 0x02 BIND / 0x03 UDP ASSOCIATE: §5 UDP'yi kapattı. Adresi ayrıştırmaya
-        // gerek yok — cevabı yazıp kapatıyoruz, tamponun senkron kalması önemsiz.
+        // CMD 0x02 BIND / 0x03 UDP ASSOCIATE: section 5 ruled UDP out. No need to parse the
+        // address - we write the reply and close, the buffer staying in sync does not matter.
         if (cmd != CMD_CONNECT) {
             state = State.DONE
-            return ProxyHandshake.Step.Reject(Rep.COMMAND_NOT_SUPPORTED, "CMD=${hex(cmd)} desteklenmiyor")
+            return ProxyHandshake.Step.Reject(Rep.COMMAND_NOT_SUPPORTED, "CMD=${hex(cmd)} not supported")
         }
 
-        // Adres + port tek parça olarak isteniyor: yetmezse başa dönüp bir dahaki tura
-        // bırakıyoruz. Yarım ayrıştırıp durum saklamak, bu kadar küçük bir mesaj için
-        // taşıdığı hata riskine değmez.
+        // Address + port are requested as a single piece: if insufficient we go back to the
+        // start and leave it for the next round. Parsing halfway and keeping state is not
+        // worth the bug risk it carries for a message this small.
         val addressLength = when (atyp) {
             ATYP_IPV4_INT -> 4
             ATYP_IPV6_INT -> 16
@@ -144,13 +144,13 @@ class Socks5Handshake : ProxyHandshake {
                 val length = buffer.get(buffer.position()).toInt() and 0xFF
                 if (length == 0) {
                     state = State.DONE
-                    return ProxyHandshake.Step.Reject(Rep.GENERAL_FAILURE, "domain uzunluğu 0")
+                    return ProxyHandshake.Step.Reject(Rep.GENERAL_FAILURE, "domain length 0")
                 }
                 length + 1
             }
             else -> {
                 state = State.DONE
-                return ProxyHandshake.Step.Reject(Rep.ADDRESS_NOT_SUPPORTED, "ATYP=${hex(atyp)} bilinmiyor")
+                return ProxyHandshake.Step.Reject(Rep.ADDRESS_NOT_SUPPORTED, "unknown ATYP=${hex(atyp)}")
             }
         }
         if (buffer.remaining() < addressLength + 2) {
@@ -161,12 +161,12 @@ class Socks5Handshake : ProxyHandshake {
         var host: String? = null
         var literal: InetAddress? = null
         when (atyp) {
-            // getByAddress ham baytlardan kurar, DNS'e gitmez.
+            // getByAddress builds from raw bytes, it does not go to DNS.
             ATYP_IPV4_INT -> literal = InetAddress.getByAddress(read(buffer, 4))
             ATYP_IPV6_INT -> literal = InetAddress.getByAddress(read(buffer, 16))
             else -> {
                 val length = buffer.get().toInt() and 0xFF
-                // Null sonlandırma yok. IDN'leri istemci punycode'luyor.
+                // No null termination. The client punycodes IDNs.
                 host = String(read(buffer, length), Charsets.US_ASCII)
             }
         }
@@ -174,8 +174,8 @@ class Socks5Handshake : ProxyHandshake {
         val hi = buffer.get().toInt() and 0xFF
         val lo = buffer.get().toInt() and 0xFF
         val port = (hi shl 8) or lo
-        // `and 0xFF` unutulursa negatif port çıkar ve hata InetSocketAddress'in
-        // derinlerinde IllegalArgumentException olarak görünür.
+        // If `and 0xFF` is forgotten a negative port comes out and the error shows up deep inside
+        // InetSocketAddress as an IllegalArgumentException.
         if (port == 0) {
             state = State.DONE
             return ProxyHandshake.Step.Reject(Rep.GENERAL_FAILURE, "port 0")
@@ -192,15 +192,15 @@ class Socks5Handshake : ProxyHandshake {
     }
 
     /**
-     * İlk baytın ucuz teşhisi. Her satır bir hata ayıklama oturumu kurtarıyor.
+     * A cheap diagnosis of the first byte. Every line saves a debugging session.
      */
     private fun diagnose(first: Int): String = when (first) {
-        0x04 -> "SOCKS4 istemci (VER=0x04), desteklenmiyor"
-        // Mac'te yanlışlıkla SOCKS yerine HTTP proxy alanı doldurulduğunda tam olarak bu olur.
+        0x04 -> "SOCKS4 client (VER=0x04), not supported"
+        // This is exactly what happens when the HTTP proxy field is filled in on the Mac instead of SOCKS.
         'C'.code, 'G'.code, 'P'.code, 'H'.code, 'D'.code, 'O'.code ->
-            "HTTP istemci SOCKS portuna geldi ('${first.toChar()}') — HTTP proxy portu $HTTP_PORT_HINT"
-        0x16 -> "TLS ClientHello geldi — istemci proxy'yi hedef sanıyor"
-        else -> "bilinmeyen protokol, ilk bayt ${hex(first)}"
+            "HTTP client came to the SOCKS port ('${first.toChar()}') - the HTTP proxy port is $HTTP_PORT_HINT"
+        0x16 -> "TLS ClientHello arrived - the client takes the proxy for the destination"
+        else -> "unknown protocol, first byte ${hex(first)}"
     }
 
     private fun hex(value: Int) = "0x%02X".format(value)
@@ -208,13 +208,13 @@ class Socks5Handshake : ProxyHandshake {
 
     companion object {
         /**
-         * El sıkışma tamponu. En büyük istek 262 bayt (4 + 1 + 255 domain + 2 port),
-         * en büyük selam 257; 512 ikisini de bir mesajın tamamı olarak taşıyor ve
-         * selam + istek aynı segmentte geldiğinde (curl) de yetiyor.
+         * The handshake buffer. The largest request is 262 bytes (4 + 1 + 255 domain + 2 port),
+         * the largest greeting 257; 512 carries both as the whole of one message and is also
+         * enough when greeting + request arrive in the same segment (curl).
          */
         const val BUFFER_SIZE = 512
 
-        /** Teşhis satırında yazan port; HTTP istemcisi yanlış porta geldiğinde yol gösteriyor. */
+        /** The port written in the diagnostic line; points the way when an HTTP client comes to the wrong port. */
         private const val HTTP_PORT_HINT = 8080
 
         private const val VERSION: Byte = 0x05

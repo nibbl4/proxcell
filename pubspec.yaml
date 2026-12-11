@@ -1,5 +1,5 @@
 name: proxcell
-description: "Android telefonu Wi-Fi erişim noktasına çeviren, bağlanan dizüstülerin\n  TCP trafiğini cihaz üzerindeki SOCKS5 proxy'den hücresel ağa taşıyan uygulama."
+description: "An Android app that turns the phone into a Wi-Fi access point and carries the connected laptops' TCP traffic over the cellular network through an on-device SOCKS5 proxy."
 publish_to: 'none'
 version: 0.1.0+1
 

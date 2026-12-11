@@ -1,28 +1,28 @@
 #!/bin/bash
-# Proxcell — **gerçek Wi-Fi yolu** duman testi. Kısa ve tek çağrı.
+# Proxcell — smoke test of the **real Wi-Fi path**. Short, a single call.
 #
-# Fonksiyonel testlerin çoğu artık buraya gelmiyor: scripts/usbtest.sh aynı kod yolunu
-# `adb forward` üzerinden ölçüyor ve Mac kendi ağında kalıyor. Bu betik yalnızca
-# usbtest'in ölçemediği şeyi ölçüyor: **Wi-Fi Direct L2/L3 yolu + eş filtresi.**
+# Most functional tests no longer come here: scripts/usbtest.sh measures the same code path
+# over `adb forward` and the Mac stays on its own network. This script measures only
+# what usbtest cannot: **the Wi-Fi Direct L2/L3 path + the peer filter.**
 #
-# Mac gruba katıldığı an bu makineden çıkan her şey kesiliyor (grupta upstream yok), bu
-# yüzden pencere bilerek kısa (~60-90 sn) ve her şey tek betikte: katıl → ölç → dön.
-# İnteraktif test yapma.
+# The moment the Mac joins the group, everything leaving this machine is cut off (the group
+# has no upstream), so the window is deliberately short (~60-90 s) and everything is in one
+# script: join → measure → return. Do not run interactive tests.
 #
-# Geri dönüş scripts/lib/macnet.sh'de ve iki sigortası var:
-#   - trap EXIT  → normal/hatalı çıkışta
-#   - mac_guard  → betik SIGKILL'lense bile süre dolunca scripts/netfix.sh koşuyor
-# Ağ yine de kopuk kalırsa: scripts/netfix.sh
+# The restore lives in scripts/lib/macnet.sh and has two safeguards:
+#   - trap EXIT  → on normal/failed exit
+#   - mac_guard  → even if the script is SIGKILLed, scripts/netfix.sh runs when the time is up
+# If the network is still left down: scripts/netfix.sh
 #
-# Kullanım:
-#   scripts/mactest.sh <parola>                  # duman testi
-#   scripts/mactest.sh <parola> 'komut; komut'   # kendi komutların ($P, $PROXY, $IP)
+# Usage:
+#   scripts/mactest.sh <password>                  # smoke test
+#   scripts/mactest.sh <password> 'cmd; cmd'       # your own commands ($P, $PROXY, $IP)
 #
-# Parola her start()'ta yeniden üretiliyor ve dumpsys vermiyor (<empty>) — ekrandan oku:
+# The password is regenerated on every start() and dumpsys does not give it (<empty>) — read it off the screen:
 #   adb exec-out screencap -p > /tmp/s.png
 set -u
 
-PASS="${1:?parola gerekli — telefon ekranından oku}"
+PASS="${1:?password required — read it from the phone screen}"
 CMD="${2:-}"
 . "$(dirname "$0")/lib/macnet.sh"
 
@@ -36,12 +36,12 @@ finish() {
   mac_restore
 }
 trap finish EXIT
-mac_guard 150          # son sigorta: betik ölse bile ağ geri gelir
+mac_guard 150          # last safeguard: the network comes back even if the script dies
 
-# Telefon ekranı kapanırsa sistem uygulamayı donduruyor ve accept() duruyor — ölçüm
-# penceresi boşa gider (belirti: ping geçiyor, dinleyici açık, logcat sessiz). adb USB'den
-# çalıştığı için Mac grupta ve internetsizken de erişilebiliyor. Hiçbir sistem ayarı
-# değiştirilmiyor; KEYCODE_WAKEUP kullanıcı etkinliği sayılıp zaman aşımını sıfırlıyor.
+# If the phone screen turns off the system freezes the app and accept() stops — the measurement
+# window is wasted (symptom: ping passes, listener is open, logcat is silent). Since adb
+# works over USB it is reachable even while the Mac is in the group and offline. No system
+# setting is changed; KEYCODE_WAKEUP counts as user activity and resets the timeout.
 if [ -x "$ADB" ]; then
   "$ADB" shell input keyevent KEYCODE_WAKEUP >/dev/null 2>&1
   ( while :; do sleep 15; "$ADB" shell input keyevent KEYCODE_WAKEUP >/dev/null 2>&1; done ) &
@@ -54,19 +54,19 @@ IP=$(mac_group_ip)
 if [ -n "$CMD" ]; then
   eval "$CMD"
 else
-  echo; echo "### düz HTTP"
+  echo; echo "### plain HTTP"
   curl -s -x "$P" http://example.com --max-time 20 -o /dev/null \
-    -w 'http=%{http_code} boyut=%{size_download}\n'
-  echo "### HTTPS (kör röle)"
+    -w 'http=%{http_code} size=%{size_download}\n'
+  echo "### HTTPS (blind relay)"
   curl -s -x "$P" https://example.com --max-time 20 -o /dev/null \
     -w 'http=%{http_code} tls=%{ssl_verify_result}\n'
-  echo "### çıkış IP'si (telefonun hücresel IP'si olmalı)"
+  echo "### exit IP (should be the phone's cellular IP)"
   curl -s -x "$P" https://api.ipify.org --max-time 20; echo
 fi
 
-echo "### ölçüm bitti, ağ geri dönüyor"
+echo "### measurement done, the network is returning"
 [ -n "$AWAKE_PID" ] && kill "$AWAKE_PID" 2>/dev/null
 mac_restore
 mac_guard_off
 trap - EXIT
-echo "### bitti"
+echo "### done"

@@ -21,24 +21,23 @@ import com.nibbl4.proxcell.power.IdleShutdownWatcher
 import com.nibbl4.proxcell.power.PowerSettings
 
 /**
- * Motorun tek sahibi ve durumun tek birleştirme noktası.
+ * The engine's single owner and the single merge point of state.
  *
- * Aşama 2'de iki durum kaynağı var — P2P grubu ve proxy — ama köprüde tek bir
- * `EventChannel` haritası. İkisi doğrudan yayın yaparsa son yazan kazanır:
- * `P2pState.Idle.toMap()` içinde `ssid` anahtarı olmadığı için proxy'nin yayını SSID'yi
- * ekrandan silerdi. Bu yüzden [P2pGroupManager] artık köprüyü tanımıyor, durumu buraya
- * veriyor; birleştirme [snapshot] içinde, tek yerde.
+ * In Stage 2 there are two state sources - the P2P group and the proxy - but a single
+ * `EventChannel` map on the bridge. If both publish directly the last writer wins:
+ * `P2pState.Idle.toMap()` has no `ssid` key, so the proxy's publish would erase the SSID
+ * from the screen. That is why [P2pGroupManager] no longer knows the bridge, it hands its
+ * state here; the merge happens in [snapshot], in one place.
  *
- * **Aşama 4'ü ucuza getiren kural:** bu paket ve `net/` paketi `io.flutter`'dan hiçbir şey
- * import etmez ve `bridge/` içinden yalnızca Flutter'dan bağımsız *port*'ları kullanır
- * ([GroupController], anahtar sabitleri). `StateEventStreamer`,
- * `MethodChannel`, `EventChannel` buraya girmez — durum `(Map) -> Unit` olarak dışarı
- * verilir.
+ * **The rule that made Stage 4 cheap:** this package and `net/` import nothing from
+ * `io.flutter` and from `bridge/` use only the Flutter-independent *ports*
+ * ([GroupController], the key constants). `StateEventStreamer`,
+ * `MethodChannel`, `EventChannel` do not enter here - state is handed out as `(Map) -> Unit`.
  *
- * **Aşama 4 / Adım 0'da olan:** kural işe yaradı, bu sınıfın gövdesi **taşınmadı**.
- * Değişen tek şey ömrün sahibi: nesne artık `EngineHolder`'da yaşıyor,
- * `ProxyForegroundService` onu başlatıp durduruyor ve sink `StateRelay` üzerinden hem
- * bildirime hem (varsa) Activity'ye dağılıyor. Bu sınıfa giren tek yenilik [pollUsage].
+ * **What happened in Stage 4 / Step 0:** the rule paid off, this class's body **did not move**.
+ * The only change is the owner of the lifetime: the object now lives in `EngineHolder`,
+ * `ProxyForegroundService` starts and stops it and the sink fans out through `StateRelay`
+ * to both the notification and (if any) the Activity. The only novelty to enter this class is [pollUsage].
  */
 class ProxcellEngine(
     context: Context,
@@ -46,25 +45,25 @@ class ProxcellEngine(
 ) : GroupController {
 
     /**
-     * `BatteryExemption` ve `BatteryPolicy` için tutuluyor; `applicationContext`, yani
-     * Activity sızdırmıyor ve motor ondan uzun yaşıyor.
+     * Held for `BatteryExemption` and `BatteryPolicy`; the `applicationContext`, so it leaks
+     * no Activity and the engine outlives it.
      */
     private val appContext = context.applicationContext
 
-    /** Grubun adı ve parolası — kalıcı, sahibi native taraf (bkz. [GroupSettings]). */
+    /** The group's name and passphrase - persistent, owned by the native side (see [GroupSettings]). */
     private val settings = GroupSettings(context)
 
-    /** Boşta kapanma ve pil eşikleri — kullanıcının ayarı (Aşama 4 / Adım 3). */
+    /** Idle shutdown and battery thresholds - the user's setting (Stage 4 / Step 3). */
     private val power = PowerSettings(context)
 
-    /** "Tünel ayakta olmalı" bayrağı — ölüm tespitinin tek kaynağı (§7 katman 3). */
+    /** The "the tunnel should be up" flag - the single source of death detection (section 7 layer 3). */
     private val ledger = RunLedger(context)
 
     private val idleWatcher = IdleShutdownWatcher()
 
     private val battery = BatteryPolicy(context)
 
-    /** Taşınan baytların kalıcı toplamı — proxy'den, gruptan ve süreçten uzun yaşıyor. */
+    /** The persistent total of carried bytes - outlives the proxy, the group and the process. */
     private val usage = UsageStore(context)
 
     private val p2p = P2pGroupManager(context, settings, ::onP2pState, ::abandon)
@@ -72,15 +71,15 @@ class ProxcellEngine(
     private val binder = CellularBinder(context)
 
     /**
-     * Ölçüm yolu için loopback izni — yalnızca `debuggable` derlemede.
+     * Loopback permission for the measurement path - only in `debuggable` builds.
      *
-     * `adb forward tcp:1080 tcp:1080` ile MacBook, P2P grubuna katılmadan, kendi Wi-Fi'ında
-     * kalarak proxy'yi test edebiliyor (gruba katılmak laptop'u internetsiz bırakıyor, yani
-     * uzun ölçüm pencereleri laptop'taki oturumu kesiyor). Yayın derlemesinde kapalı:
-     * dinleyici wildcard'a bind edildiği için eş filtresi tek geçit olarak kalmalı.
+     * With `adb forward tcp:1080 tcp:1080` the MacBook can test the proxy without joining the
+     * P2P group, staying on its own Wi-Fi (joining the group leaves the laptop without internet,
+     * so long measurement windows cut the session on the laptop). Closed in release builds:
+     * since the listener is bound to the wildcard, the peer filter must remain the only gate.
      *
-     * `BuildConfig` yerine `ApplicationInfo`: Flutter modülünde `buildConfig` özelliğini
-     * açmaya gerek kalmıyor.
+     * `ApplicationInfo` instead of `BuildConfig`: no need to turn on the `buildConfig` feature
+     * in the Flutter module.
      */
     private val allowLoopback =
         (context.applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE) != 0
@@ -95,73 +94,73 @@ class ProxcellEngine(
     private var cellularReady = false
 
     /**
-     * Hücresel ağ isteği dosyalandı mı.
+     * Whether the cellular network request was filed.
      *
-     * `false` olması "hücresel yok" demek değil — **isteğin hiç kaydedilemediği** (izin
-     * ya da kota) hal. Sağlık kontrolü yalnız o halde yeniden deniyor; `isReady`'ye
-     * bakıp her dakika `start()` çağırmak, uçak modunda gereksiz bir döngü olurdu.
+     * `false` does not mean "no cellular" - it is the state in which **the request could never
+     * be registered** (permission or quota). The health check retries only in that state;
+     * looking at `isReady` and calling `start()` every minute would be a needless loop in airplane mode.
      */
     @Volatile
     private var cellularFiled = false
 
-    /** Sağlık kontrolünün kaç kez dinleyiciyi onardığı — `[health]` satırında `repair=`. */
+    /** How many times the health check repaired the listener - `repair=` in the `[health]` line. */
     private var repairs = 0
 
-    /** Son basılan `[health]` satırı; değişmediyse susuluyor (`[stats]` kalıbı). */
+    /** The last `[health]` line printed; silent if unchanged (the `[stats]` pattern). */
     private var lastHealthLine: String? = null
 
     /**
-     * Motor ayakta mı — [stop]'un gerçekten idempotent olması için.
+     * Whether the engine is up - so that [stop] is truly idempotent.
      *
-     * **Cihazda yakalandı (Aşama 4 / Adım 0).** Durdurmanın iki yolu var (uygulamadaki
-     * buton ve bildirimdeki eylem) ve ikisinde de servis `onDestroy`'u bir emniyet ağı
-     * olarak `stop()`'u tekrar çağırıyor. İkinci çağrı `removeGroup`'u yeniden tetikliyor
-     * ve logcat'e `removeGroup başarısız: BUSY` yazıyordu: zararsız ama **yanıltıcı** bir
-     * hata satırı, üstelik her durdurmada. Bu projede logcat tek teşhis kaynağı; sahte
-     * hata satırı sonraki oturumları yanlış yere baktırır.
+     * **Caught on device (Stage 4 / Step 0).** There are two ways to stop (the button in the
+     * app and the action in the notification) and in both the service's `onDestroy` calls
+     * `stop()` again as a safety net. The second call triggered `removeGroup` again and wrote
+     * `removeGroup failed: BUSY` to logcat: a harmless but **misleading** error line, on every
+     * stop at that. In this project logcat is the only source of diagnosis; a bogus error line
+     * sends later sessions looking in the wrong place.
      *
-     * Koruma bilerek burada, servis tarafında değil: "iki kez durdurmak zararsız olmalı"
-     * motorun sözleşmesi, çağıranın dikkatine bırakılacak bir şey değil.
+     * The guard is deliberately here, not on the service side: "stopping twice must be harmless"
+     * is the engine's contract, not something to leave to the caller's attention.
      */
     @Volatile
     private var running = false
 
     /**
-     * Motor kendi kendine kapandığında servisin de kapanması için.
+     * So that the service also shuts down when the engine closes by itself.
      *
-     * `ProxyForegroundService` başlatırken kuruyor. Tek çağıranı [abandon]: kullanıcının
-     * bastığı Durdur zaten servisten geçiyor, bu yol yalnız "kimse istemediği halde
-     * ayakta kalan servis" halini kapatıyor.
+     * `ProxyForegroundService` sets it up when starting. Its only caller is [abandon]: the Stop
+     * the user presses already passes through the service, this path only closes the
+     * "service that stays up though nobody wanted it" state.
      */
     @Volatile
     var onSelfStop: (() -> Unit)? = null
 
-    // ---------------------------------------------------------------- komutlar
+    // ---------------------------------------------------------------- commands
 
     override fun start() = startInternal(newSession = true)
 
     /**
-     * @param newSession oturum veri sayacı sıfırlansın mı. Kullanıcı Başlat'a bastığında
-     *   evet; ayar değişikliği yüzünden grup yeniden kurulurken **hayır** — o kullanıcı
-     *   açısından aynı oturumun devamı.
+     * @param newSession whether the session data counter should reset. Yes when the user
+     *   presses Start; **no** when the group is rebuilt because of a settings change - from
+     *   the user's point of view that is a continuation of the same session.
      */
     private fun startInternal(newSession: Boolean) {
         running = true
         if (newSession) usage.startSession()
-        // Bayrak soketlerden ÖNCE kalkıyor: arada öldürülürsek bile "çalışıyordum"
-        // kaydı diskte duruyor ve ölüm tespit edilebiliyor.
+        // The flag goes up BEFORE the sockets: even if we are killed in between, the
+        // "I was running" record sits on disk and the death can be detected.
         ledger.markRunning()
-        // Politikalar sıfırdan: önceki oturumdan kalan sessizlik süresi ya da pil trendi
-        // yeni oturumun ilk dakikasında tüneli kapatabilirdi.
+        // Policies from scratch: the leftover quiet time or battery trend from the previous
+        // session could close the tunnel in the new session's first minute.
         idleWatcher.reset(SystemClock.elapsedRealtime())
         battery.reset()
         repairs = 0
         lastHealthLine = null
-        // Paralel tetikleniyor: radyo boştaysa hücresel ayağa kalkma saniyeler sürebiliyor,
-        // ~345 ms'lik grup kurulumuyla eşzamanlı koşturmak o gecikmeyi tamamen gizler.
+        // Triggered in parallel: if the radio is idle, cellular can take seconds to come up,
+        // and running it concurrently with the ~345 ms group setup hides that delay entirely.
         cellularFiled = binder.start(::onCellularChanged)
         if (!cellularFiled) {
-            Log.e(TAG, "hücresel ağ isteği dosyalanamadı — dış bağlantılar çalışmayacak")
+            Log.e(TAG, "could not file the cellular network request - outbound connections will not work")
         }
         p2p.start()
     }
@@ -169,15 +168,15 @@ class ProxcellEngine(
     override fun stop() = shutdown(notice = null, exit = RunExit.USER)
 
     /**
-     * Politika kapanması — grubu kaldırır **ve ekrandaki açıklamayı bırakır.**
+     * Policy shutdown - removes the group **and leaves the explanation on screen.**
      *
-     * Boşta kapanma ile pil eşiğinin tek çıkış yolu. [abandon] kullanılamıyor: o grubu
-     * kaldırmıyor ("hiç kurulmadı" varsayımı) ve burada grup **ayakta** — kaldırılmazsa
-     * §7'nin en etkili optimizasyon kalemi hiç uygulanmamış olurdu.
+     * The single exit path of idle shutdown and the battery threshold. [abandon] cannot be used:
+     * it does not remove the group (it assumes "never created") and here the group is **up** -
+     * if it is not removed, section 7's most effective optimization item would never be applied.
      *
-     * **`onSelfStop` bilerek çağrılmıyor.** Bu yolun tek çağıranı servisin tick'i, yani
-     * servis zaten kendini kapatacağını biliyor; buradan geri çağırmak aynı işi iki
-     * yerden tetiklemek ve tick'in yeniden kurulma yarışını açmak olurdu.
+     * **`onSelfStop` is deliberately not called.** The only caller of this path is the service's
+     * tick, i.e. the service already knows it will shut itself down; calling back from here would
+     * trigger the same work from two places and open the tick's re-arm race.
      */
     fun shutdownQuiet(notice: ShutdownNotice) = shutdown(
         notice = notice,
@@ -189,81 +188,82 @@ class ProxcellEngine(
     )
 
     /**
-     * @param notice kapanmanın kullanıcıya gösterilecek gerekçesi; kullanıcı durdurduysa
-     *   null. **`p2p.stop()`'a veriliyor, buradan yayınlanmıyor:** `removeGroup` asenkron
-     *   ve `Idle`'ı kendi callback'inden basıyor, yani buradaki bir yayın saniyeler sonra
-     *   sessizce ezilirdi.
-     * @param exit [RunLedger]'a yazılan teşhis etiketi.
+     * @param notice the reason for the shutdown to show the user; null if the user stopped it.
+     *   **It is given to `p2p.stop()`, not published from here:** `removeGroup` is asynchronous
+     *   and publishes `Idle` from its own callback, so a publish here would be silently
+     *   overwritten seconds later.
+     * @param exit the diagnostic label written to [RunLedger].
      */
     private fun shutdown(notice: ShutdownNotice?, exit: String) {
-        // Zaten duruyorsa yalnız durumu tazele: ikinci bir p2p.stop() removeGroup'u
-        // tekrar çağırıp sahte bir BUSY hatası basardı (bkz. [running]).
+        // If it is already stopped only refresh the state: a second p2p.stop() would call
+        // removeGroup again and publish a bogus BUSY error (see [running]).
         if (!running) {
             publishCurrent()
             return
         }
         running = false
-        // Bayrak iniyor: bundan sonraki açılışta "temiz durdum" okunacak. Ölüm tespiti
-        // tam olarak bu satırın koşmamasıyla tanımlı.
+        // The flag comes down: the next launch will read "stopped cleanly". Death detection
+        // is defined exactly by this line not running.
         ledger.markStopped(exit)
-        // Boştayken hücresel isteği tutulmuyor: §7, boşta bir requestNetwork(CELLULAR)
-        // modemin uyumasını engelliyor.
+        // While idle the cellular request is not held: section 7, a requestNetwork(CELLULAR)
+        // while idle keeps the modem from sleeping.
         shutdownProxy()
-        // Kalıcı sayaç diske: dakikada bir commit ediliyor, durdurmada son fark da yazılsın.
+        // The persistent counter to disk: committed once a minute, on stop the last difference is written too.
         usage.flush()
         p2p.stop(notice)
         binder.stop()
         cellularFiled = false
         cellularReady = false
-        // `binder.stop()` listener'ı null'layarak kaldırıyor, yani onCellularChanged bir
-        // daha çağrılmıyor: bu satır olmadan son yayın `cellularReady: true` ile kalır ve
-        // durdurulmuş motor ekranda hücresel hazır görünürdü.
+        // `binder.stop()` removes the listener by nulling it, so onCellularChanged is never
+        // called again: without this line the last publish would stay at `cellularReady: true`
+        // and a stopped engine would look cellular-ready on screen.
         publishCurrent()
     }
 
     /**
-     * `getState`in cevabı — **çekilen** durum: [snapshot] üstüne sayaçlar.
+     * The answer to `getState` - the **pulled** state: [snapshot] plus the counters.
      *
-     * Sayaçlar bilerek burada, [publish] yolunda değil. Bir sayfa yüklemede binlerce kez
-     * değişiyorlar; olay başına yayın ARCHITECTURE.md §7'nin "seyrek arayüz güncellemesi"
-     * maddesini doğrudan ihlal ederdi. Throttle'lı basmak timer + coalescing tasarımı
-     * ister ve o Aşama 5'in işi.
+     * The counters are deliberately here, not on the [publish] path. They change thousands of
+     * times during a page load; publishing per event would directly violate ARCHITECTURE.md
+     * section 7's "infrequent UI updates" item. Throttled publishing needs a timer + coalescing
+     * design and that is Stage 5's job.
      */
     override fun currentState(): Map<String, Any?> = buildMap {
         putAll(snapshot(p2p.currentState()))
 
-        // Proxy yokken üçü de sıfır: "bilinmiyor" diye bir hal yok, dinleyici yoksa
-        // taşınan bayt da yok.
+        // With no proxy all three are zero: there is no "unknown" state, if there is no
+        // listener there are no carried bytes either.
         val counters = proxy?.counters
-        // `live` (kabulden kapanışa), `relaying` değil: tavanın saydığı sayaç bu ve
-        // bağımsız olarak doğrulandı (aynı anda /proc/net/tcp6'da est=5 ↔ live=5).
+        // `live` (accept to close), not `relaying`: this is the counter the cap counts and it
+        // was verified independently (est=5 in /proc/net/tcp6 <-> live=5 at the same time).
         put(Channels.StateKey.ACTIVE_CONNECTIONS, counters?.live?.get() ?: 0)
         put(Channels.StateKey.BYTES_UP, counters?.bytesUp?.get() ?: 0L)
         put(Channels.StateKey.BYTES_DOWN, counters?.bytesDown?.get() ?: 0L)
 
-        // Kalıcı sayacın beslendiği tek yer burası: `getState` zaten ekranın saniyelik
-        // nabzı, bunun için ayrı bir timer açmak §7'nin "uyanan thread sayısını
-        // artırmama" disiplinine aykırı olurdu. Proxy yoksa son bilinen toplam yayınlanıyor.
+        // This is the only place the persistent counter is fed: `getState` is already the
+        // screen's one-second heartbeat, and opening a separate timer for it would violate
+        // section 7's discipline of "not increasing the number of waking threads". With no
+        // proxy the last known total is published.
         if (counters != null) usage.observe(counters.bytesUp.get(), counters.bytesDown.get())
         put(Channels.StateKey.SESSION_UP, usage.sessionUp)
         put(Channels.StateKey.SESSION_DOWN, usage.sessionDown)
         put(Channels.StateKey.TOTAL_UP, usage.totalUp)
         put(Channels.StateKey.TOTAL_DOWN, usage.totalDown)
 
-        // Pil **örneklenmiyor, okunuyor.** Örnekleme yalnız [tick]'te: histerezis ve
-        // trend penceresi durum taşıyor, ekranın 2 saniyelik nabzından beslemek o
-        // pencereyi anlamsız kılar ve uyarıyı dakikalar önce tetikletirdi.
+        // The battery is **read, not sampled.** Sampling happens only in [tick]: the hysteresis
+        // and the trend window carry state, and feeding them from the screen's 2-second heartbeat
+        // would make that window meaningless and trigger the warning minutes early.
         put(Channels.StateKey.BATTERY_LEVEL, battery.level)
         put(Channels.StateKey.BATTERY_CHARGING, battery.charging)
         put(Channels.StateKey.BATTERY_WARNING, battery.note(power.batteryWarnPercent))
     }
 
     /**
-     * Wi-Fi beklemesi zaman aşımına uğradı — motoru kapat, **ekrandaki açıklamayı bırak.**
+     * The Wi-Fi wait timed out - close the engine, **leave the explanation on screen.**
      *
-     * [stop] kullanılamıyor: o `p2p.stop()` çağırıp `Idle` yayınlıyor ve kullanıcının
-     * görmesi gereken "Wi-Fi açılmadı, başlatma iptal edildi" mesajını siliyor. Burada
-     * grup zaten hiç kurulmadı, yani kaldırılacak bir şey de yok.
+     * [stop] cannot be used: it calls `p2p.stop()` and publishes `Idle`, erasing the
+     * "Wi-Fi did not turn on, start cancelled" message the user needs to see. Here the
+     * group was never created anyway, so there is nothing to remove.
      */
     private fun abandon() {
         if (!running) return
@@ -278,38 +278,38 @@ class ProxcellEngine(
     }
 
     /**
-     * Kalıcı sayacı besler — **ekran kapalıyken tek besleme yolu.**
+     * Feeds the persistent counter - **the only feeding path with the screen off.**
      *
-     * [UsageStore.observe] Aşama 5'ten öne çekilen oturumda yalnız [currentState]'ten
-     * çağrılıyordu, o da ekranın 2 saniyelik Dart timer'ı. Motor Activity'den koptuktan
-     * sonra bu yetersiz kaldı: uygulama arka plandayken timer durur, yani proxy saatlerce
-     * veri taşısa bile kalıcı toplam ilerlemez ve süreç ölümünde oturum tamamen kaybolur.
-     * `ProxyForegroundService` bunu dakikada bir çağırıyor — [UsageStore]'un disk commit
-     * kadansıyla birebir aynı aralık.
+     * In the session pulled forward from Stage 5, [UsageStore.observe] was called only from
+     * [currentState], i.e. the screen's 2-second Dart timer. After the engine was cut loose
+     * from the Activity that became insufficient: when the app is in the background the timer
+     * stops, so even if the proxy carries data for hours the persistent total does not advance
+     * and on process death the session is lost entirely. `ProxyForegroundService` calls this
+     * once a minute - exactly the same interval as [UsageStore]'s disk commit cadence.
      *
-     * [currentState] yolu olduğu gibi duruyor: ekran açıkken sayaç 2 saniyede bir
-     * tazelenmeye devam ediyor. İki yol aynı `@Synchronized observe`'a giriyor, fark
-     * hesabı iki kez sayamıyor.
+     * The [currentState] path stays as it is: with the screen on the counter keeps refreshing
+     * every 2 seconds. Both paths enter the same `@Synchronized observe`, the difference
+     * computation cannot count twice.
      */
     fun pollUsage() {
         proxy?.counters?.let { usage.observe(it.bytesUp.get(), it.bytesDown.get()) }
     }
 
     /**
-     * Servisin dakikalık tick'inin tek giriş noktası — Aşama 4 / Adım 2 ve 3'ün kalbi.
+     * The single entry point of the service's minute tick - the heart of Stage 4 / Steps 2 and 3.
      *
-     * Dört iş: kalıcı sayacı besle, ölüm tespitinin nabzını at, kendini denetle
-     * (§7 savunma katmanı 4), ve güç politikalarını uygula.
+     * Four jobs: feed the persistent counter, send the death detection's heartbeat, check itself
+     * (section 7 defense layer 4), and apply the power policies.
      *
-     * **Karar burada, eylem serviste.** Kapanma kararı döndürülüyor, uygulanmıyor:
-     * bildirimin sahibi servis ve tick'in **yeniden kurulup kurulmayacağı** da orada
-     * belirleniyor. Motor burada `shutdownQuiet` çağırsaydı servisin `run()` gövdesi
-     * kapanmadan sonra tick'i yine kurar ve ölü servise bir tur daha atardı — Adım 0'da
-     * cihazda yakalanan "çift durdurma" hatasının aynı sınıfı.
+     * **The decision is here, the action is in the service.** The shutdown decision is returned,
+     * not applied: the service owns the notification and whether the tick **will be re-armed**
+     * is determined there too. If the engine called `shutdownQuiet` here the service's `run()`
+     * body would re-arm the tick after the shutdown and throw one more round at a dead service -
+     * the same class as the "double stop" bug caught on device in Step 0.
      *
-     * **Zaman `elapsedRealtime`.** Tick `postDelayed` ile kuruluyor ve o `uptimeMillis`
-     * tabanlı, yani derin uykuda geciyor: tick saymak yanlış ölçü. Fark almak eşiğin
-     * **erken** ateşlemesini imkânsız kılıyor; geç ateşliyor ve muhasebe doğru kalıyor.
+     * **Time is `elapsedRealtime`.** The tick is armed with `postDelayed`, which is based on
+     * `uptimeMillis` and so stalls in deep sleep: counting ticks is the wrong measure. Taking the
+     * difference makes it impossible for the threshold to fire **early**; it fires late and the accounting stays correct.
      */
     fun tick(): TickOutcome {
         pollUsage()
@@ -325,66 +325,65 @@ class ProxcellEngine(
             idleWatcher.sample(sessionBytes(), SystemClock.elapsedRealtime(), idleMinutes)
         logHealth(idleMinutes)
 
-        // **Pil kapanması boşta kapanmasının önünde:** telefonun ölmesi, boşa yayın
-        // yapan bir AP'den daha acil ve geri dönüşü yok.
+        // **Battery shutdown takes precedence over idle shutdown:** the phone dying is more
+        // urgent than an AP broadcasting for nothing, and there is no coming back.
         (batteryDecision as? BatteryDecision.Shutdown)?.let {
-            val suffix = if (it.charging) " (şarjda ama pil düşüyor)" else ""
-            Log.i(TAG, "[power] pil %${it.level} — kapanma eşiği, tünel kapatılıyor$suffix")
+            val suffix = if (it.charging) " (charging but the battery is dropping)" else ""
+            Log.i(TAG, "[power] battery %${it.level} - shutdown threshold, closing the tunnel$suffix")
             return TickOutcome(
                 notice = TickNotice(
-                    "Proxcell — pil düşük",
-                    "Pil %${it.level}'a düştü, tünel kapatıldı$suffix. " +
-                        "Şarja takıp yeniden başlatabilirsin.",
+                    "Proxcell - battery low",
+                    "Battery dropped to %${it.level}, the tunnel was closed$suffix. " +
+                        "Plug in and start again.",
                 ),
                 shutdown = ShutdownNotice(
-                    "Pil %${it.level}'a düştüğü için kapandı.",
+                    "Closed because the battery dropped to %${it.level}.",
                     Channels.CloseCode.BATTERY_LOW,
                 ),
             )
         }
 
         (idleDecision as? IdleDecision.Shutdown)?.let {
-            Log.i(TAG, "[idle] ${it.thresholdMinutes} dk trafik yok — tünel kapatılıyor")
+            Log.i(TAG, "[idle] no traffic for ${it.thresholdMinutes} min - closing the tunnel")
             return TickOutcome(
                 notice = TickNotice(
-                    "Proxcell — boşta kapandı",
-                    "${it.thresholdMinutes} dakika trafik olmadığı için erişim noktası " +
-                        "kapatıldı. Yeniden açmak için Başlat.",
+                    "Proxcell - closed while idle",
+                    "The access point was closed because there was no traffic for ${it.thresholdMinutes} " +
+                        "minutes. Press Start to open it again.",
                 ),
                 shutdown = ShutdownNotice(
-                    "Boşta kaldığı için kapandı (${it.thresholdMinutes} dk trafik yok).",
+                    "Closed while idle (no traffic for ${it.thresholdMinutes} min).",
                     Channels.CloseCode.IDLE_SHUTDOWN,
                 ),
             )
         }
 
-        // Kalıcı bildirime eklenecek satırlar; ikisi de normalde null, bildirim dar kalıyor.
+        // Lines to add to the persistent notification; both are normally null, the notification stays narrow.
         val notes = listOfNotNull(
             battery.note(warnPercent),
             idleWatcher.pendingNote(idleMinutes),
         )
 
-        // Uyarı bildirimi (4603). Pil önce: ikisi aynı anda tetiklenirse daha acil olan
-        // görünsün — tek id olduğu için ikincisi birincisini silerdi.
+        // Warning notification (4603). Battery first: if both fire at once the more urgent one
+        // should show - since there is a single id the second would erase the first.
         val notice = when {
             batteryDecision is BatteryDecision.Warn -> TickNotice(
-                "Proxcell — pil %${batteryDecision.level}",
-                "Pil azalıyor. %${power.batteryStopPercent} seviyesinde tünel " +
-                    "kendiliğinden kapanacak.",
-            ).also { Log.i(TAG, "[power] pil uyarısı %${batteryDecision.level}") }
+                "Proxcell - battery %${batteryDecision.level}",
+                "The battery is running low. The tunnel will close by itself at %${power.batteryStopPercent}.",
+            ).also { Log.i(TAG, "[power] battery warning %${batteryDecision.level}") }
 
             idleDecision is IdleDecision.Warn -> TickNotice(
-                "Proxcell — boşta kapanıyor",
-                "Trafik yok. ${idleDecision.minutes} dakika içinde erişim noktası " +
-                    "kapanacak; dizüstünde bir sayfa açmak bunu iptal eder.",
-            ).also { Log.i(TAG, "[idle] kapanma uyarısı (quiet=${idleWatcher.quietMs / 1000}s)") }
+                "Proxcell - closing while idle",
+                "No traffic. The access point will close within ${idleDecision.minutes} minutes; " +
+                    "opening a page on the laptop cancels this.",
+            ).also { Log.i(TAG, "[idle] shutdown warning (quiet=${idleWatcher.quietMs / 1000}s)") }
 
             else -> null
         }
 
-        // Bekleyen uyarı artık geçersiz: trafik geri geldi ya da pil eşiğin üstüne çıktı.
-        // Kaldırılmazsa "2 dakika içinde kapanacak" bildirimi yanlış bilgi olarak asılı
-        // kalırdı — teşhisin tersi.
+        // The pending warning is no longer valid: traffic came back or the battery rose above
+        // the threshold. If it were not removed the "will close within 2 minutes" notification
+        // would hang around as false information - the opposite of diagnosis.
         val cleared = notice == null &&
             (batteryDecision is BatteryDecision.Cleared || idleDecision is IdleDecision.Cleared)
 
@@ -392,60 +391,60 @@ class ProxcellEngine(
     }
 
     /**
-     * Kendini izleme — §7 savunma katmanı 4.
+     * Self monitoring - section 7 defense layer 4.
      *
-     * Dört kontrol, biri onarımlı. Üçü motorun private işbirlikçilerine bakıyor; bunları
-     * servise açmak kapsülü kırardı, o yüzden kontrol burada ve servis tek satır çağırıyor
-     * (`ProxyForegroundService`'in "burada mantık yok, sahiplik var" sözleşmesi).
+     * Four checks, one with repair. Three look at the engine's private collaborators; exposing
+     * them to the service would break encapsulation, so the check is here and the service makes
+     * a single call (`ProxyForegroundService`'s "no logic here, only ownership" contract).
      *
-     * **Grup:** `refreshGroupInfo()` sisteme gerçekten soruyor. Üst üste iki boş cevap
-     * `Failed(CHANNEL_LOST)` yayınlıyor — o dal eskiden **hiçbir şey yayınlamıyordu** ve
-     * grup altımızdan kalktığında ekran "Tünel hazır" demeye devam ediyordu.
+     * **Group:** `refreshGroupInfo()` really asks the system. Two empty answers in a row publish
+     * `Failed(CHANNEL_LOST)` - that branch used to **publish nothing** and when the group was
+     * pulled out from under us the screen kept saying "Tunnel ready".
      *
-     * **Dinleyici:** tek gerçek onarım. [onProxyState] `Failed`'de `proxy`'yi null'lıyor
-     * ve yeniden kurulum yalnız bir sonraki P2P olayına bağlı kalıyor — istemci girip
-     * çıkmazsa o olay hiç gelmiyor, yani dinleyici kalıcı olarak ölü, grup ayakta,
-     * kendi kendine düzelmiyor. Onarım ucuz ve yerel: süreç içi, yeni izin yok, yeni
-     * thread yok, grubu yeniden kurmuyor. Reddedilen "yarım dirilme" ile aynı kategoride
-     * değil — orada grup yoktu, burada grup **ayakta.**
+     * **Listener:** the one real repair. [onProxyState] nulls `proxy` on `Failed` and the rebuild
+     * depends only on the next P2P event - if no client comes or goes that event never arrives,
+     * i.e. the listener is permanently dead, the group is up, and it does not heal itself. The
+     * repair is cheap and local: in-process, no new permission, no new thread, does not rebuild
+     * the group. It is not in the same category as the rejected "half revival" - there the group
+     * did not exist, here the group is **up.**
      */
     private fun healthCheck() {
         val p2pState = p2p.currentState()
         if (p2pState is P2pState.Active) p2p.refreshGroupInfo()
 
         val address = (p2pState as? P2pState.Active)?.ownerAddress
-        // Kurulum yarışına karşı: taze kurulmuş proxy'nin dinleyicisi birkaç yüz ms
-        // gecikebiliyor ve o anda `proxyState` henüz Stopped — o hal onarım sebebi değil.
-        // Onarılan iki hal: nesne hiç yok (Failed'de null'landı), ya da durum "açık"
-        // diyor ama soket kapalı.
+        // Against the setup race: the listener of a freshly built proxy can lag a few hundred ms
+        // and at that moment `proxyState` is still Stopped - that state is not a reason to repair.
+        // The two repaired states: the object does not exist at all (nulled on Failed), or the
+        // state says "open" but the socket is closed.
         val needsRepair = proxy == null ||
             proxyState is ProxyState.Failed ||
             (proxyState is ProxyState.Listening && !isProxyListening())
         if (address != null && needsRepair) {
             repairs++
-            Log.i(TAG, "[health] onarım: proxy yeniden kuruluyor ($address) repair=$repairs")
-            // Ölü nesneyi bırak: ensureProxy aynı adres için erken dönüyor, yani
-            // temizlenmeden çağrılırsa onarım sessizce hiç olmazdı.
+            Log.i(TAG, "[health] repair: rebuilding the proxy ($address) repair=$repairs")
+            // Drop the dead object: ensureProxy returns early for the same address, so if
+            // called without clearing, the repair would silently never happen.
             shutdownProxy()
             ensureProxy(address)
         }
 
-        // İsteğin hiç dosyalanamadığı hal (izin/kota) yeniden deneniyor. `isReady`'ye
-        // bakmıyor: uçak modunda istek dosyalı ama ağ yok, o normal bir hal.
+        // The state where the request could never be filed (permission/quota) is retried. It does not
+        // look at `isReady`: in airplane mode the request is filed but there is no network, which is normal.
         if (!cellularFiled) {
             cellularFiled = binder.start(::onCellularChanged)
-            if (cellularFiled) Log.i(TAG, "[health] hücresel ağ isteği yeniden dosyalandı")
+            if (cellularFiled) Log.i(TAG, "[health] cellular network request re-filed")
         }
     }
 
     private fun isProxyListening(): Boolean = proxy?.isListening == true
 
     /**
-     * `[health]` satırı — `[stats]` kalıbında: **değer değişmediyse susuyor.**
+     * The `[health]` line - in the `[stats]` pattern: **silent if the value did not change.**
      *
-     * Boşta logcat kirletmek Adım 4'ün 2 saatlik ölçümünün kendisini bozar (tampon dolar
-     * ve geçmiş kaybolur). Karar satırları (`[idle]`, `[power]`, `onarım:`) bunun dışında,
-     * onlar her zaman basılıyor.
+     * Polluting logcat while idle would corrupt Step 4's 2-hour measurement itself (the buffer
+     * fills and history is lost). Decision lines (`[idle]`, `[power]`, `repair:`) are outside
+     * this, they are always printed.
      */
     private fun logHealth(idleMinutes: Int) {
         val p2pState = p2p.currentState()
@@ -463,10 +462,10 @@ class ProxcellEngine(
     }
 
     /**
-     * Bu oturumda taşınan toplam bayt — bildirimin ikinci bilgisi.
+     * The total bytes carried in this session - the notification's second piece of information.
      *
-     * [currentState] yerine bunun olması, bildirimin tazelenmesi için durum haritası
-     * kurulmasın diye: tazeleme dakikada bir **ve** her durum yayınında çalışıyor.
+     * Having this instead of [currentState] is so that a state map need not be built to refresh
+     * the notification: the refresh runs once a minute **and** on every state publish.
      */
     fun sessionBytes(): Long = usage.sessionUp + usage.sessionDown
 
@@ -475,12 +474,12 @@ class ProxcellEngine(
     override fun powerSettings(): Map<String, Any?> = power.toMap()
 
     /**
-     * Güç ayarlarını kaydeder — **grubu yeniden kurmuyor.**
+     * Saves the power settings - **does not rebuild the group.**
      *
-     * [saveSettings]'in tersi: orada yeni SSID ancak `createGroup` ile geçerli oluyor,
-     * burada eşikler bir sonraki tikte okunuyor. Watcher'lar sıfırlanıyor çünkü eşik
-     * değişti: 30 dakikadan 10'a inen kullanıcı, birikmiş 20 dakikalık sessizlikle
-     * tünelin anında kapanmasını beklemez.
+     * The opposite of [saveSettings]: there a new SSID only takes effect through `createGroup`,
+     * here the thresholds are read on the next tick. The watchers are reset because the
+     * threshold changed: a user going from 30 minutes down to 10 does not expect the tunnel to
+     * close instantly with 20 minutes of accumulated silence.
      */
     override fun savePowerSettings(idleMinutes: Int, warnPercent: Int, stopPercent: Int) {
         power.update(idleMinutes, warnPercent, stopPercent)
@@ -488,36 +487,36 @@ class ProxcellEngine(
         battery.reset()
         Log.i(
             TAG,
-            "güç ayarı: boşta=${power.idleShutdownMinutes}dk " +
-                "uyarı=%${power.batteryWarnPercent} kapanma=%${power.batteryStopPercent}",
+            "power settings: idle=${power.idleShutdownMinutes}min " +
+                "warn=%${power.batteryWarnPercent} stop=%${power.batteryStopPercent}",
         )
         publishCurrent()
     }
 
     /**
-     * Ad/parolayı kaydeder ve gerekiyorsa grubu yeniden kurar.
+     * Saves the name/passphrase and rebuilds the group if needed.
      *
-     * Yeni değerler ancak `createGroup` ile geçerli oluyor — yayındaki bir grubun SSID'si
-     * ya da parolası değiştirilemiyor. Yeniden kurulum [P2pGroupManager.start]'ın bilinen
-     * yolundan geçiyor: `clearStaleGroup` eski grubu kaldırıyor, yenisi BUSY almadan
-     * kuruluyor (Aşama 1 / Adım 3'te ölçüldü).
+     * The new values only take effect through `createGroup` - the SSID or passphrase of a live
+     * group cannot be changed. The rebuild goes through [P2pGroupManager.start]'s known path:
+     * `clearStaleGroup` removes the old group, the new one comes up without getting BUSY
+     * (measured in Stage 1 / Step 3).
      */
     override fun saveSettings(groupName: String, passphrase: String) {
         settings.update(groupName, passphrase)
         val live = p2p.currentState()
         if (live is P2pState.Active || live is P2pState.Starting) {
-            Log.i(TAG, "ayarlar değişti — grup yeniden kuruluyor (${settings.networkName})")
+            Log.i(TAG, "settings changed - rebuilding the group (${settings.networkName})")
             startInternal(newSession = false)
         } else {
-            // Grup yokken kaydetmek yeterli; yeni değerler bir sonraki Başlat'ta geçerli.
+            // With no group, saving is enough; the new values take effect on the next Start.
             publishCurrent()
         }
     }
 
     override fun resetUsage() {
-        // Açık proxy'nin sayaçları sıfırlanmıyor (`[stats]` satırı ve bütün ölçümler
-        // onlara dayanıyor); sıfırlanan kalıcı toplam. Ardından taban yeniden alınıyor ki
-        // bugüne kadar taşınmış baytlar tekrar eklenmesin.
+        // The open proxy's counters are not reset (the `[stats]` line and all the measurements
+        // depend on them); what resets is the persistent total. Then the baseline is taken
+        // again so that bytes carried so far are not added a second time.
         usage.reset()
         proxy?.counters?.let { usage.observe(it.bytesUp.get(), it.bytesDown.get()) }
         publishCurrent()
@@ -530,17 +529,17 @@ class ProxcellEngine(
         usage.flush()
         p2p.dispose()
         binder.stop()
-        // Yayın yok: Activity gidiyor, dinleyen sink de yok. Alan yine de doğru kalsın.
+        // No publish: the Activity is going and there is no sink listening. The field should stay correct anyway.
         cellularReady = false
     }
 
-    // ------------------------------------------------------------------ durum
+    // ------------------------------------------------------------------ state
 
     private fun onP2pState(next: P2pState) {
         when (next) {
-            // Grup ayakta ve adres yapılandırılmış: proxy'yi ayağa kaldır.
-            // ownerAddress null olabiliyor — grup kurulduktan sonra bağlantı bilgisi
-            // birkaç yüz ms gecikiyor; null'ken bind edilmez.
+            // The group is up and the address configured: bring the proxy up.
+            // ownerAddress can be null - after the group is created the connection info
+            // lags a few hundred ms; it is not bound while null.
             is P2pState.Active -> next.ownerAddress?.let(::ensureProxy)
             is P2pState.Idle, is P2pState.Failed -> shutdownProxy()
             else -> Unit
@@ -549,15 +548,15 @@ class ProxcellEngine(
     }
 
     /**
-     * İdempotans zorunlu: `refreshGroupInfo()` **her** `WIFI_P2P_CONNECTION_CHANGED_ACTION`'da
-     * çalışıyor — yani istemci her girip çıktığında. [P2pState.Active] tekrar tekrar,
-     * değişen `deviceCount` ile geliyor.
+     * Idempotence is mandatory: `refreshGroupInfo()` runs on **every**
+     * `WIFI_P2P_CONNECTION_CHANGED_ACTION` - that is, whenever a client comes or goes.
+     * [P2pState.Active] arrives again and again, with a changing `deviceCount`.
      */
     private fun ensureProxy(address: String) {
         if (proxy?.boundAddress == address) return
         shutdownProxy()
-        // Yeni sunucu sayaçları sıfırdan sayıyor: taban sıfırlanmazsa fark negatife
-        // düşer ve kalıcı toplam geri giderdi.
+        // The new server counts the counters from zero: if the baseline is not reset the
+        // difference would go negative and the persistent total would run backwards.
         usage.onProxyReplaced()
         val next = NioProxyServer(
             boundAddress = address,
@@ -574,7 +573,7 @@ class ProxcellEngine(
     }
 
     private fun shutdownProxy() {
-        // Sayaçlar proxy nesnesiyle birlikte gidiyor: kapatmadan önce son fark alınır.
+        // The counters go with the proxy object: the last difference is taken before closing.
         proxy?.let { usage.observe(it.counters.bytesUp.get(), it.counters.bytesDown.get()) }
         proxy?.stop()
         proxy = null
@@ -582,40 +581,40 @@ class ProxcellEngine(
 
     private fun onProxyState(next: ProxyState) {
         proxyState = next
-        Log.i(TAG, "proxy durumu: $next")
-        // Ölü proxy'yi bırak, yoksa bir daha kurulmuyor: [ensureProxy] aynı adres için
-        // erken dönüyor (`proxy?.boundAddress == address`), yani dinleyici bind edemeyip
-        // Failed'e düştüyse sonraki HER P2P olayı no-op oluyor ve proxy grup yeniden
-        // kurulana kadar kalıcı olarak ölü kalıyordu. Grup ayakta, ekranda hata yazıyor,
-        // kendi kendine düzelmiyor — §7'nin sessiz başarısızlığı.
+        Log.i(TAG, "proxy state: $next")
+        // Drop the dead proxy, or it is never rebuilt: [ensureProxy] returns early for the same
+        // address (`proxy?.boundAddress == address`), so if the listener could not bind and fell
+        // to Failed, EVERY following P2P event was a no-op and the proxy stayed permanently dead
+        // until the group was rebuilt. The group is up, the screen shows an error, it does not
+        // heal itself - section 7's silent failure.
         if (next is ProxyState.Failed) proxy = null
         publishCurrent()
     }
 
     /**
-     * Hücresel ağ geldi/gitti. **ConnectivityService'in thread'inden çağrılıyor**, ana
-     * looper'dan değil — [P2pGroupManager.currentState] bu yüzden `@Volatile` okuyor ve
-     * `StateEventStreamer.emit` zaten ana looper'a postalıyor.
+     * Cellular network arrived/left. **Called from ConnectivityService's thread**, not the main
+     * looper - which is why [P2pGroupManager.currentState] reads `@Volatile` and
+     * `StateEventStreamer.emit` already posts to the main looper.
      */
     private fun onCellularChanged(ready: Boolean) {
         cellularReady = ready
-        Log.i(TAG, "hücresel hazır: $ready (${binder.describe()})")
-        // Açık tünelleri kapatma işi Aşama 3 / Adım 1'de `CellularBinder`'dan proxy'ye
-        // geçti: selector'da soketlerin sahibi tek thread, ve bu callback
-        // ConnectivityService'in thread'inden geliyor. Proxy işi kendi kuyruğuna alıyor.
-        // Kapatmak zorunlu — yıkılan bir Network'e bağlı soket RST almıyor, kernel TCP
-        // timeout'una kadar asılı kalıyor (T1 ölçümü).
+        Log.i(TAG, "cellular ready: $ready (${binder.describe()})")
+        // Closing open tunnels moved from `CellularBinder` to the proxy in Stage 3 / Step 1:
+        // in the selector a single thread owns the sockets, and this callback comes from
+        // ConnectivityService's thread. The proxy takes the job into its own queue.
+        // Closing is mandatory - a socket bound to a torn-down Network gets no RST and hangs
+        // until the kernel TCP timeout (the T1 measurement).
         if (!ready) proxy?.onCellularLost()
         publishCurrent()
     }
 
     /**
-     * P2P durumu değişmeden yayın yap — proxy ve hücresel değişimlerinin yolu.
+     * Publish without a P2P state change - the path of proxy and cellular changes.
      *
-     * Adım 6'ya kadar `publish()` yalnızca [onP2pState]'ten çağrılıyordu, yani
-     * `cellularReady` ekrana **hiç ulaşmıyordu**: hücresel ağın düşmesi bir P2P olayı
-     * üretmiyor. Adım 5'in "indirme ortasında uçak modu → ekran hücresel hazır değil
-     * diyor" ölçütünün dayandığı yol bu.
+     * Until Step 6 `publish()` was only called from [onP2pState], so `cellularReady` **never
+     * reached the screen**: a drop of the cellular network does not produce a P2P event. This is
+     * the path that Step 5's criterion "airplane mode mid-download -> the screen says cellular
+     * is not ready" depends on.
      */
     private fun publishCurrent() = publish(p2p.currentState())
 
@@ -624,14 +623,14 @@ class ProxcellEngine(
     }
 
     /**
-     * P2P + proxy + hücresel durumunu tek haritaya katlar — **basılan** durum.
+     * Folds the P2P + proxy + cellular state into a single map - the **pushed** state.
      *
-     * Harita yama değil **tam durum**: her yayın eksiksiz olmalı. Bu yüzden
-     * `ProxyState.Stopped` bile `proxyStatus` anahtarını yazıyor, yoksa bir önceki
-     * yayının "listening" değeri Dart tarafında ayakta kalırdı.
+     * The map is a **full state**, not a patch: every publish must be complete. That is why
+     * even `ProxyState.Stopped` writes the `proxyStatus` key, otherwise the previous publish's
+     * "listening" value would survive on the Dart side.
      *
-     * Buradaki anahtarların hepsi olay güdümlü ve nadir: başlat, durdur, ağ flap'i.
-     * Sayaçlar burada **değil** — gerekçesi [currentState]'te.
+     * All the keys here are event driven and rare: start, stop, network flap.
+     * The counters are **not** here - the reasoning is in [currentState].
      */
     private fun snapshot(p2pState: P2pState): Map<String, Any?> = buildMap {
         putAll(p2pState.toMap())
@@ -646,16 +645,16 @@ class ProxcellEngine(
 }
 
 /**
- * [ProxcellEngine.tick]'in cevabı — **karar, eylem değil.**
+ * The answer of [ProxcellEngine.tick] - **a decision, not an action.**
  *
- * Servis bunu okuyup bildirimi çiziyor ve gerekiyorsa kapanmayı uyguluyor. Eylemin
- * serviste olmasının sebebi [ProxcellEngine.tick] kdoc'unda: tick'in yeniden kurulup
- * kurulmayacağı orada belirleniyor.
+ * The service reads it, draws the notification and applies the shutdown if needed. Why the
+ * action is in the service is in [ProxcellEngine.tick]'s kdoc: whether the tick is re-armed
+ * is determined there.
  *
- * @param notes kalıcı bildirime eklenecek satırlar; normalde boş.
- * @param notice haber bildirimi (4603) — uyarı ya da kapanma açıklaması.
- * @param clearNotice bekleyen haber geçersizleşti, kaldırılmalı.
- * @param shutdown null değilse tünel kapatılacak; metin kullanıcıya gösterilecek.
+ * @param notes lines to add to the persistent notification; normally empty.
+ * @param notice news notification (4603) - a warning or a shutdown explanation.
+ * @param clearNotice the pending news became invalid, it must be removed.
+ * @param shutdown if not null the tunnel is to be closed; the text is shown to the user.
  */
 data class TickOutcome(
     val notes: List<String> = emptyList(),
@@ -664,5 +663,5 @@ data class TickOutcome(
     val shutdown: ShutdownNotice? = null,
 )
 
-/** Haber bildiriminin başlığı ve gövdesi. */
+/** The title and body of the news notification. */
 data class TickNotice(val title: String, val text: String)

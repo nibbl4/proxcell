@@ -1,8 +1,8 @@
-# Mac'in normal (upstream'i olan) Wi-Fi ağı.
+# The Mac's normal Wi-Fi network (the one with an upstream).
 #
-# Neden dosyada: macOS 15 SSID'yi terminalden gizliyor —
+# Why a file: macOS 15 hides the SSID from the terminal —
 #   ipconfig getsummary en0 | grep SSID     → SSID : <redacted>
 #   networksetup -getairportnetwork en0     → "You are not associated with an AirPort network."
-# Yani "önce oku, sonra geri dön" kalıbı bu makinede çalışmıyor; tek güvenilir kaynak bu dosya.
-# Gitignore'da: ev SSID'si açık kaynak depoya girmiyor.
+# So the "read first, restore later" pattern does not work on this machine; this file is the only reliable source.
+# It is gitignored: the home SSID does not go into the open-source repository.
 HOME_SSID="Your_Home_SSID"

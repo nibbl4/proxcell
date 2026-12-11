@@ -4,11 +4,11 @@ import io.flutter.plugin.common.MethodCall
 import io.flutter.plugin.common.MethodChannel
 
 /**
- * Köprünün aşağı inen yönü (§3): Flutter komut verir, cevap bekler.
+ * The downward direction of the bridge (section 3): Flutter issues a command and waits for the answer.
  *
- * Burada iş yapılmaz, [GroupController]'a devredilir. [Channels.Method.START_GROUP]
- * ve [Channels.Method.STOP_GROUP] hemen `null` döner — grup kurulumu saniyeler
- * sürer, sonucu beklemek köprüyü kilitler. Sonuç durum akışından gelir.
+ * No work is done here, it is delegated to [GroupController]. [Channels.Method.START_GROUP]
+ * and [Channels.Method.STOP_GROUP] return `null` immediately - creating the group takes
+ * seconds and waiting for the result would lock up the bridge. The result arrives via the state stream.
  */
 class ControlChannelHandler(
     private val controller: GroupController,
@@ -34,8 +34,8 @@ class ControlChannelHandler(
 
             Channels.Method.GET_SETTINGS -> result.success(controller.settings())
 
-            // Doğrulama motorun tarafında: kuralları dayatan `WifiP2pConfig`, yani
-            // bilginin kaynağı orada. Mesaj olduğu gibi ekrana çıkıyor.
+            // Validation is on the engine's side: `WifiP2pConfig` enforces the rules, so
+            // that is the source of truth. The message goes to the screen as is.
             Channels.Method.SAVE_SETTINGS -> {
                 val name = call.argument<String>("groupName").orEmpty()
                 val pass = call.argument<String>("passphrase").orEmpty()
@@ -49,8 +49,8 @@ class ControlChannelHandler(
 
             Channels.Method.GET_POWER_SETTINGS -> result.success(controller.powerSettings())
 
-            // Doğrulama `PowerSettings.update` içinde; `IllegalArgumentException` dalı
-            // SAVE_SETTINGS ile paylaşılıyor, yeni bir hata kodu gerekmiyor.
+            // Validation lives in `PowerSettings.update`; the `IllegalArgumentException` branch is
+            // shared with SAVE_SETTINGS, no new error code is needed.
             Channels.Method.SAVE_POWER_SETTINGS -> {
                 val idle = call.argument<Int>("idleShutdownMinutes") ?: 0
                 val warn = call.argument<Int>("batteryWarnPercent") ?: 0
@@ -70,7 +70,7 @@ class ControlChannelHandler(
 
             Channels.Method.PERMISSION_STATUS -> result.success(permissions.status())
 
-            // Sistem diyaloğu kapanana kadar cevap verilmez.
+            // No answer is given until the system dialog closes.
             Channels.Method.REQUEST_PERMISSION ->
                 permissions.request { status -> result.success(status) }
 
@@ -79,19 +79,19 @@ class ControlChannelHandler(
                 result.success(null)
             }
 
-            // --- kurulum adımları (§7 savunma katmanı 2) ---
+            // --- setup steps (section 7 defense layer 2) ---
 
             Channels.Method.SETUP_STATUS -> result.success(setup.status())
 
-            // Sistem ekranı açılıyor ve hemen dönülüyor: sonucu beklemek diye bir şey yok,
-            // kullanıcı geri geldiğinde ekran `setupStatus`'u yeniden okuyor.
+            // The system screen is opened and we return at once: there is no waiting for a result,
+            // when the user comes back the screen re-reads `setupStatus`.
             Channels.Method.OPEN_BATTERY_EXEMPTION -> {
                 setup.openBatteryExemption()
                 result.success(null)
             }
 
-            // Cevap "Samsung'un kendi ekranı mı açıldı": ekran kullanıcıya hangi ekranda
-            // olduğunu söylemek zorunda, yoksa yanlış ekran açıldı sanılıyor.
+            // The answer is "did Samsung's own screen open": the UI has to tell the user which
+            // screen they are on, otherwise it reads as "the wrong screen opened".
             Channels.Method.OPEN_APP_SLEEP_SETTINGS ->
                 result.success(setup.openAppSleepSettings())
 
@@ -107,7 +107,7 @@ class ControlChannelHandler(
                 result.success(ui.themeMode)
             }
 
-            // --- hata kartlarının çözüm düğmeleri ---
+            // --- fix buttons of the error cards ---
 
             Channels.Method.OPEN_WIFI_PANEL -> {
                 screens.openWifiPanel()

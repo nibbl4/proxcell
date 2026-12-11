@@ -3,14 +3,13 @@ import 'package:flutter/services.dart';
 
 import '../../core/bridge/native_bridge.dart';
 
-/// İzni **tam gerektiği anda** ister — ARCHITECTURE.md §4.5'in tek izin yolu.
+/// Asks for the permission **exactly when it is needed** — the single-permission path of ARCHITECTURE.md §4.5.
 ///
-/// Eskiden bir `PermissionGate` vardı ve uygulamanın önünde duruyordu: kullanıcı daha
-/// hiçbir şey görmeden bir açıklama ekranıyla karşılaşıyordu. Modern uygulamaların yolu
-/// bu değil ve kullanıcı da bunu söyledi. İzin artık Başlat'a basıldığında isteniyor:
-/// o noktada *niçin* istendiği zaten belli.
+/// There used to be a `PermissionGate` standing in front of the app: the user ran into an
+/// explanation screen before seeing anything. That is not how modern apps do it. The
+/// permission is now requested when Start is pressed: at that point *why* it is asked is already clear.
 ///
-/// @return izin verildiyse `true` — çağıran ancak o zaman başlatıyor.
+/// @return `true` if granted — only then does the caller start.
 Future<bool> ensureNearbyPermission(
   BuildContext context,
   NativeBridge bridge,
@@ -21,7 +20,7 @@ Future<bool> ensureNearbyPermission(
     status = await bridge.requestPermission();
   } on PlatformException catch (e) {
     messenger.showSnackBar(
-      SnackBar(content: Text('İzin istenemedi: ${e.message}')),
+      SnackBar(content: Text('Could not request the permission: ${e.message}')),
     );
     return false;
   }
@@ -34,20 +33,20 @@ Future<bool> ensureNearbyPermission(
       messenger.showSnackBar(
         const SnackBar(
           content: Text(
-            'Yakındaki cihazlar izni olmadan erişim noktası kurulamaz. '
-            'Bu izin konum için kullanılmıyor.',
+            'An access point cannot be created without the Nearby devices permission. '
+            'This permission is not used for location.',
           ),
         ),
       );
       return false;
 
-    // Kalıcı ret: sistem diyaloğu bir daha açılmıyor, tek çıkış ayarlar.
+    // Permanent denial: the system dialog never opens again, the only way out is settings.
     case PermissionStatus.permanentlyDenied:
       messenger.showSnackBar(
         SnackBar(
-          content: const Text('İzin kalıcı olarak reddedilmiş.'),
+          content: const Text('The permission was permanently denied.'),
           action: SnackBarAction(
-            label: 'Ayarlar',
+            label: 'Settings',
             onPressed: bridge.openAppSettings,
           ),
           duration: const Duration(seconds: 6),

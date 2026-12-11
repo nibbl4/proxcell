@@ -11,54 +11,53 @@ import android.util.Log
 import com.nibbl4.proxcell.bridge.Channels
 
 /**
- * Otonom Wi-Fi Direct grubu kurar ve kaldırır (ARCHITECTURE.md §3).
+ * Creates and removes the autonomous Wi-Fi Direct group (ARCHITECTURE.md section 3).
  *
- * "Otonom" = eş keşfi yok. Telefon doğrudan grup sahibi oluyor, ağ adını ve
- * parolasını kendimiz belirliyoruz; dizüstü normal bir Wi-Fi ağı görüyor.
+ * "Autonomous" = no peer discovery. The phone becomes the group owner directly, we decide the
+ * network name and passphrase ourselves; the laptop sees an ordinary Wi-Fi network.
  *
- * Bu sınıf ağa bağlanmaz, soket açmaz — yalnızca grubu yönetir. Proxy'yi ve hücresel
- * mühürlemeyi `engine/ProxcellEngine` koordine eder.
+ * This class does not connect to a network or open sockets - it only manages the group.
+ * `engine/ProxcellEngine` coordinates the proxy and the cellular binding.
  *
- * Durumu [onState] ile yukarı verir, köprüyü tanımaz: Aşama 2'de ikinci bir durum
- * kaynağı (proxy) var ve tek bir `EventChannel` haritası paylaşıyorlar. İki kaynak
- * doğrudan yayın yaparsa son yazan kazanır — `P2pState.Idle.toMap()` içinde `ssid`
- * anahtarı olmadığı için proxy'nin yayını SSID'yi ekrandan silerdi. Birleştirme
- * motorda, tek yerde.
+ * It hands state upward through [onState] and does not know the bridge: in Stage 2 there is a
+ * second state source (the proxy) and they share a single `EventChannel` map. If the two
+ * sources publish directly the last writer wins - `P2pState.Idle.toMap()` has no `ssid` key,
+ * so the proxy's publish would erase the SSID from the screen. The merge is in the engine, in one place.
  */
 class P2pGroupManager(
     private val context: Context,
     /**
-     * Grubun adı ve parolası — kullanıcının kaydettiği değerler.
+     * The group's name and passphrase - the values the user saved.
      *
-     * Eskiden ikisi de bu sınıfta sabitti (`NETWORK_NAME`) ve parola her `start()`'ta
-     * yeniden üretiliyordu. Artık ayarların sahibi [GroupSettings]; bu sınıf onları
-     * yalnız `WifiP2pConfig`'e taşıyor.
+     * Both used to be constants in this class (`NETWORK_NAME`) and the passphrase was regenerated
+     * on every `start()`. The owner of the settings is now [GroupSettings]; this class only
+     * carries them into `WifiP2pConfig`.
      */
     private val settings: GroupSettings,
     private val onState: (P2pState) -> Unit,
     /**
-     * Wi-Fi beklemesi zaman aşımına uğradı: motor da kapansın.
+     * The Wi-Fi wait timed out: the engine should close too.
      *
-     * Olmadığında **ön plan servisi sonsuza kadar ayakta kalıyordu**: Wi-Fi kapalıyken
-     * Başlat'a basıldığında servis başlıyor, grup kurulamıyor ve "Wi-Fi kapalı" bildirimi
-     * kullanıcı Durdur'a basana kadar duruyor. Kullanıcı bunu haklı olarak "arkada
-     * sürekli deniyor" diye okudu. Deneme döngüsü yok (tetikleyici tek bir sistem yayını)
-     * ama bekleyen servis gerçekten vardı.
+     * Without it **the foreground service stayed up forever**: when Start was pressed with Wi-Fi
+     * off the service started, the group could not be created, and the "Wi-Fi is off"
+     * notification stayed until the user pressed Stop. The user rightly read this as "it keeps
+     * retrying in the background". There is no retry loop (a single system broadcast is the
+     * trigger) but a waiting service really did exist.
      */
     private val onGiveUp: () -> Unit = {},
 ) {
 
-    /** Vazgeçme zamanlayıcısı. Ana looper: bu sınıfın bütün durum geçişleri orada. */
+    /** The give-up timer. Main looper: all of this class's state transitions happen there. */
     private val handler = Handler(Looper.getMainLooper())
 
     private val manager: WifiP2pManager? =
         context.getSystemService(Context.WIFI_P2P_SERVICE) as? WifiP2pManager
 
     /**
-     * Yalnız radyonun açık olup olmadığını okumak için (`ACCESS_WIFI_STATE`, manifestte).
+     * Only to read whether the radio is on (`ACCESS_WIFI_STATE`, in the manifest).
      *
-     * `setWifiEnabled` **çağrılmayacak**: Android 10'dan beri uygulamalar için no-op.
-     * Radyoyu kullanıcı açıyor, uygulama yalnız doğru ekrana götürüyor.
+     * `setWifiEnabled` **will not be called**: a no-op for apps since Android 10. The user
+     * turns the radio on, the app only leads to the right screen.
      */
     private val wifi: WifiManager? = context.getSystemService(WifiManager::class.java)
 
@@ -66,48 +65,48 @@ class P2pGroupManager(
     private var receiver: P2pBroadcastReceiver? = null
 
     /**
-     * Son yayınlanan durum.
+     * The last published state.
      *
-     * `@Volatile`: yazan taraf ana looper (P2P broadcast'leri), ama Aşama 2 / Adım 6'dan
-     * beri `ProxcellEngine` bunu `CellularBinder`'ın callback'inden de okuyor — o çağrı
-     * ConnectivityService'in kendi thread'inden geliyor.
+     * `@Volatile`: the writer is the main looper (P2P broadcasts), but since Stage 2 / Step 6
+     * `ProxcellEngine` also reads it from `CellularBinder`'s callback - that call comes from
+     * ConnectivityService's own thread.
      */
     @Volatile
     private var state: P2pState = P2pState.Idle()
 
-    /** Kullanıcı grubu istiyor mu. Broadcast'ler bunu görerek davranır. */
+    /** Whether the user wants the group. Broadcasts behave according to it. */
     private var wanted = false
 
     /**
-     * `requestGroupInfo` üst üste kaç kez "grup yok" dedi — grup kaybını yayınlamanın eşiği.
+     * How many times in a row `requestGroupInfo` said "no group" - the threshold for publishing group loss.
      *
-     * **Niçin sayaç (Aşama 4 / Adım 2).** Grup altımızdan kalkarsa ekran bunu söylemek
-     * zorunda; eskiden [refreshGroupInfo] o dalda **hiçbir şey yayınlamıyordu** ve ekran
-     * "Tünel hazır" demeye devam ediyordu — §7'nin sessiz başarısızlığı, depoda duran
-     * somut hali. Ama tek bir null'a güvenmek de olmaz: `createGroup`'tan hemen sonra
-     * geçici null bilinen bir hal (`ownerAddress` gecikmesi Aşama 1'de ölçüldü).
+     * **Why a counter (Stage 4 / Step 2).** If the group is pulled out from under us the screen
+     * must say so; [refreshGroupInfo] used to **publish nothing** in that branch and the screen
+     * kept saying "Tunnel ready" - section 7's silent failure, in its concrete form in the repo.
+     * But trusting a single null is not right either: a transient null right after `createGroup`
+     * is a known state (the `ownerAddress` delay was measured in Stage 1).
      *
-     * İki koruma birlikte: sayaç yalnız durum [P2pState.Active] iken artıyor (yani grup
-     * bir kez gerçekten kurulmuşken; kurulum anındaki geçici null hiç sayılmıyor) ve
-     * yayın için iki ardışık kayıp gerekiyor.
+     * Two guards together: the counter only increases while the state is [P2pState.Active] (i.e.
+     * the group was truly created once; the transient null at setup time is never counted) and
+     * publishing requires two consecutive losses.
      */
     private var groupMisses = 0
 
     /**
-     * `start()` en son ne zaman istendi (`SystemClock.elapsedRealtime`).
+     * When `start()` was last requested (`SystemClock.elapsedRealtime`).
      *
-     * Wi-Fi kapalıyken başlatma reddediliyor ama **istek hatırlanıyor**: radyo açılınca
-     * grup kendiliğinden kuruluyor. Pencere [RETRY_WINDOW_MS] ile sınırlı — sınır olmasa
-     * sabah reddedilen bir başlatma akşam Wi-Fi açılınca beklenmedik şekilde grup
-     * açardı. Kullanıcı kararı: otomatik yeniden deneme, ama sınırlı pencerede.
+     * With Wi-Fi off the start is rejected but **the request is remembered**: when the radio
+     * turns on the group is created by itself. The window is limited by [RETRY_WINDOW_MS] - without
+     * a limit a start rejected in the morning would open a group unexpectedly when Wi-Fi turns on
+     * in the evening. A user decision: automatic retry, but within a limited window.
      */
     private var startRequestedAt = 0L
 
     /**
-     * Pencere dolduğunda beklemeyi bitirir.
+     * Ends the wait when the window fills.
      *
-     * §7'nin disiplini: boşta duran bir ön plan servisi pil yakıyor ve kullanıcıya
-     * "çalışıyor" diye görünüyor. Beklemenin sonu açıkça söyleniyor, sessizce bırakılmıyor.
+     * Section 7's discipline: a foreground service sitting idle burns battery and looks to the
+     * user like "it's running". The end of the wait is stated openly, not dropped silently.
      */
     private val giveUp = Runnable {
         if (!awaitingWifi) return@Runnable
@@ -117,7 +116,7 @@ class P2pGroupManager(
         unregisterReceiver()
         publish(
             P2pState.Failed(
-                "Wi-Fi açılmadı, başlatma iptal edildi. Wi-Fi'ı açıp tekrar dene.",
+                "Wi-Fi did not turn on, start cancelled. Turn Wi-Fi on and try again.",
                 Channels.ErrorCode.WIFI_OFF,
             ),
         )
@@ -125,29 +124,29 @@ class P2pGroupManager(
     }
 
     /**
-     * Wi-Fi'ın açılması bekleniyor mu — yeniden denemenin **tek** tetikleyici koşulu.
+     * Whether Wi-Fi is awaited to turn on - the **only** trigger condition for a retry.
      *
-     * Bayrak zorunlu, pencere kontrolü yetmiyor: `WIFI_P2P_STATE_CHANGED_ACTION` bazı
-     * sürümlerde alıcı kaydedildiği anda mevcut durumla (`enabled=true`) düşüyor. O olay
-     * doğrudan yeniden denemeyi tetiklerse [beginStart] kendi kaydının yayınıyla ikinci
-     * kez çalışır, yani **iki `createGroup`** çağrılır ve ikincisi BUSY alır — düzeltmeye
-     * çalıştığımız belirtinin kendisi. Bayrak yalnız [publishWifiOff]'ta kalkıyor.
+     * The flag is mandatory, the window check is not enough: on some versions
+     * `WIFI_P2P_STATE_CHANGED_ACTION` drops with the current state (`enabled=true`) the moment the
+     * receiver is registered. If that event triggers a retry directly, [beginStart] runs a second
+     * time with the broadcast of its own registration, i.e. **two `createGroup`** calls are made
+     * and the second gets BUSY - the very symptom we are trying to fix. The flag comes down only in [publishWifiOff].
      */
     private var awaitingWifi = false
 
-    /** Grup hangi bandla kuruldu — ölçüm için (§7). */
+    /** Which band the group was created with - for measurement (section 7). */
     private var band = BAND_5GHZ
 
     /**
-     * Grup kurulurken kullanılan parola — [GroupSettings]'ten okunuyor.
+     * The passphrase used while creating the group - read from [GroupSettings].
      *
-     * `start()` anında bir kez okunuyor: kullanıcı ayarı grup ayakta değiştirirse,
-     * yayındaki grubun parolası ile kaydedilen değer ayrışmasın (kaydetme yolu grubu
-     * zaten yeniden kuruyor).
+     * Read once at `start()` time: if the user changes the setting while the group is up, the
+     * live group's passphrase and the saved value must not diverge (the save path already
+     * recreates the group).
      */
     private var passphrase = ""
 
-    // ---------------------------------------------------------------- komutlar
+    // ---------------------------------------------------------------- commands
 
     fun start() {
         startRequestedAt = SystemClock.elapsedRealtime()
@@ -155,25 +154,24 @@ class P2pGroupManager(
     }
 
     /**
-     * Başlatmanın gövdesi — [startRequestedAt]'e **dokunmuyor.**
+     * The body of start - **does not touch** [startRequestedAt].
      *
-     * Ayrım otomatik yeniden deneme için: [maybeRetryAfterWifiOn] bunu çağırıyor ve
-     * özgün isteğin zaman damgası korunuyor. `start()`'ı yeniden çağırmak pencereyi her
-     * denemede baştan başlatırdı, yani "2 dakika" sınırı Wi-Fi her açılıp kapandığında
-     * uzayıp giderdi.
+     * The split is for the automatic retry: [maybeRetryAfterWifiOn] calls this and the original
+     * request's timestamp is preserved. Calling `start()` again would restart the window on every
+     * attempt, so the "2 minutes" limit would stretch on forever each time Wi-Fi toggled.
      */
     private fun beginStart() {
         if (manager == null) {
             publish(
                 P2pState.Failed(
-                    "Cihaz Wi-Fi Direct desteklemiyor",
+                    "This device does not support Wi-Fi Direct",
                     Channels.ErrorCode.UNSUPPORTED,
                 ),
             )
             return
         }
         val channel = ensureChannel() ?: run {
-            publish(P2pState.Failed("P2P kanalı açılamadı", Channels.ErrorCode.CHANNEL_LOST))
+            publish(P2pState.Failed("Could not open the P2P channel", Channels.ErrorCode.CHANNEL_LOST))
             return
         }
 
@@ -182,16 +180,16 @@ class P2pGroupManager(
         handler.removeCallbacks(giveUp)
         passphrase = settings.passphrase
 
-        // Alıcı ön kontrolden **önce**: Wi-Fi'ın açılışını duyan şey o. Kapalı Wi-Fi
-        // yüzünden erken dönersek bile radyo açıldığında haber gelmeli.
+        // The receiver comes **before** the precheck: it is what hears Wi-Fi turn on. Even if we
+        // return early because Wi-Fi is off, the news must arrive when the radio comes on.
         registerReceiver()
 
-        // Wi-Fi kapalıyken createGroup'a hiç girilmiyor.
+        // With Wi-Fi off createGroup is never entered.
         //
-        // Eski davranış kullanıcıyı yanıltıyordu: çağrı BUSY ile düşüyor, 5 GHz→AUTO
-        // yedeği de düşüyor ve ekranda "Grup kurulamadı: BUSY" yazıyordu. Bu tuzak
-        // PROGRESS'in kontrol listesinde zaten yazılıydı ("belirti yanıltıcı… çözüm
-        // `svc wifi enable`") — yani bilinen bir sorun, kullanıcıya hiç gösterilmemişti.
+        // The old behavior misled the user: the call dropped with BUSY, the 5 GHz->AUTO
+        // fallback dropped too and the screen said "Could not create the group: BUSY". This trap
+        // was already written in PROGRESS's checklist ("symptom is misleading... fix
+        // `svc wifi enable`") - i.e. a known problem that was never shown to the user.
         if (wifi?.isWifiEnabled == false) {
             publishWifiOff()
             return
@@ -199,26 +197,26 @@ class P2pGroupManager(
 
         publish(P2pState.Starting)
 
-        // Önceki oturumdan kalan grup varsa createGroup BUSY döner.
+        // If a group is left over from a previous session createGroup returns BUSY.
         clearStaleGroup(channel) { createGroup(channel, WifiP2pConfig.GROUP_OWNER_BAND_5GHZ) }
     }
 
     /**
-     * Grubu kaldırır ve [P2pState.Idle] yayınlar.
+     * Removes the group and publishes [P2pState.Idle].
      *
-     * @param notice otomatik kapanmanın açıklaması (boşta, pil); kullanıcının bastığı
-     *   Durdur'da null.
+     * @param notice the explanation of an automatic shutdown (idle, battery); null when the user
+     *   pressed Stop.
      *
-     * **Notice'ın buradan geçmesi zorunlu.** `removeGroup` asenkron: `Idle` üç ayrı
-     * callback dalından yayınlanıyor. Motor tarafından `publish(Idle(notice))` demek,
-     * saniyeler sonra gelen callback'in `Idle()` yayınıyla **sessizce ezilmek** olurdu —
-     * kullanıcı ekranda tünelin niçin kapandığını hiç göremezdi.
+     * **The notice has to pass through here.** `removeGroup` is asynchronous: `Idle` is published
+     * from three separate callback branches. Having the engine say `publish(Idle(notice))` would
+     * be **silently overwritten** by the `Idle()` publish of a callback arriving seconds later -
+     * the user would never see on screen why the tunnel closed.
      */
     fun stop(notice: ShutdownNotice? = null) {
         wanted = false
         groupMisses = 0
-        // Bekleyen başlatma iptal: kullanıcı Durdur'a bastıktan sonra Wi-Fi açılınca
-        // grup kendiliğinden kurulmamalı.
+        // Pending start cancelled: after the user presses Stop, the group must not come up by
+        // itself when Wi-Fi turns on.
         startRequestedAt = 0L
         awaitingWifi = false
         handler.removeCallbacks(giveUp)
@@ -232,13 +230,13 @@ class P2pGroupManager(
                 channel,
                 object : WifiP2pManager.ActionListener {
                     override fun onSuccess() {
-                        Log.i(TAG, "grup kaldırıldı")
+                        Log.i(TAG, "group removed")
                         publish(P2pState.Idle(notice))
                     }
 
                     override fun onFailure(reason: Int) {
-                        // Kaldıracak grup yoksa da varılacak yer aynı.
-                        Log.w(TAG, "removeGroup başarısız: ${reasonName(reason)}")
+                        // If there is no group to remove the destination is the same anyway.
+                        Log.w(TAG, "removeGroup failed: ${reasonName(reason)}")
                         publish(P2pState.Idle(notice))
                     }
                 },
@@ -257,18 +255,18 @@ class P2pGroupManager(
         channel = null
     }
 
-    // ------------------------------------------------------------- grup kurma
+    // ------------------------------------------------------------- creating the group
 
     /**
-     * 5 GHz §7'nin tercihi: anlık tüketimi yüksek ama bayt başına düşük.
-     * Her cihaz desteklemiyor; başarısızlıkta bir kez AUTO ile denenir ve
-     * hangisiyle kurulduğu duruma yazılır.
+     * 5 GHz is section 7's preference: high instantaneous consumption but low per byte.
+     * Not every device supports it; on failure it is tried once with AUTO and
+     * which one succeeded is written to the state.
      */
     private fun createGroup(channel: WifiP2pManager.Channel, operatingBand: Int) {
         val config = WifiP2pConfig.Builder()
-            .setNetworkName(settings.networkName) // "DIRECT-" ön eki zorunlu
+            .setNetworkName(settings.networkName) // the "DIRECT-" prefix is mandatory
             .setPassphrase(passphrase)
-            .enablePersistentMode(false) // kalıcı grup kaydı bırakma
+            .enablePersistentMode(false) // leave no persistent group record
             .setGroupOperatingBand(operatingBand)
             .build()
 
@@ -279,14 +277,14 @@ class P2pGroupManager(
                 object : WifiP2pManager.ActionListener {
                     override fun onSuccess() {
                         band = bandLabel(operatingBand)
-                        Log.i(TAG, "grup kuruldu (band: $band)")
-                        // SSID/parola ve sahip adresi ayrı sorgulardan gelir.
+                        Log.i(TAG, "group created (band: $band)")
+                        // SSID/passphrase and the owner address come from separate queries.
                         refreshGroupInfo()
                     }
 
                     override fun onFailure(reason: Int) {
                         if (operatingBand == WifiP2pConfig.GROUP_OWNER_BAND_5GHZ) {
-                            Log.w(TAG, "5 GHz olmadı (${reasonName(reason)}), AUTO deneniyor")
+                            Log.w(TAG, "5 GHz failed (${reasonName(reason)}), trying AUTO")
                             createGroup(channel, WifiP2pConfig.GROUP_OWNER_BAND_AUTO)
                         } else {
                             publishCreateFailure(reason)
@@ -300,11 +298,11 @@ class P2pGroupManager(
     }
 
     /**
-     * `createGroup` iki bandda da düştü — **sebebi kullanıcının diliyle** söyle.
+     * `createGroup` failed on both bands - say the **reason in the user's language.**
      *
-     * Wi-Fi bu arada kapanmış olabilir (kullanıcı denemenin ortasında kapatabiliyor,
-     * ya da ön kontrol ile çağrı arasında kapanmış olabiliyor): o zaman doğru mesaj
-     * BUSY değil "Wi-Fi kapalı" ve otomatik yeniden deneme de devreye giriyor.
+     * Wi-Fi may have turned off in the meantime (the user can turn it off in the middle of an
+     * attempt, or it may have turned off between the precheck and the call): then the right
+     * message is "Wi-Fi is off" and not BUSY, and the automatic retry kicks in too.
      */
     private fun publishCreateFailure(reason: Int) {
         if (wifi?.isWifiEnabled == false) {
@@ -315,42 +313,42 @@ class P2pGroupManager(
         if (reason == WifiP2pManager.BUSY) {
             publish(
                 P2pState.Failed(
-                    "Wi-Fi meşgul ($name) — Wi-Fi'ı kapatıp açmak genelde çözüyor.",
+                    "Wi-Fi is busy ($name) - turning Wi-Fi off and on usually fixes it.",
                     Channels.ErrorCode.BUSY,
                 ),
             )
         } else {
-            // Ham sebep cümlede duruyor: teşhisi atmadan okunur olmak gerekiyor.
-            publish(P2pState.Failed("Grup kurulamadı ($name)"))
+            // The raw reason stays in the sentence: it has to be readable without throwing away the diagnosis.
+            publish(P2pState.Failed("Could not create the group ($name)"))
         }
     }
 
     /**
-     * Wi-Fi radyosu kapalı — tek mesaj, iki giriş noktası.
+     * The Wi-Fi radio is off - one message, two entry points.
      *
-     * Hem Başlat'tan önceki ön kontrol hem oturum ortasında Wi-Fi'ın kapanması buraya
-     * geliyor. İkincisi eskiden "Wi-Fi Direct kapalı" diyordu: doğru ama çözümsüz, ve
-     * kullanıcı açısından Wi-Fi'ın kendisiyle ilgisi kurulamıyordu.
+     * Both the precheck before Start and Wi-Fi turning off mid-session arrive here. The latter
+     * used to say "Wi-Fi Direct is off": correct but without a fix, and from the user's side it
+     * could not be connected to Wi-Fi itself.
      */
     private fun publishWifiOff() {
         awaitingWifi = true
-        // Tek atışlık: pencere dolunca bekleme biter ve motor kapanır. Döngü yok.
+        // One-shot: when the window fills the wait ends and the engine closes. No loop.
         handler.removeCallbacks(giveUp)
         handler.postDelayed(giveUp, RETRY_WINDOW_MS)
         publish(
             P2pState.Failed(
-                "Wi-Fi kapalı. Açınca erişim noktası kendiliğinden kurulacak.",
+                "Wi-Fi is off. The access point will start by itself once you turn it on.",
                 Channels.ErrorCode.WIFI_OFF,
             ),
         )
     }
 
     /**
-     * Wi-Fi (dolayısıyla P2P) açıldı — bekleyen başlatma varsa grup şimdi kurulur.
+     * Wi-Fi (and thus P2P) turned on - if a start is pending the group is created now.
      *
-     * Pencere dışındaysa hiçbir şey yapılmıyor: kullanıcı reddedilen başlatmayı unutmuş
-     * olabilir ve saatler sonra kendiliğinden açılan bir erişim noktası, bu projede en
-     * istenmeyen şey (§7 — farkında olunmayan açık tünel pil ve veri yakıyor).
+     * Outside the window nothing is done: the user may have forgotten the rejected start, and
+     * an access point that opens by itself hours later is the most unwanted thing in this
+     * project (section 7 - an unnoticed open tunnel burns battery and data).
      */
     private fun maybeRetryAfterWifiOn() {
         if (!awaitingWifi) return
@@ -358,15 +356,15 @@ class P2pGroupManager(
         if (!wanted || requestedAt == 0L) return
         val waited = SystemClock.elapsedRealtime() - requestedAt
         if (waited > RETRY_WINDOW_MS) {
-            Log.i(TAG, "Wi-Fi açıldı ama başlatma isteği eski (${waited / 1000} sn) — beklemede")
+            Log.i(TAG, "Wi-Fi turned on but the start request is old (${waited / 1000} s) - waiting")
             return
         }
-        Log.i(TAG, "Wi-Fi açıldı — bekleyen başlatma sürdürülüyor")
-        // beginStart() bayrağı kendisi indiriyor: tek yeniden deneme, zincir değil.
+        Log.i(TAG, "Wi-Fi turned on - resuming the pending start")
+        // beginStart() lowers the flag itself: a single retry, not a chain.
         beginStart()
     }
 
-    /** Eski grubu kaldırıp [then]'i çağırır; grup yoksa doğrudan [then]. */
+    /** Removes the old group and calls [then]; if there is no group, calls [then] directly. */
     private fun clearStaleGroup(channel: WifiP2pManager.Channel, then: () -> Unit) {
         try {
             manager?.requestGroupInfo(channel) { group ->
@@ -374,7 +372,7 @@ class P2pGroupManager(
                     then()
                     return@requestGroupInfo
                 }
-                Log.i(TAG, "önceki grup bulundu (${group.networkName}), kaldırılıyor")
+                Log.i(TAG, "found a previous group (${group.networkName}), removing it")
                 manager?.removeGroup(
                     channel,
                     object : WifiP2pManager.ActionListener {
@@ -389,11 +387,11 @@ class P2pGroupManager(
     }
 
     /**
-     * Grubun gerçek bilgilerini sistemden okur.
+     * Reads the group's real information from the system.
      *
-     * SSID ve parola sistemden geri okunuyor — istediğimizi aldığımızın garantisi
-     * yok. Sahip adresi de `WifiP2pInfo`'dan geliyor, `192.168.49.1` varsayılmıyor
-     * (§2): Aşama 2'de proxy bu adrese bind edecek.
+     * The SSID and passphrase are read back from the system - there is no guarantee we got
+     * what we asked for. The owner address also comes from `WifiP2pInfo`, `192.168.49.1` is not
+     * assumed (section 2): in Stage 2 the proxy will bind to this address.
      */
     fun refreshGroupInfo() {
         val channel = channel ?: return
@@ -404,19 +402,19 @@ class P2pGroupManager(
                         publish(P2pState.Idle())
                         return@requestGroupInfo
                     }
-                    // Grup istiyoruz ama sistem "yok" diyor. Kurulum anındaki geçici
-                    // null'ı saymamak için yalnız Active'ken sayılıyor (bkz. groupMisses).
+                    // We want a group but the system says "none". To avoid counting the transient
+                    // null at setup time it is only counted while Active (see groupMisses).
                     if (state !is P2pState.Active) return@requestGroupInfo
                     groupMisses++
                     if (groupMisses < GROUP_MISS_LIMIT) {
-                        Log.w(TAG, "grup bilgisi boş geldi ($groupMisses/$GROUP_MISS_LIMIT)")
+                        Log.w(TAG, "group info came back empty ($groupMisses/$GROUP_MISS_LIMIT)")
                         return@requestGroupInfo
                     }
-                    // Eskiden burada hiçbir şey yayınlanmıyordu: grup gitmiş, ekran
-                    // "Tünel hazır" diyor, kendi kendine düzelmiyor (§7).
+                    // Nothing was published here before: the group is gone, the screen says
+                    // "Tunnel ready", it does not heal itself (section 7).
                     publish(
                         P2pState.Failed(
-                            "Erişim noktası düştü. Yeniden başlatmak gerekiyor.",
+                            "The access point dropped. It needs to be restarted.",
                             Channels.ErrorCode.CHANNEL_LOST,
                         ),
                     )
@@ -440,15 +438,15 @@ class P2pGroupManager(
         }
     }
 
-    // ---------------------------------------------------------------- altyapı
+    // ---------------------------------------------------------------- infrastructure
 
     private fun ensureChannel(): WifiP2pManager.Channel? {
         channel?.let { return it }
         channel = manager?.initialize(context, context.mainLooper) {
-            Log.w(TAG, "P2P kanalı düştü")
+            Log.w(TAG, "P2P channel lost")
             channel = null
             if (wanted) {
-                publish(P2pState.Failed("P2P kanalı düştü", Channels.ErrorCode.CHANNEL_LOST))
+                publish(P2pState.Failed("P2P channel lost", Channels.ErrorCode.CHANNEL_LOST))
             }
         }
         return channel
@@ -459,16 +457,16 @@ class P2pGroupManager(
         val r = P2pBroadcastReceiver(
             onConnectionChanged = { if (wanted) refreshGroupInfo() },
             onP2pEnabledChanged = { enabled ->
-                // P2P kullanılabilirliği Wi-Fi radyosunu izliyor, yani radyonun açılıp
-                // kapanması bu yayından geliyor — ayrı bir WIFI_STATE_CHANGED alıcısı
-                // eklemeye gerek yok.
+                // P2P availability follows the Wi-Fi radio, so the radio turning on and off
+                // comes from this broadcast - there is no need to add a separate
+                // WIFI_STATE_CHANGED receiver.
                 when {
                     enabled -> maybeRetryAfterWifiOn()
                     wanted -> publishWifiOff()
                 }
             },
         )
-        // Yalnızca sistem yayınları dinleniyor; dışarıya açmaya gerek yok.
+        // Only system broadcasts are listened to; there is no need to expose it to the outside.
         context.registerReceiver(r, P2pBroadcastReceiver.filter(), Context.RECEIVER_NOT_EXPORTED)
         receiver = r
     }
@@ -479,10 +477,10 @@ class P2pGroupManager(
     }
 
     private fun publish(next: P2pState) {
-        // Hata **her zaman** loglanıyor: bu projede logcat tek teşhis kaynağı (§7) ve
-        // ekranda ne yazdığı sonradan okunabilmeli. Adım 1b'de bu satır yoktu ve
-        // "ekranda ne gördün" sorusunun cevabı yalnız kullanıcının hafızasındaydı.
-        if (next is P2pState.Failed) Log.w(TAG, "hata [${next.code}]: ${next.reason}")
+        // The error is **always** logged: in this project logcat is the only source of diagnosis
+        // (section 7) and what was written on screen must be readable afterwards. In Step 1b this
+        // line did not exist and the answer to "what did you see on screen" lived only in the user's memory.
+        if (next is P2pState.Failed) Log.w(TAG, "error [${next.code}]: ${next.reason}")
         state = next
         onState(next)
     }
@@ -490,16 +488,16 @@ class P2pGroupManager(
     private companion object {
         const val TAG = "Proxcell"
         const val BAND_5GHZ = "5GHz"
-        const val PERMISSION_MISSING = "NEARBY_WIFI_DEVICES izni verilmedi"
+        const val PERMISSION_MISSING = "NEARBY_WIFI_DEVICES permission was not granted"
 
-        /** Wi-Fi kapalıyken reddedilen başlatmanın hatırlanma süresi (kullanıcı kararı). */
+        /** How long a start rejected while Wi-Fi is off is remembered (a user decision). */
         const val RETRY_WINDOW_MS = 2 * 60 * 1000L
 
         /**
-         * Kaç ardışık boş `requestGroupInfo` cevabı "grup düştü" sayılıyor.
+         * How many consecutive empty `requestGroupInfo` answers count as "the group dropped".
          *
-         * İki: biri geçici olabilir, ikisi arka arkaya olamaz. Sağlık kontrolü dakikada
-         * bir sorduğu için gerçek bir kayıp en çok iki dakikada ekrana çıkıyor.
+         * Two: one may be transient, two in a row cannot be. Since the health check asks once a
+         * minute, a real loss reaches the screen in at most two minutes.
          */
         const val GROUP_MISS_LIMIT = 2
 

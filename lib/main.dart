@@ -37,7 +37,7 @@ class _ProxcellAppState extends State<ProxcellApp> {
     try {
       await _bridge.setThemeMode(mode);
     } on PlatformException {
-      // Kaydedilemese de bu oturumda seçim geçerli kalıyor.
+      // Even if saving fails, the choice stays in effect for this session.
     }
   }
 
@@ -63,7 +63,7 @@ class _ProxcellAppState extends State<ProxcellApp> {
           child: child!,
         );
       },
-      // Kapı yok: uygulama doğrudan kontrol ekranına açılıyor.
+      // No gate: the app opens straight onto the control screen.
       home: HotspotScreen(themeMode: mode, onThemeMode: _setMode),
     ),
   );

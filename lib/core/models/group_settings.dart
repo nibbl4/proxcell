@@ -1,11 +1,12 @@
-/// Kullanıcının kaydettiği ağ adı ve parolası + ekranın doğrulama için bildiği sınırlar.
+/// The network name and password the user saved, plus the limits the screen knows for validation.
 ///
-/// Alan isimleri Kotlin tarafındaki `GroupSettings.toMap()` ile birebir eşleşmeli.
+/// Field names must match `GroupSettings.toMap()` on the Kotlin side one to one.
 ///
-/// **Sınırlar neden Kotlin'den geliyor.** SSID'nin `DIRECT-` önekiyle başlaması Wi-Fi
-/// Direct standardının şartı ve `WifiP2pConfig.setNetworkName` bunu doğruluyor; parolanın
-/// 8-63 karakteri WPA2'nin. Kuralı dayatan taraf native olduğu için değerleri de o taraf
-/// bildiriyor — ekranda ikinci bir kopya tutmak iki yerin ayrışmasına davetiye.
+/// **Why the limits come from Kotlin.** An SSID starting with the `DIRECT-` prefix is a
+/// Wi-Fi Direct standard requirement and `WifiP2pConfig.setNetworkName` enforces it; a
+/// password of 8-63 characters is a WPA2 requirement. Since the native side enforces the
+/// rule, it also reports the values; keeping a second copy on screen would invite the two
+/// places to drift apart.
 library;
 
 class GroupSettings {
@@ -25,11 +26,11 @@ class GroupSettings {
     minPassphraseLength: (map['minPassphraseLength'] as int?) ?? 8,
   );
 
-  /// SSID'nin kullanıcıya ait kuyruğu — öneki değil.
+  /// The user-owned tail of the SSID, not the prefix.
   final String groupName;
   final String passphrase;
 
-  /// Değiştirilemeyen SSID öneki; ekranda alanın solunda gösteriliyor.
+  /// The fixed SSID prefix; shown to the left of the field.
   final String prefix;
 
   final int maxNameLength;
@@ -38,7 +39,7 @@ class GroupSettings {
   String get ssid => '$prefix$groupName';
 }
 
-/// Native taraf ad ya da parolayı reddetti. [message] doğrudan kullanıcıya gösterilir.
+/// The native side rejected the name or password. [message] is shown to the user as is.
 class InvalidSettingsException implements Exception {
   const InvalidSettingsException(this.message);
 

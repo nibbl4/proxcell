@@ -3,22 +3,22 @@ package com.nibbl4.proxcell.p2p
 import android.content.Context
 import java.security.SecureRandom
 
-/** Kullanıcının girdiği ad/parola kabul edilemez. Mesajı doğrudan ekranda gösteriliyor. */
+/** The name/passphrase entered by the user cannot be accepted. Its message is shown directly on screen. */
 class InvalidGroupSettings(message: String) : IllegalArgumentException(message)
 
 /**
- * Grubun adı ve parolası — **kalıcı**, `SharedPreferences`'ta.
+ * The group's name and passphrase - **persistent**, in `SharedPreferences`.
  *
- * **Neden native tarafta.** ARCHITECTURE.md §3 Flutter'a yalnız arayüzü veriyor ve grubu kuran
- * [P2pGroupManager]. Aşama 4'te motor ön plan servisine taşınınca grup, Flutter hiç
- * açılmadan da kurulabilmeli (servis yeniden doğduğunda kullanıcı ekranda olmayabilir) —
- * ayarların sahibi o yüzden Kotlin. Flutter yalnızca okuyup yazıyor.
+ * **Why on the native side.** ARCHITECTURE.md section 3 gives Flutter only the UI, and the group
+ * is created by [P2pGroupManager]. When the engine moves into the foreground service in Stage 4
+ * the group must be creatable without Flutter being opened at all (when the service is reborn
+ * the user may not be on screen) - so the owner of the settings is Kotlin. Flutter only reads and writes.
  *
- * **Parola neden artık rastgele değil.** Aşama 1-3 boyunca her `start()` yeni parola
- * üretiyordu. Güvenlik açısından iyi ama iki maliyeti vardı: kullanıcı her başlatmada
- * parolayı dizüstüne yeniden giriyordu ve ölçüm betikleri parolayı telefon ekranından
- * okumak zorundaydı (`dumpsys wifip2p` vermiyor, `<empty>` dönüyor). Artık parola bir kez
- * üretilip saklanıyor; kullanıcı istediğinde değiştiriyor.
+ * **Why the passphrase is no longer random.** Through Stages 1-3 every `start()` generated a new
+ * passphrase. Good for security but with two costs: the user re-entered the passphrase on the
+ * laptop at every start, and measurement scripts had to read the passphrase off the phone
+ * screen (`dumpsys wifip2p` does not give it, returns `<empty>`). The passphrase is now
+ * generated once and stored; the user changes it when they want.
  */
 class GroupSettings(context: Context) {
 
@@ -26,19 +26,19 @@ class GroupSettings(context: Context) {
         .getSharedPreferences(PREFS, Context.MODE_PRIVATE)
 
     /**
-     * SSID'nin kullanıcıya ait kuyruğu (`Proxcell`), öneki değil.
+     * The user-owned tail of the SSID (`Proxcell`), not the prefix.
      *
-     * Wi-Fi Direct standardı SSID'nin `DIRECT-xy` ile başlamasını şart koşuyor ve Android
-     * `setNetworkName`'de bunu doğruluyor. Kullanıcıya tam SSID yazdırmak, kaydedilemeyen
-     * bir değer üretmesine açık kapı bırakırdı; [PREFIX] sabit, kuyruk serbest.
+     * The Wi-Fi Direct standard requires the SSID to begin with `DIRECT-xy` and Android validates
+     * this in `setNetworkName`. Making the user type the full SSID would leave the door open to
+     * producing a value that cannot be saved; [PREFIX] is fixed, the tail is free.
      */
     var groupName: String
         get() = prefs.getString(KEY_NAME, null)?.takeIf { it.isNotBlank() } ?: DEFAULT_NAME
         private set(value) = prefs.edit().putString(KEY_NAME, value).apply()
 
     /**
-     * WPA2 parolası. İlk okuyuşta yoksa bir kez üretilip saklanıyor — "parola yok" diye
-     * bir hal olmasın: grup o zaman kurulamazdı.
+     * The WPA2 passphrase. If absent on first read it is generated once and stored - there
+     * should be no "no passphrase" state: the group could not be created then.
      */
     var passphrase: String
         get() {
@@ -49,32 +49,32 @@ class GroupSettings(context: Context) {
         }
         private set(value) = prefs.edit().putString(KEY_PASS, value).apply()
 
-    /** `P2pGroupManager`'ın `setNetworkName`'e verdiği tam değer. */
+    /** The full value `P2pGroupManager` gives to `setNetworkName`. */
     val networkName: String get() = PREFIX + groupName
 
     /**
-     * Doğrular ve kaydeder. Doğrulama **burada**, Dart'ta değil: kuralları dayatan
-     * `WifiP2pConfig`, yani bilginin kaynağı bu taraf.
+     * Validates and saves. Validation is **here**, not in Dart: `WifiP2pConfig` enforces the
+     * rules, so this side is the source of truth.
      *
-     * @throws InvalidGroupSettings mesajı kullanıcıya gösterilmek üzere.
+     * @throws InvalidGroupSettings with a message to be shown to the user.
      */
     fun update(name: String, pass: String) {
         val trimmedName = name.trim()
-        if (trimmedName.isEmpty()) throw InvalidGroupSettings("Ağ adı boş olamaz")
+        if (trimmedName.isEmpty()) throw InvalidGroupSettings("The network name cannot be empty")
         if (trimmedName.length > MAX_NAME) {
-            throw InvalidGroupSettings("Ağ adı en çok $MAX_NAME karakter olabilir")
+            throw InvalidGroupSettings("The network name can be at most $MAX_NAME characters")
         }
-        // SSID 32 bayt sınırına girmeli; ASCII dışı karakter o sınırı sessizce aşırıyor
-        // ve bazı istemcilerde ağ adı bozuk görünüyor.
+        // The SSID must fit the 32-byte limit; non-ASCII characters silently exceed that limit
+        // and on some clients the network name looks corrupted.
         if (!trimmedName.all { it.isLetterOrDigit() || it == '-' || it == '_' }) {
-            throw InvalidGroupSettings("Ağ adında yalnız harf, rakam, - ve _ olabilir")
+            throw InvalidGroupSettings("The network name may contain only letters, digits, - and _")
         }
         if (pass.length < MIN_PASS || pass.length > MAX_PASS) {
-            throw InvalidGroupSettings("Parola $MIN_PASS-$MAX_PASS karakter olmalı")
+            throw InvalidGroupSettings("The passphrase must be $MIN_PASS-$MAX_PASS characters")
         }
-        // WPA2-PSK parolası yazdırılabilir ASCII olmak zorunda.
+        // A WPA2-PSK passphrase has to be printable ASCII.
         if (pass.any { it.code < 32 || it.code > 126 }) {
-            throw InvalidGroupSettings("Parolada yalnız yazdırılabilir ASCII karakter olabilir")
+            throw InvalidGroupSettings("The passphrase may contain only printable ASCII characters")
         }
         groupName = trimmedName
         passphrase = pass
@@ -94,19 +94,19 @@ class GroupSettings(context: Context) {
         const val KEY_PASS = "passphrase"
 
         /**
-         * `DIRECT-` standardın şartı; `px-` Proxcell'in imzası ve Aşama 1'den beri
-         * ölçümlerde bu SSID kullanılıyor (`macnet.conf`, betiklerdeki
-         * `removepreferredwirelessnetwork` çağrısı).
+         * `DIRECT-` is the standard's requirement; `px-` is Proxcell's signature and this SSID
+         * has been used in measurements since Stage 1 (`macnet.conf`, the
+         * `removepreferredwirelessnetwork` call in the scripts).
          */
         const val PREFIX = "DIRECT-px-"
         const val DEFAULT_NAME = "Proxcell"
 
-        /** `PREFIX` 10 karakter; 32 baytlık SSID sınırına rahat pay bırakıyor. */
+        /** `PREFIX` is 10 characters; it leaves comfortable room under the 32-byte SSID limit. */
         const val MAX_NAME = 20
         const val MIN_PASS = 8
         const val MAX_PASS = 63
 
-        /** Karıştırılması kolay karakterler (0/O, 1/l/I) elendi — parola elle giriliyor. */
+        /** Easily confused characters (0/O, 1/l/I) were dropped - the passphrase is typed by hand. */
         const val ALPHABET = "abcdefghjkmnpqrstuvwxyz23456789"
         const val PASSPHRASE_LENGTH = 12
 

@@ -1,10 +1,10 @@
-/// Motorun tek durum modeli.
+/// The engine's single state model.
 ///
-/// Elle yazıldı, `freezed` kullanılmadı: Aşama 1'de tek model var, üç paket +
-/// kod üretim adımı bunun için ağır. Model sayısı artınca (Aşama 5, istemci
-/// listesi) `freezed`'a geçilecek.
+/// Hand-written, without `freezed`: Stage 1 has a single model, and three packages plus
+/// a code-generation step are too heavy for that. Once the model count grows (Stage 5,
+/// the client list) it will move to `freezed`.
 ///
-/// Alan isimleri Kotlin tarafındaki `Channels.StateKey` ile birebir eşleşmeli.
+/// Field names must match `Channels.StateKey` on the Kotlin side one to one.
 library;
 
 enum EngineStatus {
@@ -21,25 +21,25 @@ enum EngineStatus {
   };
 }
 
-/// Kotlin tarafındaki `Channels.ErrorCode` karşılığı.
+/// Counterpart of `Channels.ErrorCode` on the Kotlin side.
 ///
-/// **Niçin kod var, mesaj yetmiyor.** Ekran her hataya bir *çözüm düğmesi* koyuyor ve
-/// hangi düğme olduğunu bilmek zorunda. Mesaj metnini ayrıştırmak kırılgan olurdu:
-/// metin kullanıcıya göre değişir, kod değişmez.
+/// **Why a code, when a message would do.** The screen attaches a *fix button* to each
+/// error and has to know which button. Parsing the message text would be fragile: the
+/// text varies per user, the code does not.
 enum EngineErrorCode {
-  /// Wi-Fi radyosu kapalı. Açılınca başlatma kendiliğinden sürüyor (2 dk pencere).
+  /// The Wi-Fi radio is off. Starting continues by itself once it is turned on (2 min window).
   wifiOff,
 
-  /// `createGroup` BUSY döndü ama Wi-Fi açık. Çözüm: radyoyu kapat-aç.
+  /// `createGroup` returned BUSY but Wi-Fi is on. Fix: toggle the radio off and on.
   busy,
 
-  /// `NEARBY_WIFI_DEVICES` yok (§4.5). Çözüm: uygulama ayarları.
+  /// `NEARBY_WIFI_DEVICES` is missing (§4.5). Fix: app settings.
   permission,
 
-  /// Cihaz Wi-Fi Direct desteklemiyor. **Çözümü yok** — düğme de konmuyor.
+  /// The device does not support Wi-Fi Direct. **No fix** — no button either.
   unsupported,
 
-  /// P2P kanalı düştü. Çözüm: yeniden Başlat.
+  /// The P2P channel dropped. Fix: Start again.
   channelLost,
 
   unknown;
@@ -54,22 +54,21 @@ enum EngineErrorCode {
   };
 }
 
-/// Kotlin tarafındaki `Channels.CloseCode` karşılığı — tünel **niçin** kendiliğinden
-/// kapandı.
+/// Counterpart of `Channels.CloseCode` on the Kotlin side — **why** the tunnel closed by itself.
 ///
-/// **Niçin [EngineErrorCode]'dan ayrı.** Boşta kapanma ve pil eşiği bir hata değil,
-/// uygulanmış bir politika: ekran bunları kırmızı "Hata" diye değil, gri "Kapalı" diye
-/// gösterip altına gerekçeyi yazıyor. `EngineErrorCode`'un sözleşmesi ayrıca "her kod bir
-/// çözüm düğmesi üstlenir" — burada çözüm zaten ekranın birincil düğmesi (Başlat), ikinci
-/// bir düğme gürültü olurdu.
+/// **Why separate from [EngineErrorCode].** Idle shutdown and the battery threshold are
+/// not errors but enforced policies: the screen shows them as a gray "Stopped" rather
+/// than a red "Error", with the reason written underneath. The contract of
+/// `EngineErrorCode` also says "every code carries a fix button" — here the fix is already
+/// the screen's primary button (Start), and a second button would be noise.
 enum EngineCloseCode {
-  /// Trafiksizlik eşiği doldu (§7'nin en etkili optimizasyon kalemi).
+  /// The no-traffic threshold elapsed (the most effective optimization item of §7).
   idleShutdown,
 
-  /// Pil kapanma eşiğinin altına düştü.
+  /// Battery dropped below the shutdown threshold.
   batteryLow,
 
-  /// Kullanıcı durdurdu ya da hiç açılmadı — gerekçe cümlesi de yok.
+  /// The user stopped it or it was never started — there is no reason sentence either.
   none;
 
   static EngineCloseCode parse(Object? raw) => switch (raw) {
@@ -79,7 +78,7 @@ enum EngineCloseCode {
   };
 }
 
-/// Kotlin tarafındaki `Channels.ProxyStatus` karşılığı — `ProxyState` alt tipleri.
+/// Counterpart of `Channels.ProxyStatus` on the Kotlin side — the `ProxyState` subtypes.
 enum ProxyStatus {
   stopped,
   listening,
@@ -122,11 +121,11 @@ class EngineState {
     this.batteryWarning,
   });
 
-  /// Köprüden ilk durum gelene kadar geçerli olan varsayım.
+  /// Assumption that holds until the first state arrives from the bridge.
   static const EngineState initial = EngineState(status: EngineStatus.idle);
 
-  /// Kotlin `Long` → Dart `int`: `StandardMessageCodec` int64 taşıyor, yani
-  /// `as int?` doğru — `num`'a uzanmak gerekmiyor.
+  /// Kotlin `Long` → Dart `int`: `StandardMessageCodec` carries int64, so
+  /// `as int?` is correct — there is no need to go through `num`.
   factory EngineState.fromMap(Map<Object?, Object?> map) => EngineState(
     status: EngineStatus.parse(map['status']),
     ssid: map['ssid'] as String?,
@@ -158,94 +157,94 @@ class EngineState {
 
   final EngineStatus status;
 
-  /// Grup ayaktayken ağın adı. `DIRECT-` ile başlar.
+  /// Name of the network while the group is up. Starts with `DIRECT-`.
   final String? ssid;
   final String? passphrase;
 
-  /// Grup sahibinin adresi — pratikte `192.168.49.1`, ama varsayılmıyor:
-  /// Kotlin tarafında `WifiP2pInfo.groupOwnerAddress`'ten okunuyor. Aşama 2'de
-  /// proxy'nin bind ettiği adres bu (ARCHITECTURE.md §2).
+  /// Address of the group owner — in practice `192.168.49.1`, but not assumed:
+  /// on the Kotlin side it is read from `WifiP2pInfo.groupOwnerAddress`. This is
+  /// the address the proxy binds to in Stage 2 (ARCHITECTURE.md §2).
   final String? ownerAddress;
 
-  /// P2P katmanının verdiği bağlı cihaz sayısı. IP vermez — o bilgi proxy
-  /// katmanından gelir (§4.3).
+  /// Number of connected devices as reported by the P2P layer. It gives no IPs — that
+  /// information comes from the proxy layer (§4.3).
   final int connectedDeviceCount;
 
-  /// Grubun kurulduğu band: `5GHz`, `auto`. Ölçüm için — §7'de 5 GHz tercih
-  /// ediliyor ama her cihazda kurulamıyor.
+  /// Band the group was formed on: `5GHz`, `auto`. For measurement — §7 prefers
+  /// 5 GHz but it cannot be formed on every device.
   final String? band;
 
   final String? errorMessage;
 
-  /// [errorMessage]'ın makine okunur eşi — ekranın çözüm düğmesi buna bakıyor.
+  /// Machine-readable counterpart of [errorMessage] — the screen's fix button looks at this.
   final EngineErrorCode errorCode;
 
-  /// Tünel kendiliğinden kapandıysa gerekçesi; kullanıcı durdurduysa **null**.
+  /// Why the tunnel closed by itself; **null** if the user stopped it.
   ///
-  /// `status` yine `idle` — grup gerçekten yok, yani durum yalan söylemiyor. Bu alan
-  /// yalnız "niçin yok" sorusunu cevaplıyor ve ekranın `idle` dalında gösteriliyor.
+  /// `status` is `idle` again — the group really is gone, so the state does not lie. This
+  /// field only answers "why is it gone" and is shown in the screen's `idle` branch.
   final String? closeReason;
 
-  /// [closeReason]'ın makine okunur eşi.
+  /// Machine-readable counterpart of [closeReason].
   final EngineCloseCode closeCode;
 
-  // --- proxy katmanı (Aşama 2 / Adım 6) ---
+  // --- proxy layer (Stage 2 / Step 6) ---
 
   final ProxyStatus proxyStatus;
 
-  /// Dinlenen port — `listening` değilken null. Hardcode edilmiyor: tavan ve port
-  /// Kotlin tarafının kararı, ekran onu rapor ediyor.
+  /// Port being listened on — null when not `listening`. Not hard-coded: the ceiling and
+  /// the port are Kotlin's decision, the screen just reports it.
   final int? proxyPort;
 
-  /// HTTP proxy portu. **null ise port açılamadı** (başka bir uygulama tutuyor olabilir)
-  /// ve proxy yalnız SOCKS5 ile çalışıyor — ekran bunu söylemek zorunda (§7).
+  /// HTTP proxy port. **If null, the port could not be opened** (another app may hold it)
+  /// and the proxy works over SOCKS5 only — the screen has to say so (§7).
   final int? proxyHttpPort;
   final String? proxyErrorMessage;
 
-  /// Hücresel ağ referansı geçerli mi (ARCHITECTURE.md §4.4).
+  /// Whether the cellular network reference is valid (ARCHITECTURE.md §4.4).
   ///
-  /// Bu `false`ken grup ayakta ve proxy dinliyor olabilir ama dış bağlantı
-  /// açılamaz — §7'nin "sessiz başarısızlık"ı tam olarak bu hal.
+  /// While this is `false` the group may be up and the proxy listening, but no outbound
+  /// connection can be opened — exactly the "silent failure" of §7.
   final bool cellularReady;
 
-  /// `rmnet0` gibi. Teşhis için: "internet çalışmıyor"u adb kablosu olmadan
-  /// ekranda görünür kılıyor.
+  /// Something like `rmnet0`. For diagnostics: it makes "the internet doesn't work"
+  /// visible on screen without an adb cable.
   final String? cellularInterface;
 
-  // --- sayaçlar: yalnızca `getState` taşıyor ---
+  // --- counters: carried by `getState` only ---
   //
-  // Durum akışı bunları taşımıyor (§7, "seyrek arayüz güncellemesi"): bir sayfa
-  // yüklemede binlerce kez değişiyorlar. Akıştan gelen bir olayda hepsi 0 okunur, o
-  // yüzden ekran bunları **akıştan değil** `getState`i periyodik çağıran bir timer'dan
-  // besliyor (`_UsageCard`) ve son bilinen değeri saklıyor.
+  // The state stream does not carry them (§7, "sparse UI updates"): they change
+  // thousands of times during a page load. Every one reads as 0 in an event from the
+  // stream, so the screen feeds them **not from the stream** but from a timer that
+  // calls `getState` periodically (`_UsageCard`) and keeps the last known value.
 
   final int activeConnections;
   final int bytesUp;
   final int bytesDown;
 
-  /// Bu `start()`'tan beri taşınan bayt. Proxy sayaçlarından farkı: grup yeniden
-  /// kurulsa da (ayar değişikliği, adres değişimi) sıfırlanmıyor.
+  /// Bytes carried since this `start()`. Unlike the proxy counters, it is not reset
+  /// when the group is re-formed (settings change, address change).
   final int sessionUp;
   final int sessionDown;
 
-  /// Kurulumdan beri taşınan bayt — kalıcı, `SharedPreferences`'ta. Süreç ölse de
-  /// yaşıyor; sıfırlaması kullanıcıda.
+  /// Bytes carried since installation — persistent, in `SharedPreferences`. It survives
+  /// the process dying; resetting it is up to the user.
   final int totalUp;
   final int totalDown;
 
-  /// Pil yüzdesi; **-1 = okunamadı ya da motor hiç tik atmadı.**
+  /// Battery percentage; **-1 = unreadable or the engine never ticked.**
   ///
-  /// Sayaçlarla aynı yoldan geliyor (`getState`): pil seviyesi olay güdümlü basılırsa
-  /// her yüzde değişimi bütün durumu yayınlar ve Flutter'ı uyandırırdı. Native tarafta
-  /// örnekleme dakikada bir, servisin tick'inde.
+  /// It comes the same way as the counters (`getState`): if the battery level were
+  /// pushed event-driven, every percentage change would publish the whole state and wake
+  /// Flutter. On the native side sampling happens once a minute, on the service's tick.
   final int batteryLevel;
   final bool batteryCharging;
 
-  /// Pil uyarı cümlesi; **null ise uyarı yok.**
+  /// Battery warning sentence; **null means no warning.**
   ///
-  /// Metni native taraf üretiyor (`BatteryPolicy.note`) çünkü eşiği ve "şarjda ama pil
-  /// düşüyor" kuralını bilen taraf orası. Ekranın eşiği ayrıca çekip karşılaştırması,
-  /// kuralın kopyasını iki yerde tutmak olurdu.
+  /// The native side produces the text (`BatteryPolicy.note`) because it knows the
+  /// threshold and the "charging but battery still dropping" rule. Having the screen
+  /// fetch the threshold separately and compare would keep a copy of the rule in two places.
   final String? batteryWarning;
 
   int get sessionBytes => sessionUp + sessionDown;
@@ -254,13 +253,13 @@ class EngineState {
   bool get isActive => status == EngineStatus.active;
   bool get isBusy => status == EngineStatus.starting;
 
-  /// Grup ayakta ve paylaşılabilir bilgi eksiksiz mi.
+  /// Whether the group is up and the shareable information is complete.
   bool get hasCredentials => ssid != null && passphrase != null;
 
-  /// Laptop'ın gerçekten internete çıkabileceği hal — üç koşulun **hepsi**.
+  /// The state in which the laptop can really reach the internet — **all** three conditions.
   ///
-  /// Grup ayakta + dinleyici açık yetmiyor: hücresel referans yoksa her dış soket
-  /// `REP 0x03` ile reddedilir. Ekranın "hazır" demesi bu üçlüye bağlı.
+  /// Group up + listener open is not enough: without a cellular reference every outbound
+  /// socket is rejected with `REP 0x03`. The screen's "ready" depends on this triple.
   bool get isTunnelReady =>
       isActive && proxyStatus == ProxyStatus.listening && cellularReady;
 

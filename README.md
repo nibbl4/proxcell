@@ -1,101 +1,141 @@
 # Proxcell
 
-Android telefonu yerel bir Wi-Fi erişim noktasına çeviren, bağlanan dizüstülerin TCP
-trafiğini cihaz üzerindeki bir proxy sunucusundan hücresel ağa taşıyan açık kaynaklı
-uygulama.
+[![Platform](https://img.shields.io/badge/platform-Android%2013%2B-3ddc84?logo=android&logoColor=white)](#build)
+[![Engine](https://img.shields.io/badge/engine-Kotlin%20·%20java.nio-7f52ff?logo=kotlin&logoColor=white)](docs/ARCHITECTURE.md)
+[![UI](https://img.shields.io/badge/UI-Flutter-02569b?logo=flutter&logoColor=white)](#architecture)
+[![License](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
 
-> **Durum:** Aşama 1/5 tamamlandı — Wi-Fi Direct grubu çalışıyor, dizüstü bağlanıyor.
-> Proxy motoru henüz yok, yani **henüz internet taşımıyor.** İlerleme: [PROGRESS.md](PROGRESS.md)
+**Turn an Android phone into a Wi-Fi access point whose traffic leaves through a proxy
+running on the phone itself.** Laptops connect to the phone over Wi-Fi Direct and reach the
+internet through a SOCKS5 / HTTP proxy that opens its own sockets on the cellular network —
+no router-style forwarding, no closed-source tethering app.
 
-## Neden proxy, neden router değil
+<!-- Screenshot: add docs/images/screen.png and reference it here. -->
 
-Standart tethering'de telefon router gibi davranır: dizüstünün ürettiği IP paketi
-telefona gelir, telefon başlığını değiştirip operatöre iletir. Paket bir cihazdan
-geçtiği için TTL bir azalır ve operatör arkada başka cihaz olduğunu anlayabilir.
+## Why a proxy and not a router
 
-Proxcell'de dizüstünün paketi telefonda **biter**. Telefon o isteği okuyup hedefe kendi
-soketini açar. Çıkan paket kernel'in yeni ürettiği pakettir: TTL 64, hiçbir yerden
-geçmemiş, telefonun kendi trafiği.
+Ordinary tethering makes the phone a router: a packet from the laptop arrives, the phone
+rewrites the header and forwards it, and the TTL drops by one on the way — so the network
+can tell that another device sits behind the phone.
 
-```
-dizüstü ──TCP──► telefondaki proxy ──yeni soket──► hücresel ağ ──► hedef
-         (burada biter)      (burada başlar)
-```
-
-## Şifreleme
-
-**Proxy TLS'i sonlandırmaz, kör röle olarak çalışır.** Şifreleme dizüstü ile hedef site
-arasında kurulur; proxy'nin elinde anlamsız baytlar vardır. Kod tabanında TLS kütüphanesi,
-sertifika yönetimi veya şifre çözme kodu yok ve olmayacak — telefona kök sertifika
-kurulmasını gerektirirdi, bu da projenin başlama sebebinin tersi olurdu.
-
-## Mimari
-
-Ağ motorunun tamamı Kotlin'de; Flutter yalnızca arayüz.
+In Proxcell the laptop's packet **terminates on the phone**. The phone reads the request and
+opens a brand-new socket to the destination. What leaves is a packet the kernel has just
+created: TTL 64, never forwarded, the phone's own traffic.
 
 ```
-┌────────────────────────────────────────────┐
-│  Flutter — sadece arayüz                   │
-└──────┬──────────────────────────▲──────────┘
-       │ MethodChannel            │ EventChannel
-       │ (başlat, durdur)         │ (durum akışı)
-┌──────▼──────────────────────────┴──────────┐
-│  Kotlin motoru                             │
-│   P2pGroupManager   Wi-Fi Direct grubu     │
-│   NioProxyServer    SOCKS5 (Aşama 2-3)     │
-│   CellularBinder    hücresel mühürleme     │
-└────────────────────────────────────────────┘
+laptop ──TCP──► proxy on the phone ──new socket──► cellular network ──► destination
+          (ends here)          (starts here)
 ```
 
-Motoru Kotlin'de tutmanın sebebi ayak izi: Kotlin-only servis ~10-15 MB'da kalır,
-başsız Flutter motoruyla birlikte 50-60 MB'a çıkar. Android bellek sıkıştığında büyük
-süreçleri önce öldürür — proxy ölünce dizüstü internetini sessizce kaybeder.
+**The proxy is a blind relay.** TLS is negotiated between the laptop and the destination;
+the proxy only carries bytes. There is no TLS library, certificate handling or decryption
+anywhere in the codebase — doing otherwise would require a root certificate on every laptop.
 
-Flutter tarafı şu an **sıfır bağımlılık** kullanıyor.
+## Features
 
-## Yol haritası
+- **Autonomous Wi-Fi Direct group** with a persistent, user-editable network name and
+  password — nothing to pair, no existing Wi-Fi network needed.
+- **SOCKS5 and HTTP proxy** (`CONNECT` and plain `http://`) from a **single-threaded
+  `java.nio` selector loop**: 5 threads at 60 concurrent tunnels, a 128-tunnel ceiling with
+  clean refusals beyond it, per-connection counters.
+- **Cellular pinning.** Every outbound socket is explicitly bound to the cellular network,
+  so traffic never leaks onto the phone's own Wi-Fi.
+- **Zero-install clients.** The phone serves a PAC file and a setup page at
+  `http://<phone>:8080`; enter one address in the OS proxy settings and you are done.
+- **Foreground service** that survives backgrounding, screen-off Doze and swiping the app
+  away; a notification that cannot be dismissed without the Stop action.
+- **Death detection** — if the process is killed and comes back, the app says so instead of
+  leaving a laptop silently offline.
+- **Power policy** — idle shutdown by bytes (with a warning first), battery warning and
+  shutdown thresholds, a persistent data counter, and a one-tap path to the battery
+  exemption.
+- **Light/dark UI**, error messages written as plain sentences, each with a fix button
+  (turn Wi-Fi on, open settings, …).
 
-| Aşama | Ne | Durum |
-| --- | --- | --- |
-| 1 | Wi-Fi Direct grubu, dizüstü bağlanıyor | ✅ tamamlandı |
-| 2 | En basit proxy — tek bağlantı, tek tünel | sırada |
-| 3 | Selector döngüsü, çoklu bağlantı, HTTP CONNECT | — |
-| 4 | Foreground service, ekran kapalı hayatta kalma | — |
-| 5 | İstemci listesi, sayaçlar, QR, pil uyarıları | — |
+## Architecture
 
-## Kurulum
+All networking lives in Kotlin; Flutter is only the UI. A headless Flutter engine would cost
+30–50 MB of RAM and make the process the first one Android kills.
 
-Gereksinimler: Flutter 3.44+, Android SDK 36, Android 13+ (API 33) cihaz.
+```
+┌───────────────────────────────────────────────┐
+│  Flutter — UI only                            │
+└──────────┬─────────────────────────▲──────────┘
+           │ MethodChannel           │ EventChannel
+           │ (commands)              │ (state stream)
+┌──────────▼─────────────────────────┴──────────┐
+│  Foreground service — Kotlin engine           │
+│   P2pGroupManager   Wi-Fi Direct group        │
+│   NioProxyServer    SOCKS5 + HTTP, 1 thread   │
+│   CellularBinder    pins sockets to cellular  │
+│   power/ · service/ idle & battery policy,    │
+│                     death detection           │
+└───────────────────────────────────────────────┘
+```
+
+Deeper reading:
+
+- [Architecture](docs/ARCHITECTURE.md) — flow, components, survival and battery model,
+  project layout, roadmap.
+- [Design decisions](docs/DESIGN-DECISIONS.md) — the choices that were made (and reversed)
+  because of measurements on a real device.
+- [Testing and measurements](docs/TESTING.md) — scripts, results, diagnostic shortcuts.
+- [Client setup](docs/CLIENT-SETUP.md) — macOS, Windows, Linux, Firefox, terminal tools.
+
+## Build
+
+Requirements: Flutter 3.44+ (Dart 3.12), Android SDK 36, and an Android 13+ (API 33) phone
+with Wi-Fi Direct and a cellular data connection. Wi-Fi Direct does not work in the
+emulator, so a real device is required.
 
 ```bash
 flutter pub get
-flutter run
+flutter analyze
+flutter run                 # debug build on the connected phone
+flutter build apk --release
 ```
 
-Wi-Fi Direct emülatörde çalışmaz — gerçek cihaz gerekir.
+On first start the app asks for the *Nearby devices* permission (used only for Wi-Fi Direct;
+it is declared `neverForLocation`, and no location permission is requested). After the
+first successful start it offers the battery-optimization exemption, which keeps the tunnel
+alive with the screen off.
 
-## Kapsam dışı
+## Using it
 
-- **Operatör tespiti atlatma.** Kör röle trafiği görmez; değiştirmek TLS'i sonlandırmayı
-  gerektirir.
-- **UDP taşıma.** SOCKS5'in `UDP ASSOCIATE` modunu istemci tarafında kimse kullanmıyor.
-  Pratik sonuç: Chrome'da QUIC kapatılmalı, yoksa "proxy bozuk" sanılır.
-- **VpnService yaklaşımı.** UDP'nin gerçek çözümü ama kendi TCP yığınını yazmayı gerektirir.
-- **iOS istemci.** Sadece macOS ve Windows dizüstü hedefleniyor.
+1. Press **Start** on the phone. The app shows the network name, password and proxy address.
+2. Join that Wi-Fi network from the laptop.
+3. Follow the "Set up your laptop" card, or see [CLIENT-SETUP.md](docs/CLIENT-SETUP.md).
 
-## Bilinen sınırlar
+## Known limits
 
-| Ortam | Durum |
+| Environment | Status |
 | --- | --- |
-| macOS sistem proxy | SOCKS5 ayrı satır, sağlam |
-| Windows sistem proxy | SOCKS desteği zayıf; PAC daha güvenilir |
-| .NET / Java uygulamaları | Sistem ayarını sıklıkla okumuyor |
-| VPN istemcileri | Proxy üzerinden çalışmaz |
+| macOS system proxy | Works; SOCKS5 or PAC |
+| Windows system proxy | Weak SOCKS support — use the PAC (built, not yet verified on Windows) |
+| Firefox | Ignores the system SOCKS setting; works with the system HTTP proxy, the PAC or its own manual setting |
+| Chrome | Disable QUIC (`chrome://flags/#enable-quic`) or pages may not load |
+| Terminal tools | Need `HTTPS_PROXY` — they ignore the system setting and the PAC |
+| UDP (games, calls, QUIC) | Not carried |
+| VPN clients, some .NET / Java / Electron apps | Do not honour the proxy |
 
-Bu kullanım büyük olasılıkla abonelik sözleşmesini ihlal eder. Tespit edilirse hız
-kısıtlaması veya ek ücretlendirme gelebilir — teknik değil, ticari risk.
+The remaining battery figures in the architecture notes are estimates until the two-hour
+screen-off measurement has been run (see [TESTING.md](docs/TESTING.md#not-measured-yet)).
 
-## Dokümanlar
+## Out of scope
 
-- [ARCHITECTURE.md](ARCHITECTURE.md) — mimari, kararlar ve gerekçeleri, reddedilen alternatifler
-- [PROGRESS.md](PROGRESS.md) — aşama aşama ilerleme, cihaz ölçümleri
+- **Evading carrier detection.** A blind relay cannot see or alter the traffic, and altering
+  it would require terminating TLS on the phone. This is also a deliberate choice not to
+  write code whose only purpose is to defeat a third party's detection.
+- **UDP carrying.** No client uses SOCKS5 `UDP ASSOCIATE`; the real answer is a
+  `VpnService` with its own TCP/IP stack — a different project.
+- **iOS clients.** macOS and Windows laptops only.
+
+## Disclaimer
+
+Using a phone's data plan this way may violate your carrier's terms of service. Throttling or
+extra charges are possible. That is a commercial risk, not a technical one, and it is yours.
+This software is provided as is, without warranty; see [LICENSE](LICENSE).
+
+## License
+
+[MIT](LICENSE) © nibbl4

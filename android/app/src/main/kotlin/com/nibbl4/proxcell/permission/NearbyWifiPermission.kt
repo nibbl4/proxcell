@@ -11,21 +11,20 @@ import androidx.core.content.ContextCompat
 import com.nibbl4.proxcell.bridge.PermissionGateway
 
 /**
- * İzinler — ARCHITECTURE.md §4.5'in tek izin yolu, artı bildirim izni.
+ * Permissions - ARCHITECTURE.md section 4.5's single permission path, plus the notification permission.
  *
- * `ACCESS_FINE_LOCATION` dalı yok. Bu yüzden minSdk 33.
+ * There is no `ACCESS_FINE_LOCATION` branch. That is why minSdk is 33.
  *
- * **İki izin isteniyor ama kapı bir tanesinde.** [status] yalnız
- * `NEARBY_WIFI_DEVICES`'a bakıyor: o olmadan Wi-Fi Direct grubu hiç kurulamıyor, yani
- * izin ekranı orada bloklamalı. `POST_NOTIFICATIONS` ise Aşama 4'ün ön plan servisinin
- * bildirimi için gerekiyor ve reddedilirse **servis çalışmaya devam ediyor**, yalnız
- * görünmez oluyor — bloklama gerekçesi değil, aynı diyalog turunda sorulacak kadar
- * ucuz bir istek.
+ * **Two permissions are requested but the gate is on one.** [status] looks only at
+ * `NEARBY_WIFI_DEVICES`: without it the Wi-Fi Direct group cannot be created at all, so the
+ * permission screen must block there. `POST_NOTIFICATIONS` is needed for the notification of
+ * Stage 4's foreground service and if denied **the service keeps running**, it just becomes
+ * invisible - not a reason to block, a request cheap enough to be asked in the same dialog round.
  *
- * **Kalıcı ret tespitindeki tuzak:** `shouldShowRequestPermissionRationale`
- * hem "hiç sorulmadı" hem "bir daha sorma" durumunda `false` döner. İkisini
- * ayırmak için iznin daha önce istenip istenmediği ayrıca saklanıyor —
- * yoksa ilk açılışta kullanıcı doğrudan "ayarlara git" ekranına düşer.
+ * **The trap in permanent-denial detection:** `shouldShowRequestPermissionRationale` returns
+ * `false` both for "never asked" and for "don't ask again". To tell them apart, whether the
+ * permission was requested before is stored separately - otherwise on first launch the user
+ * would land directly on the "go to settings" screen.
  */
 class NearbyWifiPermission(private val activity: Activity) : PermissionGateway {
 
@@ -51,10 +50,10 @@ class NearbyWifiPermission(private val activity: Activity) : PermissionGateway {
     }
 
     /**
-     * **Erken dönüş tuzağı:** `NEARBY_WIFI_DEVICES` daha önce verilmişse bu metot hiç
-     * istek yapmıyor, yani o cihazda bildirim izni de hiç sorulmuyor. Yeni kurulumda
-     * ikisi birlikte geliyor; önceden kurulmuş cihazda bildirim izni ayarlardan ya da
-     * `adb shell pm grant ... POST_NOTIFICATIONS` ile verilir (PROGRESS'te yazılı).
+     * **The early return trap:** if `NEARBY_WIFI_DEVICES` was granted before, this method makes no
+     * request at all, i.e. the notification permission is never asked on that device. On a fresh
+     * install both come together; on a previously installed device the notification permission is
+     * granted from settings or with `adb shell pm grant ... POST_NOTIFICATIONS` (written in PROGRESS).
      */
     override fun request(onResult: (String) -> Unit) {
         if (status() == PermissionGateway.Status.GRANTED) {
@@ -63,7 +62,7 @@ class NearbyWifiPermission(private val activity: Activity) : PermissionGateway {
         }
         pending = onResult
         prefs.edit().putBoolean(KEY_ASKED, true).apply()
-        // Sistem ikisini sırayla soruyor; zaten verilmiş olanı atlıyor.
+        // The system asks the two in order; it skips the one already granted.
         ActivityCompat.requestPermissions(
             activity,
             arrayOf(PERMISSION, Manifest.permission.POST_NOTIFICATIONS),
@@ -79,11 +78,11 @@ class NearbyWifiPermission(private val activity: Activity) : PermissionGateway {
         )
     }
 
-    /** `MainActivity.onRequestPermissionsResult` buraya yönlendirir. */
+    /** `MainActivity.onRequestPermissionsResult` routes here. */
     fun onRequestPermissionsResult(requestCode: Int): Boolean {
         if (requestCode != REQUEST_CODE) return false
-        // grantResults yerine status() okunuyor: kalıcı ret ayrımını
-        // yalnızca o hesaplayabiliyor.
+        // status() is read instead of grantResults: only it can compute the
+        // permanent denial distinction.
         pending?.invoke(status())
         pending = null
         return true

@@ -1,34 +1,34 @@
 #!/bin/bash
-# Proxcell — Mac tarafı ağ yardımcıları. Betiklerden `source` edilir, tek başına koşmaz.
+# Proxcell — Mac-side network helpers. `source`d from scripts, does not run on its own.
 #
-# NEDEN VAR: Mac Proxcell grubuna katıldığı anda internetini kaybediyor (grupta upstream
-# yok) ve test bitince eski ağa dönmek zorunda. Aşama 2'de bu geri dönüş **sessizce
-# başarısız oluyordu** ve kullanıcı Wi-Fi'ı elle bağlamak zorunda kalıyordu. İki sebep:
+# WHY IT EXISTS: the moment the Mac joins the Proxcell group it loses its internet (the group
+# has no upstream) and has to go back to the old network when the test ends. In an earlier
+# stage this restore **failed silently** and the user had to reconnect Wi-Fi by hand. Two causes:
 #
-#   1. Eski ağın SSID'si `ipconfig getsummary en0`'dan okunuyordu; macOS 15 (Darwin 24)
-#      SSID'yi gizliyor, yani değişkene **`<redacted>` dizesinin kendisi** yazılıyordu ve
-#      geri dönüş `networksetup -setairportnetwork en0 "<redacted>"` çağırıyordu.
-#      `networksetup -getairportnetwork` da çalışmıyor ("You are not associated with an
-#      AirPort network"). Çözüm: SSID okunmuyor, `scripts/macnet.conf`'tan geliyor.
-#   2. Her geri dönüş komutunun çıktısı `>/dev/null 2>&1` ile yutuluyordu, yani hata hiç
-#      görünmüyordu. Burada hiçbir hata yutulmuyor.
+#   1. The old network's SSID was read from `ipconfig getsummary en0`; macOS 15 (Darwin 24)
+#      hides the SSID, so the variable held **the string `<redacted>` itself** and the
+#      restore called `networksetup -setairportnetwork en0 "<redacted>"`.
+#      `networksetup -getairportnetwork` does not work either ("You are not associated with an
+#      AirPort network"). Fix: the SSID is not read, it comes from `scripts/macnet.conf`.
+#   2. The output of every restore command was swallowed with `>/dev/null 2>&1`, so errors were
+#      never visible. Here no error is swallowed.
 #
-# Bu dosyayı kullanan betikler: netfix.sh, mactest.sh, browsetest.sh.
+# Scripts that use this file: netfix.sh, mactest.sh, browsetest.sh.
 
 MACNET_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 
-# P2P grubunun SSID'si — P2pGroupManager'ın ürettiği ad.
+# SSID of the P2P group — the name P2pGroupManager generates.
 GROUP_SSID="${GROUP_SSID:-DIRECT-px-Proxcell}"
 GROUP_SUBNET='192\.168\.49\.'
 
-# Wi-Fi arayüzü ve `networksetup`'ın servis adı ayrı şeyler: ilki `en0`, ikincisi "Wi-Fi".
-# Proxy komutları servis adını, airport komutları cihazı istiyor.
+# The Wi-Fi interface and `networksetup`'s service name are different things: the first is `en0`, the second "Wi-Fi".
+# Proxy commands want the service name, airport commands want the device.
 WIFI_DEV="${WIFI_DEV:-$(networksetup -listallhardwareports |
   awk '/^Hardware Port: Wi-Fi$/{getline; print $2; exit}')}"
 WIFI_DEV="${WIFI_DEV:-en0}"
 WIFI_SERVICE="${WIFI_SERVICE:-Wi-Fi}"
 
-# Ev ağının SSID'si. Okunamadığı için yazılı olmak zorunda.
+# The home network's SSID. It has to be written down because it cannot be read.
 if [ -z "${HOME_SSID:-}" ]; then
   if [ -f "$MACNET_DIR/macnet.conf" ]; then
     # shellcheck disable=SC1090,SC1091
@@ -36,21 +36,21 @@ if [ -z "${HOME_SSID:-}" ]; then
   fi
 fi
 if [ -z "${HOME_SSID:-}" ]; then
-  echo "macnet: HOME_SSID yok. scripts/macnet.conf oluştur (örnek: macnet.conf.example)" >&2
-  echo "        SSID terminalden okunamıyor (macOS 15 gizliyor), bu yüzden yazılı olmak zorunda." >&2
+  echo "macnet: HOME_SSID missing. Create scripts/macnet.conf (example: macnet.conf.example)" >&2
+  echo "        The SSID cannot be read from the terminal (macOS 15 hides it), so it has to be written down." >&2
   return 1 2>/dev/null || exit 1
 fi
 
 mac_gateway() { route -n get default 2>/dev/null | awk '/gateway:/{print $2; exit}'; }
 mac_group_ip() { ifconfig "$WIFI_DEV" | awk "/inet $GROUP_SUBNET/{print \$2; exit}"; }
 
-# Gerçekten EVE dönene kadar bekle. Dönüş: 0 = ev ağındayız.
+# Wait until we have really returned HOME. Returns: 0 = we are on the home network.
 #
-# "Varsayılan rota var mı" YETMİYOR — ölçüldü (01.10): P2P grubu da bir varsayılan rota
-# veriyor (gw 192.168.49.1), upstream'i olmadığı halde. Yalnız rotaya bakan bir kontrol
-# Mac grupta otururken "AG GERI DONDU" diyordu, yani tam da bu betiğin önlemek için var
-# olduğu arızayı doğrulanmış sayıyordu. Koşul çift: grup IP'si gitmiş OLACAK ve rota
-# gelmiş olacak.
+# "Is there a default route" is NOT ENOUGH — measured: the P2P group also provides a default
+# route (gw 192.168.49.1) even though it has no upstream. A check that looks only at the
+# route said "NETWORK RESTORED" while the Mac was still sitting in the group, i.e. it
+# counted as verified the very failure this script exists to prevent. The condition is
+# double: the group IP must be gone AND the route must be back.
 mac_at_home() { [ -z "$(mac_group_ip)" ] && [ -n "$(mac_gateway)" ]; }
 
 mac_wait_home() {
@@ -62,14 +62,14 @@ mac_wait_home() {
   mac_at_home
 }
 
-# Gruba katıl. Parola her start()'ta değişiyor, telefon ekranından okunuyor.
-# Tarama bayatsa "Could not find network" gelir; birkaç deneme yetiyor.
+# Join the group. The password changes on every start(), read from the phone screen.
+# If the scan is stale "Could not find network" comes back; a few tries are enough.
 mac_join_group() {
   local pass="${1:?parola gerekli}" try out ip i
   for try in 1 2 3 4 5; do
     out=$(networksetup -setairportnetwork "$WIFI_DEV" "$GROUP_SSID" "$pass" 2>&1)
     case "$out" in
-      *"Could not find"*) echo "macnet: tarama bayat ($try/5), tekrar"; sleep 4; continue ;;
+      *"Could not find"*) echo "macnet: scan is stale ($try/5), retrying"; sleep 4; continue ;;
     esac
     [ -n "$out" ] && echo "macnet: $out"
     break
@@ -80,92 +80,92 @@ mac_join_group() {
     sleep 1
   done
   if [ -z "${ip:-}" ]; then
-    echo "macnet: gruba katılamadı (IP alınamadı) — parola doğru mu, grup ayakta mı?" >&2
+    echo "macnet: could not join the group (no IP obtained) — is the password right, is the group up?" >&2
     return 1
   fi
-  echo "macnet: grupta, mac ip=$ip"
+  echo "macnet: in the group, mac ip=$ip"
 }
 
-# Eski hale dön. **İdempotent**: ağ zaten normalken çağrılması zararsız.
-# Hiçbir hata yutulmaz; her adım sonucunu basar.
-# Açık kalan bir sistem proxy'si makineyi proxy yokken internetsiz bırakıyor ve belirti
-# yanıltıcı: Wi-Fi bağlı, rota var, hiçbir sayfa açılmıyor. Üç alanın hepsi temizlenmek
-# zorunda — browsetest.sh SOCKS'ın yanına HTTP/HTTPS alanlarını da yazıyor (Firefox sistem
-# SOCKS'ını devralmıyor, sistem HTTP'sini devralıyor; 05.10'da ölçüldü).
+# Return to the previous state. **Idempotent**: harmless to call when the network is already normal.
+# No error is swallowed; every step prints its result.
+# A system proxy left on leaves the machine without internet when there is no proxy, and the
+# symptom is misleading: Wi-Fi is connected, there is a route, no page opens. All three
+# fields must be cleared — browsetest.sh writes the HTTP/HTTPS fields next to SOCKS (Firefox
+# does not inherit the system SOCKS, it inherits the system HTTP; measured).
 mac_proxy_off() {
   local get="$1" set="$2" label="$3"
   if [ "$(networksetup "$get" "$WIFI_SERVICE" | awk '/^Enabled:/{print $2}')" = "Yes" ]; then
     networksetup "$set" "$WIFI_SERVICE" off
-    echo "macnet: sistem $label kapatıldı"
+    echo "macnet: system $label turned off"
   fi
 }
 
 mac_restore() {
   local rc gw
 
-  # 1) Sistem proxy alanları: SOCKS + HTTP + HTTPS.
-  mac_proxy_off -getsocksfirewallproxy -setsocksfirewallproxystate "SOCKS'ı"
-  mac_proxy_off -getwebproxy           -setwebproxystate           "HTTP proxy'si"
-  mac_proxy_off -getsecurewebproxy     -setsecurewebproxystate     "HTTPS proxy'si"
+  # 1) System proxy fields: SOCKS + HTTP + HTTPS.
+  mac_proxy_off -getsocksfirewallproxy -setsocksfirewallproxystate "SOCKS"
+  mac_proxy_off -getwebproxy           -setwebproxystate           "HTTP proxy"
+  mac_proxy_off -getsecurewebproxy     -setsecurewebproxystate     "HTTPS proxy"
 
-  # 2) Grup SSID'sini tercih edilen ağlardan sil. `-setairportnetwork` SSID'yi listenin
-  # BAŞINA ekliyor: silinmezse telefon grubu her açıldığında Mac kendiliğinden katılır.
+  # 2) Remove the group SSID from the preferred networks. `-setairportnetwork` adds the SSID to the
+  # TOP of the list: if it is not removed, the Mac joins the group by itself every time the phone turns it on.
   if networksetup -listpreferredwirelessnetworks "$WIFI_DEV" |
        grep -qE "^[[:space:]]*${GROUP_SSID}[[:space:]]*$"; then
     networksetup -removepreferredwirelessnetwork "$WIFI_DEV" "$GROUP_SSID"
     rc=$?
-    [ "$rc" -ne 0 ] && echo "macnet: UYARI tercih listesinden silinemedi (rc=$rc) — yönetici izni gerekebilir" >&2
+    [ "$rc" -ne 0 ] && echo "macnet: WARNING could not remove from the preferred list (rc=$rc) — admin rights may be needed" >&2
   fi
 
-  # 3) Zaten ev ağındaysak (grup IP'si yok + rota var) dokunma: idempotans.
+  # 3) If we are already on the home network (no group IP + route present), do not touch anything: idempotency.
   if mac_at_home; then
-    echo "AG GERI DONDU (gw=$(mac_gateway), zaten ev ağındaydı)"
+    echo "NETWORK RESTORED (gw=$(mac_gateway), was already on the home network)"
     return 0
   fi
 
-  # 4) Kendiliğinden katılmayı bekle. **Ölçüldü (01.10): asıl çalışan yol bu.** Grup SSID'si
-  # tercih listesinden silinir silinmez macOS bilinen en iyi ağa kendi katılıyor; aşağıdaki
-  # açık katılma komutu ise bu makinede `Error: -3900` ile başarısız oluyor (parolasız
-  # çağrı keychain'den alamıyor). Eski sürümde iki hata da yutulduğu için bu görünmüyordu.
+  # 4) Wait for it to join by itself. **Measured: this is the path that actually works.** As soon as the
+  # group SSID is removed from the preferred list macOS joins the best known network on its own; the
+  # explicit join command below fails on this machine with `Error: -3900` (a call without
+  # the password cannot get it from the keychain). In the old version both errors were swallowed so this was not visible.
   if mac_wait_home 12; then
-    echo "AG GERI DONDU (gw=$(mac_gateway), kendiliğinden)"
+    echo "NETWORK RESTORED (gw=$(mac_gateway), by itself)"
     return 0
   fi
 
-  # 5) Olmadıysa açık katılma — bu makinede genelde başarısız ama başka ortamda çalışır.
+  # 5) If that did not work, explicit join — usually fails on this machine but works in other environments.
   networksetup -setairportnetwork "$WIFI_DEV" "$HOME_SSID" || \
-    echo "macnet: '$HOME_SSID'e açık katılma başarısız (beklenen), radyo döngüsüne geçiliyor" >&2
+    echo "macnet: explicit join to '$HOME_SSID' failed (expected), moving on to the radio cycle" >&2
   if mac_wait_home 15; then
-    echo "AG GERI DONDU (gw=$(mac_gateway))"
+    echo "NETWORK RESTORED (gw=$(mac_gateway))"
     return 0
   fi
 
-  # 6) Son çare: radyoyu kapat/aç. macOS bilinen en iyi ağa kendi katılır — SSID bilgisi
-  # gerekmez, yani 1. sebebin (okunamayan SSID) hiç etkilemediği yol bu.
-  echo "macnet: rota gelmedi, Wi-Fi radyosu kapatılıp açılıyor"
+  # 6) Last resort: turn the radio off and on. macOS joins the best known network by itself — no SSID
+  # information is needed, so this is the path that cause 1 (the unreadable SSID) never affected.
+  echo "macnet: the route did not come back, cycling the Wi-Fi radio"
   networksetup -setairportpower "$WIFI_DEV" off
   sleep 3
   networksetup -setairportpower "$WIFI_DEV" on
   if mac_wait_home 25; then
-    echo "AG GERI DONDU (gw=$(mac_gateway), radyo döngüsüyle)"
+    echo "NETWORK RESTORED (gw=$(mac_gateway), via the radio cycle)"
     return 0
   fi
 
-  echo "AG GERI DONEMEDI — scripts/netfix.sh ile tekrar dene" >&2
+  echo "NETWORK RESTORE FAILED — try again with scripts/netfix.sh" >&2
   return 1
 }
 
-# Betik ölse bile ağı geri getiren kopmuş bekçi.
+# A detached watchdog that brings the network back even if the script dies.
 #
-# `trap restore EXIT` SIGKILL'de ve kabuk kopmalarında çalışmıyor; Mac grupta olduğu sürece
-# bu makineden hiçbir şey çıkmadığı için tam o anda kopma riski en yüksek. Bekçi ayrı bir
-# süreç: parent ölse bile süresi dolunca netfix.sh koşuyor.
+# `trap restore EXIT` does not run on SIGKILL or shell disconnects; while the Mac is in the group
+# nothing leaves this machine, so that is exactly when a disconnect is most likely. The watchdog is a separate
+# process: even if the parent dies, netfix.sh runs when the time is up.
 mac_guard() {
-  local deadline="${1:?saniye gerekli}"
+  local deadline="${1:?seconds required}"
   nohup bash -c "sleep $deadline; exec '$MACNET_DIR/netfix.sh'" \
     >>"${MACNET_GUARD_LOG:-/tmp/proxcell-guard.log}" 2>&1 &
   MAC_GUARD_PID=$!
-  echo "macnet: bekçi kuruldu (${deadline}s, pid $MAC_GUARD_PID)"
+  echo "macnet: watchdog set (${deadline}s, pid $MAC_GUARD_PID)"
 }
 
 mac_guard_off() {

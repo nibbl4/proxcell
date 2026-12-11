@@ -5,17 +5,17 @@ import android.os.Looper
 import io.flutter.plugin.common.EventChannel
 
 /**
- * Durum akışının Flutter'a çıkış kapısı — köprünün yukarı akan yönü (§3).
+ * The state stream's exit gate to Flutter - the upward direction of the bridge (section 3).
  *
- * İki şeyi baştan doğru yapıyor:
+ * It gets two things right from the start:
  *
- * 1. **Ana thread.** `EventSink` yalnızca ana thread'den beslenebilir. Aşama
- *    1'de durum zaten ana looper'daki P2P callback'lerinden geliyor, ama Aşama
- *    3'te selector thread'inden akacak. Post etme işi en baştan burada olsun ki
- *    sonradan yamanmasın.
- * 2. **Son durumu tutma.** Flutter motoru yeniden bağlandığında (hot restart,
- *    arka plandan dönüş) dinleyici sıfırdan başlar. Son durum saklanmazsa ekran
- *    grup ayaktayken "idle" gösterir.
+ * 1. **Main thread.** An `EventSink` can only be fed from the main thread. In Stage 1
+ *    state already comes from P2P callbacks on the main looper, but in Stage 3 it will
+ *    flow from the selector thread. The posting lives here from the beginning so it is
+ *    not patched in later.
+ * 2. **Keeping the last state.** When the Flutter engine reconnects (hot restart,
+ *    return from the background) the listener starts from scratch. If the last state is
+ *    not stored the screen shows "idle" while the group is up.
  */
 class StateEventStreamer : EventChannel.StreamHandler {
 
@@ -28,7 +28,7 @@ class StateEventStreamer : EventChannel.StreamHandler {
 
     override fun onListen(arguments: Any?, events: EventChannel.EventSink?) {
         sink = events
-        // Yeni dinleyici sıfırdan başlamasın.
+        // So that a new listener does not start from scratch.
         last?.let { events?.success(it) }
     }
 
@@ -36,7 +36,7 @@ class StateEventStreamer : EventChannel.StreamHandler {
         sink = null
     }
 
-    /** Her thread'den çağrılabilir. */
+    /** Can be called from any thread. */
     fun emit(state: Map<String, Any?>) {
         last = state
         main.post { sink?.success(state) }

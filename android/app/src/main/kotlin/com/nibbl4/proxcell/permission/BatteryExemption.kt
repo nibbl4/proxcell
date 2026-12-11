@@ -10,22 +10,22 @@ import android.util.Log
 import com.nibbl4.proxcell.bridge.SetupGateway
 
 /**
- * §7'nin savunma katmanı 2: Samsung'un dört katmanından ikisine karşı tek çare.
+ * Section 7's defense layer 2: the only remedy against two of Samsung's four layers.
  *
- * Aşama 4 / Adım 0 ön plan servisini getirdi ve **Doze**'u savuşturdu (`connectedDevice`
- * tipi zaman aşımlarının dışında). Kalan iki katman — "uygulamayı uyut" ve "adaptif pil" —
- * kodla aşılamıyor; ikisi de kullanıcının bir sistem ekranında işaretleme yapmasını
- * istiyor. Bu sınıfın tek işi o ekranlara **güvenilir biçimde** götürmek.
+ * Stage 4 / Step 0 brought the foreground service and fended off **Doze** (the `connectedDevice`
+ * type is outside the timeouts). The remaining two layers - "put app to sleep" and "adaptive
+ * battery" - cannot be beaten with code; both ask the user to tick something on a system
+ * screen. This class's only job is to lead to those screens **reliably**.
  *
- * **İki adım, iki ayrı güven seviyesi** (ayrıntı [SetupGateway] yorumunda):
- * muafiyet okunabiliyor, Samsung uyku listesi okunamıyor.
+ * **Two steps, two different trust levels** (details in the [SetupGateway] comment):
+ * the exemption can be read, Samsung's sleep list cannot.
  *
- * **`startActivity` hiçbir dalda çıplak çağrılmıyor** ([launchSystemScreen], gerekçesi
- * orada) ve her dalın bir yedeği var.
+ * **`startActivity` is never called bare in any branch** ([launchSystemScreen], reasoning
+ * there) and every branch has a fallback.
  *
- * Prefs dosyası [NearbyWifiPermission] ile aynı (`proxcell.permissions`): ikisi de
- * "kurulumun neresindeyiz" bilgisini tutuyor, iki dosyaya bölmek teşhiste iki yere
- * bakmak demek.
+ * The prefs file is the same as [NearbyWifiPermission]'s (`proxcell.permissions`): both hold
+ * the "where are we in setup" information, splitting into two files would mean looking in
+ * two places during diagnosis.
  */
 class BatteryExemption(private val activity: Activity) : SetupGateway {
 
@@ -38,27 +38,27 @@ class BatteryExemption(private val activity: Activity) : SetupGateway {
     )
 
     /**
-     * `ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS` — manifestteki
-     * `REQUEST_IGNORE_BATTERY_OPTIMIZATIONS` izni **tam olarak bu satır için** var.
+     * `ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS` - the manifest's
+     * `REQUEST_IGNORE_BATTERY_OPTIMIZATIONS` permission exists **for exactly this line**.
      *
-     * İzinsiz yol (`ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS`) kullanıcıyı listeye
-     * atıyor ve uygulamayı kendi aratıyor; burada yedek olarak duruyor.
+     * The permissionless path (`ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS`) throws the user onto
+     * a list and makes them search for the app; it stays here as the fallback.
      */
     override fun openBatteryExemption() {
         val dialog = Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS)
             .setData(Uri.fromParts("package", activity.packageName, null))
         if (launch(dialog)) return
-        Log.w(TAG, "muafiyet diyaloğu açılamadı — sistem listesine düşülüyor")
+        Log.w(TAG, "could not open the exemption dialog - falling back to the system list")
         if (launch(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))) return
-        Log.w(TAG, "muafiyet listesi de açılamadı — uygulama ayarlarına düşülüyor")
+        Log.w(TAG, "could not open the exemption list either - falling back to the app settings")
         launch(appDetails())
     }
 
     override fun openAppSleepSettings(): Boolean {
-        // Çözülmek açılmayı garanti etmiyor (exported=false): adaylar tek tek deneniyor.
+        // Resolving does not guarantee opening (exported=false): the candidates are tried one by one.
         for (intent in sleepIntents()) if (launch(intent)) return true
-        // Samsung ekranı yok ya da hiçbiri açılmadı: uygulama detay ayarları her cihazda
-        // var ve pil bölümü oradan da geçiliyor. Dönüş `false` — ekran bunu yazıyor.
+        // No Samsung screen or none opened: the app detail settings exist on every device and
+        // the battery section is reachable from there too. Returns `false` - the screen says so.
         launch(appDetails())
         return false
     }
@@ -68,20 +68,19 @@ class BatteryExemption(private val activity: Activity) : SetupGateway {
     }
 
     /**
-     * Samsung'un bakım ekranları — **bileşen adıyla değil, action'la.**
+     * Samsung's care screens - **by action, not by component name.**
      *
-     * İlk taslak `ComponentName` kullanıyordu; cihazın kendi `dumpsys package
-     * com.samsung.android.lool` dökümü daha iyisini gösterdi: bu ekranların Device
-     * Care'in kendi action'larıyla ve `category.DEFAULT` ile ilan edilmiş intent
-     * filtreleri var, yani dışarıdan açılmak üzere tasarlanmışlar. Action sürümler
-     * arasında sabit kalıyor, bileşen adı değişmiş (`...sm.ui.battery` →
-     * `...sm.battery.ui`) — sabit isme güvenmek bir sonraki One UI'da sessizce yedeğe
-     * düşmek olurdu.
+     * The first draft used `ComponentName`; the device's own `dumpsys package
+     * com.samsung.android.lool` dump showed something better: these screens have intent filters
+     * declared with Device Care's own actions and `category.DEFAULT`, i.e. they are designed to
+     * be opened from outside. The action stays stable across versions, the component name has
+     * changed (`...sm.ui.battery` -> `...sm.battery.ui`) - trusting a fixed name would mean
+     * silently falling back in the next One UI.
      *
-     * `setPackage`: hedef tek pakete sabitleniyor, yani seçici diyalog çıkmıyor.
-     * `resolveActivity`'nin çalışması için o paket manifestte `<queries>` ile görünür
-     * kılındı (Android 11+ paket görünürlüğü); yoksa ekran cihazda dururken `null`
-     * dönerdi ve kurulum ekranı "bu cihazda yok" diye yanlış bilgi verirdi.
+     * `setPackage`: the target is pinned to a single package, so no chooser dialog appears.
+     * For `resolveActivity` to work that package was made visible in the manifest with
+     * `<queries>` (Android 11+ package visibility); otherwise it would return `null` even while
+     * the screen is on the device and the setup screen would give the false information "not on this device".
      */
     private fun sleepIntents(): List<Intent> = SLEEP_ACTIONS
         .map { Intent(it).setPackage(SAMSUNG_CARE) }
@@ -92,7 +91,7 @@ class BatteryExemption(private val activity: Activity) : SetupGateway {
             data = Uri.fromParts("package", activity.packageName, null)
         }
 
-    /** Ortak yol — [launchSystemScreen], `SystemScreen.kt`. */
+    /** The common path - [launchSystemScreen], `SystemScreen.kt`. */
     private fun launch(intent: Intent): Boolean = activity.launchSystemScreen(intent)
 
     companion object {
@@ -104,11 +103,10 @@ class BatteryExemption(private val activity: Activity) : SetupGateway {
         private const val SAMSUNG_CARE = "com.samsung.android.lool"
 
         /**
-         * Hedefliden genele. İkisi de test cihazında çözülüyor (test device / One UI, cihazın
-         * `dumpsys package` dökümünden okundu — telefonda hiçbir şey değiştirilmedi):
-         * ilki doğrudan "Arka planda kullanım sınırları → Uyuyan uygulamalar" sayfası,
-         * yani kullanıcının işaretleme yapacağı tam ekran; ikincisi Pil ana sayfası,
-         * yedek.
+         * From the targeted to the general. Both resolve on the test device (read from the
+         * device's `dumpsys package` dump - nothing on the phone was changed): the first is
+         * directly the "Background usage limits -> Sleeping apps" page, i.e. exactly the
+         * screen where the user will tick; the second is the Battery home page, the fallback.
          */
         private val SLEEP_ACTIONS = listOf(
             "com.samsung.android.sm.ACTION_START_APP_POWER_MANAGEMENT_SETTING",
@@ -116,11 +114,10 @@ class BatteryExemption(private val activity: Activity) : SetupGateway {
         )
 
         /**
-         * Muaf mıyız — **okuma yolu Activity istemiyor**, `Context` yeterli.
+         * Are we exempt - **the read path does not need an Activity**, a `Context` is enough.
          *
-         * Bilerek `companion`'da: Aşama 4 / Adım 2'nin periyodik sağlık kontrolü bunu
-         * servis içinden çağıracak ("ayakta mıyım" sorusunun bir parçası), ve orada
-         * Activity yok.
+         * Deliberately in the `companion`: Stage 4 / Step 2's periodic health check will call it
+         * from inside the service (part of the "am I alive" question), and there is no Activity there.
          */
         fun isExempt(context: Context): Boolean =
             context.getSystemService(PowerManager::class.java)

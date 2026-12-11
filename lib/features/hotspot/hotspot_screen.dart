@@ -16,23 +16,26 @@ import '../setup/battery_sheet.dart';
 import '../setup/permission_prompt.dart';
 import 'group_settings_sheet.dart';
 
-/// Uygulamanın **tek** ekranı: durum, başlat/durdur, bağlantı bilgileri, veri sayacı.
+/// The app's **only** screen: status, start/stop, connection details, data counter.
 ///
-/// **09.10'da yeniden kuruldu.** Önceki hali kullanıcıyı iki kapıyla karşılıyordu (izin
-/// ekranı, kurulum sayfası) ve asıl ekran da yukarıdan aşağı sıralanmış kartlardan
-/// ibaretti — kullanıcının değerlendirmesi: *"açılış sayfası rezalet, indirdiğim vpnler
-/// daha modern ve kolay."* Yeni düzen o geri bildirimin karşılığı:
+/// **Rebuilt for a lighter first-run experience.** The previous version greeted the user
+/// with two gates (a permission screen, a setup page) and the main screen itself was a
+/// top-to-bottom stack of cards — judged as dated and heavier than comparable VPN apps.
+/// The new layout answers that feedback:
 ///
-/// - **Kapı yok.** Uygulama doğrudan buraya açılıyor; izin Başlat'a basınca isteniyor,
-///   pil muafiyeti ilk başarılı başlatmadan sonra alt sayfayla soruluyor.
-/// - **Tek bakışta cevap.** Ekranın üstü büyük bir durum göstergesi ve altında tek bir
-///   birincil düğme; ayrıntı kartları ancak anlamlı olduklarında beliriyor.
-/// - **Teşhis kaybolmadı.** Tünel hazır değilken *hangi* koşulun düştüğü ve varsa
-///   çözüm düğmesi aynı yerde duruyor (§7: sessiz başarısızlığı önlemek).
+/// - **No gates.** The app opens straight onto this screen; the permission is requested
+///   when Start is pressed, and the battery exemption is asked in a bottom sheet after
+///   the first successful start.
+/// - **The answer at a glance.** A large status indicator at the top and a single primary
+///   button below it; detail cards appear only when they are meaningful.
+/// - **Diagnostics did not disappear.** When the tunnel is not ready, *which* condition
+///   failed and, if there is one, its fix button stay in the same place (§7: preventing
+///   silent failure).
 ///
-/// **İki veri yolu var ve karıştırılmamalı (§3, §7).** Durum akışı olay güdümlü ve
-/// nadir. Bayt sayaçları akışta **yok** — bir sayfa yüklemede binlerce kez değişiyorlar;
-/// onlar [_pollUsage] ile ve yalnız ekran öndeyken çekiliyor.
+/// **There are two data paths and they must not be mixed (§3, §7).** The state stream is
+/// event-driven and sparse. The byte counters are **not** on the stream — they change
+/// thousands of times during a page load; they are pulled with [_pollUsage] and only
+/// while the screen is in the foreground.
 class HotspotScreen extends StatefulWidget {
   const HotspotScreen({
     super.key,
@@ -40,7 +43,7 @@ class HotspotScreen extends StatefulWidget {
     this.onThemeMode,
   });
 
-  /// Tema seçicinin şu anki değeri ve değişince çağrılacak geri çağrı (`main.dart` sahibi).
+  /// Current value of the theme picker and the callback invoked when it changes (owned by `main.dart`).
   final ThemeMode themeMode;
   final ValueChanged<ThemeMode>? onThemeMode;
 
@@ -54,25 +57,25 @@ class _HotspotScreenState extends State<HotspotScreen>
 
   Timer? _poll;
 
-  /// `getState`ten gelen son durum — **yalnız sayaçlar için**. Akıştan gelen durumda
-  /// bayt alanları 0 olduğu için ekran onları buradan okuyor; ikisini karıştırmak
-  /// sayacın her olayda sıfıra düşüp titremesi demekti.
+  /// Latest state from `getState` — **for the counters only**. In the state coming from the
+  /// stream the byte fields are 0, so the screen reads them from here; mixing the two would
+  /// make the counter drop to zero and flicker on every event.
   EngineState? _usage;
 
   SetupStatus _setup = SetupStatus.unknown;
 
-  /// Güç ayarlarının son okunan hali — ayar sayfasının başlangıç değerleri ve
-  /// `GroupSettingsSheet`'in dibindeki özet satırı için.
+  /// Last read power settings — for the settings sheet's initial values and for the
+  /// summary row at the bottom of `GroupSettingsSheet`.
   ///
-  /// Nabızdan **gelmiyor**: ayar yalnız kullanıcı değiştirdiğinde değişiyor, saniyede
-  /// bir çekmek §7'nin "seyrek arayüz güncellemesi" maddesinin karşılığı olmaz.
+  /// **Not fed by the heartbeat**: the setting changes only when the user changes it, and
+  /// polling it every second would not match §7's "sparse UI updates" item.
   PowerSettings _power = PowerSettings.fallback;
 
-  /// Grup ne zamandan beri aktif — **yalnız hücresel ipucunun bekleme penceresi için.**
+  /// Since when the group has been active — **only for the cellular hint's grace window.**
   ///
-  /// `CellularBinder.start()` bir `requestNetwork` dosyalıyor ve hücresel ağ saniyeler
-  /// sonra gelebiliyor. O pencerede `cellularReady` zaten `false`, yani "hücresel veri
-  /// kapalı olabilir" ipucunu hemen göstermek yanlış alarm olurdu.
+  /// `CellularBinder.start()` files a `requestNetwork` and the cellular network can arrive
+  /// seconds later. In that window `cellularReady` is already `false`, so showing the
+  /// "cellular data may be off" hint immediately would be a false alarm.
   DateTime? _activeSince;
 
   @override
@@ -92,14 +95,14 @@ class _HotspotScreenState extends State<HotspotScreen>
     super.dispose();
   }
 
-  /// Ekran arkaya düşünce nabız duruyor: §7'nin pil disiplini, ve arka planda zaten
-  /// kimse okumuyor. Kalıcı toplamın sahibi native taraf olduğu için bu sırada veri
-  /// kaybı yok — sayaç orada işliyor.
+  /// The heartbeat stops when the screen goes to the background: §7's battery discipline,
+  /// and nobody is reading in the background anyway. Since the native side owns the persistent
+  /// total, no data is lost meanwhile — the counter keeps running there.
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.resumed) {
       _pollUsage();
-      // Muafiyet sistem ekranında veriliyor: kullanıcı oradan dönerken kart düşmeli.
+      // The exemption is granted on a system screen: the card must go away when the user returns from there.
       _loadSetup();
       _startPolling();
     } else {
@@ -119,19 +122,19 @@ class _HotspotScreenState extends State<HotspotScreen>
       if (!mounted) return;
       setState(() {
         _usage = state;
-        // Pencere burada tutuluyor, `build` içinde değil: `build`'de zaman okumak
-        // çizime yan etki sokmak olurdu.
+        // The window is kept here, not in `build`: reading the clock in `build`
+        // would be a side effect on painting.
         if (state.isActive) {
           _activeSince ??= DateTime.now();
         } else {
           _activeSince = null;
         }
       });
-      // Tünel ilk kez gerçekten ayağa kalktıysa muafiyeti **şimdi** sor: kullanıcı
-      // neyi koruduğunu görmüş oluyor.
+      // If the tunnel has really come up for the first time, ask for the exemption **now**: the user
+      // has seen what is being protected.
       if (state.isActive) await _maybeAskBattery();
     } on PlatformException {
-      // Motor henüz bağlanmadıysa sessiz geç: bir sonraki tik tekrar deneyecek.
+      // If the engine is not connected yet, pass silently: the next tick will try again.
     }
   }
 
@@ -140,7 +143,7 @@ class _HotspotScreenState extends State<HotspotScreen>
       final setup = await _bridge.setupStatus();
       if (mounted) setState(() => _setup = setup);
     } on PlatformException {
-      // Köprü henüz bağlanmadıysa sessiz geç.
+      // If the bridge is not connected yet, pass silently.
     }
   }
 
@@ -149,25 +152,25 @@ class _HotspotScreenState extends State<HotspotScreen>
       final power = await _bridge.powerSettings();
       if (mounted) setState(() => _power = power);
     } on PlatformException {
-      // Köprü henüz bağlanmadıysa sessiz geç; varsayılanlar Kotlin'inkiyle aynı.
+      // If the bridge is not connected yet, pass silently; the defaults match Kotlin's.
     }
   }
 
-  /// Pil ve boşta kapanma ayarları.
+  /// Battery and idle shutdown settings.
   ///
-  /// İki yerden açılıyor ve ikisi de akışın içinde (kullanıcının "kurulum sayfası yok"
-  /// tercihi): ağ ayarları sayfasının dibindeki özet satırı ve pil uyarısı satırı —
-  /// yani kullanıcı sorunu gördüğü yerde ayarı buluyor. Yeni bir AppBar ikonu yok.
+  /// Opened from two places, both inside the flow (no setup page): the summary row at the
+  /// bottom of the network settings sheet and the battery warning row — so the user finds
+  /// the setting where they see the problem. There is no new AppBar icon.
   Future<void> _openPower() async {
     final saved = await showPowerSettingsSheet(context, _bridge, _power);
     if (!mounted) return;
     await _loadPower();
-    if (saved && mounted) _say('Güç ayarları kaydedildi');
+    if (saved && mounted) _say('Power settings saved');
   }
 
-  /// Alt sayfa en fazla bir kez. `markBatteryPromptShown` **açılmadan önce** yazılıyor:
-  /// sonra yazılsa, kullanıcı sayfayı kapatmadan uygulamayı arka plana atınca bir
-  /// sonraki nabız ikinci bir sayfa daha açardı.
+  /// The sheet at most once. `markBatteryPromptShown` is written **before opening**: if it
+  /// were written afterwards, a user who sends the app to the background without closing
+  /// the sheet would get a second sheet on the next heartbeat.
   Future<void> _maybeAskBattery() async {
     if (!_setup.shouldPrompt || !mounted) return;
     setState(
@@ -180,18 +183,18 @@ class _HotspotScreenState extends State<HotspotScreen>
     try {
       await _bridge.markBatteryPromptShown();
     } on PlatformException {
-      // Kaydedilemese bile sayfayı açmak doğru; kart zaten hatırlatmaya devam ediyor.
+      // Opening the sheet is right even if saving fails; the card keeps reminding anyway.
     }
     if (mounted) await showBatterySheet(context, _bridge, _setup);
   }
 
-  /// Başlat — **izin burada isteniyor**, uygulamanın önünde bir kapıda değil.
+  /// Start — **the permission is requested here**, not at a gate in front of the app.
   Future<void> _start() async {
     if (!await ensureNearbyPermission(context, _bridge)) return;
     try {
       await _bridge.startGroup();
     } on PlatformException catch (e) {
-      _say('Başlatılamadı: ${e.message}');
+      _say('Could not start: ${e.message}');
     }
   }
 
@@ -199,7 +202,7 @@ class _HotspotScreenState extends State<HotspotScreen>
     try {
       await _bridge.stopGroup();
     } on PlatformException catch (e) {
-      _say('Durdurulamadı: ${e.message}');
+      _say('Could not stop: ${e.message}');
     }
   }
 
@@ -208,7 +211,7 @@ class _HotspotScreenState extends State<HotspotScreen>
     try {
       settings = await _bridge.settings();
     } on PlatformException catch (e) {
-      _say('Ayarlar okunamadı: ${e.message}');
+      _say('Could not read settings: ${e.message}');
       return;
     }
     if (!mounted) return;
@@ -225,7 +228,7 @@ class _HotspotScreenState extends State<HotspotScreen>
     if (!mounted) return;
     switch (result) {
       case GroupSheetResult.saved:
-        _say(groupLive ? 'Kaydedildi — grup yeniden kuruluyor' : 'Kaydedildi');
+        _say(groupLive ? 'Saved — re-forming the group' : 'Saved');
       case GroupSheetResult.openPower:
         await _openPower();
       case GroupSheetResult.dismissed:
@@ -238,30 +241,30 @@ class _HotspotScreenState extends State<HotspotScreen>
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (context) => AlertDialog(
-        title: const Text('Veri sayacını sıfırla'),
+        title: const Text('Reset the data counter'),
         content: const Text(
-          'Kurulumdan beri taşınan toplam sıfırlanacak. Geri alınamaz.',
+          'The total carried since installation will be reset. This cannot be undone.',
         ),
         actions: [
           TextButton(
             onPressed: () => Navigator.of(context).pop(false),
-            child: const Text('Vazgeç'),
+            child: const Text('Cancel'),
           ),
           FilledButton(
             onPressed: () => Navigator.of(context).pop(true),
-            child: const Text('Sıfırla'),
+            child: const Text('Reset'),
           ),
         ],
       ),
     );
     if (confirmed != true) return;
     try {
-      // Sıfırlanmış durumu cevabın kendisinden alıyoruz: bir sonraki tiki beklemek
-      // ekranda eski toplamı iki saniye daha gösterirdi.
+      // We take the reset state from the reply itself: waiting for the next tick would
+      // show the old total on screen for two more seconds.
       final state = await _bridge.resetUsage();
       if (mounted) setState(() => _usage = state);
     } on PlatformException catch (e) {
-      _say('Sıfırlanamadı: ${e.message}');
+      _say('Could not reset: ${e.message}');
     }
   }
 
@@ -272,7 +275,7 @@ class _HotspotScreenState extends State<HotspotScreen>
     ).showSnackBar(SnackBar(content: Text(message)));
   }
 
-  /// Hücresel ipucunu göstermek için yeterince beklendi mi (bkz. [_activeSince]).
+  /// Has it waited long enough to show the cellular hint (see [_activeSince]).
   bool get _cellularSettled {
     final since = _activeSince;
     return since != null &&
@@ -287,7 +290,7 @@ class _HotspotScreenState extends State<HotspotScreen>
         actions: [
           if (widget.onThemeMode != null)
             PopupMenuButton<ThemeMode>(
-              tooltip: 'Tema',
+              tooltip: 'Theme',
               icon: Icon(switch (widget.themeMode) {
                 ThemeMode.light => Icons.light_mode_outlined,
                 ThemeMode.dark => Icons.dark_mode_outlined,
@@ -296,15 +299,15 @@ class _HotspotScreenState extends State<HotspotScreen>
               initialValue: widget.themeMode,
               onSelected: widget.onThemeMode,
               itemBuilder: (_) => const [
-                PopupMenuItem(value: ThemeMode.system, child: Text('Sistem')),
-                PopupMenuItem(value: ThemeMode.light, child: Text('Aydınlık')),
-                PopupMenuItem(value: ThemeMode.dark, child: Text('Karanlık')),
+                PopupMenuItem(value: ThemeMode.system, child: Text('System')),
+                PopupMenuItem(value: ThemeMode.light, child: Text('Light')),
+                PopupMenuItem(value: ThemeMode.dark, child: Text('Dark')),
               ],
             ),
           IconButton(
             onPressed: () => _openSettings(_usage?.isActive ?? false),
             icon: const Icon(Icons.tune_rounded),
-            tooltip: 'Ağ adı ve parola',
+            tooltip: 'Network name and password',
           ),
         ],
       ),
@@ -321,10 +324,10 @@ class _HotspotScreenState extends State<HotspotScreen>
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  // İçerik az olduğunda dikeyde ortalanıyor, çoğaldığında kayıyor:
-                  // `minHeight` görünür yüksekliğe eşitlenince `Column` boşluğu
-                  // paylaştırabiliyor. Düz bir `SingleChildScrollView`'da her şey
-                  // yukarı yapışıyordu ve ekranın yarısı boş kalıyordu.
+                  // Centered vertically when there is little content, scrolls when there
+                  // is more: when `minHeight` equals the visible height the `Column` can
+                  // distribute the space. In a plain `SingleChildScrollView` everything
+                  // stuck to the top and half the screen stayed empty.
                   Expanded(
                     child: LayoutBuilder(
                       builder: (context, constraints) => SingleChildScrollView(
@@ -352,7 +355,7 @@ class _HotspotScreenState extends State<HotspotScreen>
                                 const SizedBox(height: 12),
                                 _LaptopSetupCard(
                                   state: state,
-                                  // Sayaçlar akışta yok, nabızda geliyor.
+                                  // The counters are not on the stream, they come on the heartbeat.
                                   flowing: (_usage?.activeConnections ?? 0) > 0,
                                 ),
                               ],
@@ -397,15 +400,16 @@ class _HotspotScreenState extends State<HotspotScreen>
   }
 }
 
-/// `getState` nabzı. İki saniye: sayaç akıcı görünüyor ama köprü çağrısı seyrek kalıyor
-/// (§7, "seyrek arayüz güncellemesi").
+/// The `getState` heartbeat. Two seconds: the counter looks smooth but bridge calls stay sparse
+/// (§7, "sparse UI updates").
 const Duration _pollInterval = Duration(seconds: 2);
 
-/// Ekranın tek bakışta cevabı: **çalışıyor mu, çalışmıyorsa neden.**
+/// The screen's at-a-glance answer: **is it working, and if not, why.**
 ///
-/// Eski ekranda bu bilgi üç ayrı karta (`_StatusBadge`, `_ProxyCard`, `_ErrorCard`)
-/// dağılmıştı ve üçü aynı anda görünebiliyordu. Burada tek bir yüzey var: büyük durum
-/// halkası, tek cümlelik gerekçe, ve varsa çözüm düğmesi.
+/// In the old screen this information was spread over three separate cards
+/// (`_StatusBadge`, `_ProxyCard`, `_ErrorCard`) and all three could be visible at the same
+/// time. Here there is a single surface: a large status ring, a one-sentence reason, and a
+/// fix button if there is one.
 class _StatusHero extends StatefulWidget {
   const _StatusHero({
     required this.state,
@@ -423,8 +427,8 @@ class _StatusHero extends StatefulWidget {
 
 class _StatusHeroState extends State<_StatusHero>
     with SingleTickerProviderStateMixin {
-  /// Dış halkanın "nefesi" — yalnız tünel hazırken ve kuruluyorken dönüyor; kapalıyken
-  /// durağan (§7: boşta arayüz de boşta).
+  /// The outer ring's "breathing" — it moves only while the tunnel is ready or being set up; when
+  /// stopped it is still (§7: an idle UI is idle).
   late final AnimationController _breath = AnimationController(
     vsync: this,
     duration: const Duration(milliseconds: 2400),
@@ -455,24 +459,24 @@ class _StatusHeroState extends State<_StatusHero>
     }
 
     final (label, color, icon) = switch (state.status) {
-      EngineStatus.idle => ('Kapalı', scheme.outline, Icons.power_settings_new_rounded),
+      EngineStatus.idle => ('Stopped', scheme.outline, Icons.power_settings_new_rounded),
       EngineStatus.starting => (
-        'Kuruluyor…',
+        'Starting…',
         colors.warning,
         Icons.wifi_tethering,
       ),
       EngineStatus.active when ready => (
-        'Tünel hazır',
+        'Tunnel ready',
         colors.success,
         Icons.lock_outline_rounded,
       ),
       EngineStatus.active => (
-        'Tünel hazır değil',
+        'Tunnel not ready',
         scheme.error,
         Icons.error_outline_rounded,
       ),
       EngineStatus.failed => (
-        'Hata',
+        'Error',
         scheme.error,
         Icons.error_outline_rounded,
       ),
@@ -544,25 +548,25 @@ class _StatusHeroState extends State<_StatusHero>
     );
   }
 
-  /// Tek cümlelik gerekçe. Sıra teşhis sırası: grup yoksa proxy'nin durumu önemsiz,
-  /// dinleyici yoksa hücreselin durumu önemsiz.
+  /// One-sentence reason. The order is the diagnostic order: with no group the proxy's state
+  /// is irrelevant, with no listener the cellular state is irrelevant.
   String get _detail {
     switch (state.status) {
       case EngineStatus.idle:
-        // Kendiliğinden kapandıysa **niçin** kapandığı burada duruyor. Etiket yine
-        // "Kapalı" (gri): boşta kapanma ve pil eşiği hata değil, uygulanmış politika.
+        // If it closed by itself, **why** it closed is shown here. The label is still
+        // "Stopped" (gray): idle shutdown and the battery threshold are enforced policies, not errors.
         return state.closeReason ??
-            'Erişim noktası kapalı. Dizüstü bağlanamaz.';
+            'The access point is off. The laptop cannot connect.';
       case EngineStatus.starting:
-        return 'Grup kuruluyor, birkaç saniye sürebilir.';
+        return 'Forming the group, this may take a few seconds.';
       case EngineStatus.failed:
-        return state.errorMessage ?? 'Bilinmeyen hata.';
+        return state.errorMessage ?? 'Unknown error.';
       case EngineStatus.active:
         if (state.isTunnelReady) {
           final devices = state.connectedDeviceCount == 0
-              ? 'Bağlı cihaz yok'
-              : '${state.connectedDeviceCount} cihaz bağlı';
-          // Proxy ayarı uyarısı aşağıdaki kurulum kartına geçti (11.12).
+              ? 'No devices connected'
+              : '${state.connectedDeviceCount} device(s) connected';
+          // The proxy-setting warning moved to the setup card below.
           return devices;
         }
         return _fault;
@@ -571,38 +575,38 @@ class _StatusHeroState extends State<_StatusHero>
 
   String get _fault {
     if (state.proxyStatus == ProxyStatus.failed) {
-      return 'Dinleyici açılamadı: ${state.proxyErrorMessage ?? "bilinmeyen hata"}';
+      return 'Could not open the listener: ${state.proxyErrorMessage ?? "unknown error"}';
     }
     if (state.proxyStatus != ProxyStatus.listening) {
-      return 'Dinleyici henüz açık değil.';
+      return 'The listener is not open yet.';
     }
     if (!state.cellularReady) {
-      // cellularInterface'in asıl işi bu satır: "internet çalışmıyor"u adb kablosu
-      // olmadan, ekranda okunabilir bir şeye çeviriyor (§4.4).
+      // This line is what cellularInterface is really for: it turns "the internet doesn't work"
+      // into something readable on screen without an adb cable (§4.4).
       final iface = state.cellularInterface;
       final base =
-          'Hücresel ağ yok — dış bağlantılar açılamıyor.'
-          '${iface == null ? "" : " Arayüz: $iface."}';
-      // "Veri kapalı" ile "sinyal yok" ayrımı ek izin olmadan güvenilir okunamıyor:
-      // cümle bu yüzden "olabilir" diyor.
-      return cellularSettled ? '$base Hücresel veri kapalı olabilir.' : base;
+          'No cellular network — outbound connections cannot be opened.'
+          '${iface == null ? "" : " Interface: $iface."}';
+      // Telling "data off" from "no signal" cannot be read reliably without an extra
+      // permission: that is why the sentence says "may".
+      return cellularSettled ? '$base Cellular data may be off.' : base;
     }
-    return 'Grup ayakta değil.';
+    return 'The group is not up.';
   }
 
-  /// Hangi hatanın hangi ekranı açtığı. Düğme `errorCode`'dan seçiliyor, mesaj
-  /// metninden değil: metin değişir, kod değişmez. `unsupported` ve `channelLost`
-  /// bilerek düğmesiz — birincisinin çözümü yok, ikincisinin çözümü zaten Başlat.
+  /// Which error opens which screen. The button is chosen from `errorCode`, not from the
+  /// message text: the text changes, the code does not. `unsupported` and `channelLost`
+  /// deliberately have no button — the first has no fix, the second's fix is already Start.
   _Remedy? get _remedy {
     if (state.status == EngineStatus.failed) {
       return switch (state.errorCode) {
-        EngineErrorCode.wifiOff => _Remedy("Wi-Fi'ı aç", bridge.openWifiPanel),
+        EngineErrorCode.wifiOff => _Remedy("Turn Wi-Fi on", bridge.openWifiPanel),
         EngineErrorCode.busy => _Remedy(
-          'Wi-Fi ayarlarını aç',
+          'Open Wi-Fi settings',
           bridge.openWifiPanel,
         ),
         EngineErrorCode.permission => _Remedy(
-          'Ayarları aç',
+          'Open settings',
           bridge.openAppSettings,
         ),
         EngineErrorCode.unsupported ||
@@ -610,19 +614,19 @@ class _StatusHeroState extends State<_StatusHero>
         EngineErrorCode.unknown => null,
       };
     }
-    // Hücresel yoksa çözüm internet paneli — veri anahtarı ve sinyal orada görünüyor.
+    // Without cellular the fix is the internet panel — the data switch and signal are visible there.
     final cellularFault =
         state.isActive &&
         state.proxyStatus == ProxyStatus.listening &&
         !state.cellularReady;
     if (cellularFault && cellularSettled) {
-      return _Remedy('İnternet ayarlarını aç', bridge.openInternetPanel);
+      return _Remedy('Open internet settings', bridge.openInternetPanel);
     }
     return null;
   }
 }
 
-/// Bir hatanın çözüm düğmesi.
+/// The fix button of an error.
 class _Remedy {
   const _Remedy(this.label, this.onPressed);
 
@@ -630,10 +634,10 @@ class _Remedy {
   final VoidCallback onPressed;
 }
 
-/// Dizüstünü bağlamak için gereken her şey — **tek kart.**
+/// Everything needed to connect the laptop — **a single card.**
 ///
-/// Eskiden ikiye bölünmüştü (`_Credentials` ağ bilgisini, `_ProxyCard` proxy adreslerini
-/// taşıyordu) ama kullanıcı açısından ikisi aynı iş: "dizüstüne ne yazacağım".
+/// It used to be split in two (`_Credentials` carried the network info, `_ProxyCard` the
+/// proxy addresses) but for the user they are the same job: "what do I type on the laptop".
 class _ConnectionCard extends StatelessWidget {
   const _ConnectionCard({required this.state});
 
@@ -650,13 +654,13 @@ class _ConnectionCard extends StatelessWidget {
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             if (state.ssid != null)
-              _CopyRow(label: 'Ağ adı', value: state.ssid!),
+              _CopyRow(label: 'Network name', value: state.ssid!),
             if (state.passphrase != null) ...[
               const Divider(height: 24),
-              _CopyRow(label: 'Parola', value: state.passphrase!, mono: true),
+              _CopyRow(label: 'Password', value: state.passphrase!, mono: true),
             ],
-            // HTTP portu ayaktaysa dizüstü adımları ayrı kartta ([_LaptopSetupCard]).
-            // Burada yalnız yarım çalışma kalıyor: SOCKS5 var, HTTP (ve PAC) yok.
+            // If the HTTP port is up, the laptop steps are on a separate card ([_LaptopSetupCard]).
+            // Only the half-working case remains here: SOCKS5 is there, HTTP (and PAC) is not.
             if (state.proxyStatus == ProxyStatus.listening &&
                 state.ownerAddress != null &&
                 state.proxyHttpPort == null) ...[
@@ -668,11 +672,11 @@ class _ConnectionCard extends StatelessWidget {
                   mono: true,
                 ),
                 const SizedBox(height: 8),
-                // Yarım çalışmayı gizlemiyoruz: SOCKS5 ayakta ama HTTP portu (ve onunla
-                // kurulum sayfası) yok.
+                // We do not hide the half-working state: SOCKS5 is up but the HTTP port (and
+                // the setup page with it) is not.
                 Text(
-                  'HTTP portu açılamadı — başka bir uygulama tutuyor olabilir. '
-                  'SOCKS5 çalışmaya devam ediyor.',
+                  'The HTTP port could not be opened — another app may be holding it. '
+                  'SOCKS5 keeps working.',
                   style: theme.textTheme.bodySmall?.copyWith(
                     color: theme.colorScheme.error,
                   ),
@@ -690,21 +694,21 @@ class _ConnectionCard extends StatelessWidget {
   }
 }
 
-/// Dizüstüne ne yapılacağı — **uygulamanın içinde**, bir web sitesine yollamadan.
+/// What to do on the laptop — **inside the app**, without sending the user to a website.
 ///
-/// 11.12'de kullanıcı isteğiyle eklendi: önceki hali "tarayıcıda şu adresi aç" diyip
-/// adımları telefonun sunduğu sayfaya bırakıyordu; kullanıcı bir sayfanın adresini bilmek
-/// zorunda kalıyordu. Artık adımlar burada ve yazılacak tek şey `http://IP:PORT` — kök,
-/// tarayıcı olmayan isteğe PAC veriyor (`SetupPages.respond`).
+/// An earlier version said "open this address in a browser" and left the steps to a page
+/// served by the phone, so the user had to know a page's address. Now the steps are here
+/// and the only thing to type is `http://IP:PORT` — the root serves the PAC to a
+/// non-browser request (`SetupPages.respond`).
 ///
-/// Dizüstü proxy'den geçmeye başlayınca (nabızdaki `activeConnections` > 0) tek satıra
-/// iniyor: kurulum bir kez yapılır, sonra yer kaplamamalı.
+/// Once the laptop starts going through the proxy (`activeConnections` > 0 on the heartbeat)
+/// it collapses to a single line: setup is done once and should not take up space afterwards.
 class _LaptopSetupCard extends StatefulWidget {
   const _LaptopSetupCard({required this.state, required this.flowing});
 
   final EngineState state;
 
-  /// Dizüstü proxy'den geçiyor mu — [_HotspotScreenState._usage] nabzından.
+  /// Is the laptop going through the proxy — from the [_HotspotScreenState._usage] heartbeat.
   final bool flowing;
 
   @override
@@ -732,10 +736,10 @@ class _LaptopSetupCardState extends State<_LaptopSetupCard> {
             Icons.check_circle_rounded,
             color: context.appColors.success,
           ),
-          title: const Text('Dizüstü telefondan geçiyor'),
+          title: const Text('The laptop is going through the phone'),
           trailing: TextButton(
             onPressed: () => setState(() => _expanded = true),
-            child: const Text('Kurulum'),
+            child: const Text('Setup'),
           ),
         ),
       );
@@ -743,19 +747,19 @@ class _LaptopSetupCardState extends State<_LaptopSetupCard> {
 
     final steps = switch (_os) {
       _Os.mac => const [
-        'Sistem Ayarları › Wi-Fi › bu ağın yanındaki Ayrıntılar',
-        "Proxy'ler › Otomatik proxy yapılandırması'nı aç",
-        'URL kutusuna aşağıdaki adresi yaz, Tamam',
+        'System Settings › Wi-Fi › Details next to this network',
+        "Proxies › turn on Automatic proxy configuration",
+        'Type the address below into the URL box, then OK',
       ],
       _Os.windows => const [
-        'Ayarlar › Ağ ve İnternet › Proxy',
-        'Kurulum betiği kullan › Ayarla',
-        'Betik adresine aşağıdaki adresi yaz, Kaydet',
+        'Settings › Network & Internet › Proxy',
+        'Use setup script › Set up',
+        'Type the address below into the script address, then Save',
       ],
       _Os.linux => const [
-        'Ayarlar › Ağ › Ağ Vekil Sunucusu',
-        'Otomatik seç',
-        'Yapılandırma URL’sine aşağıdaki adresi yaz',
+        'Settings › Network › Network Proxy',
+        'Choose Automatic',
+        'Type the address below into the Configuration URL',
       ],
     };
 
@@ -766,12 +770,12 @@ class _LaptopSetupCardState extends State<_LaptopSetupCard> {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Text('Dizüstünü ayarla', style: theme.textTheme.titleMedium),
+            Text('Set up your laptop', style: theme.textTheme.titleMedium),
             const SizedBox(height: 2),
             Text(
               state.connectedDeviceCount > 0
-                  ? 'Bir kez yapılır. Ev ağına dönünce kapatman gerekmez.'
-                  : 'Önce dizüstünü yukarıdaki ağa bağla. Bir kez yapılır.',
+                  ? 'Done once. You do not have to turn it off when you return to your home network.'
+                  : 'First connect your laptop to the network above. Done once.',
               style: theme.textTheme.bodySmall,
             ),
             const SizedBox(height: 12),
@@ -811,7 +815,7 @@ class _LaptopSetupCardState extends State<_LaptopSetupCard> {
                 ),
               ),
             const SizedBox(height: 6),
-            Text('Kolay kurulum adresi', style: theme.textTheme.labelMedium),
+            Text('Easy setup address', style: theme.textTheme.labelMedium),
             const SizedBox(height: 6),
             Container(
               width: double.infinity,
@@ -820,7 +824,7 @@ class _LaptopSetupCardState extends State<_LaptopSetupCard> {
                 color: context.appColors.surface2,
                 borderRadius: BorderRadius.circular(14),
               ),
-              // Bölünmüş bir adres yanlış yazılıyor: tek satır, gerekirse küçülerek.
+              // A split address gets typed wrongly: one line, shrinking if needed.
               child: FittedBox(
                 fit: BoxFit.scaleDown,
                 child: Text(
@@ -840,10 +844,10 @@ class _LaptopSetupCardState extends State<_LaptopSetupCard> {
               child: ExpansionTile(
                 tilePadding: EdgeInsets.zero,
                 childrenPadding: const EdgeInsets.only(bottom: 4),
-                title: Text('Elle kurulum', style: theme.textTheme.titleSmall),
+                title: Text('Manual setup', style: theme.textTheme.titleSmall),
                 subtitle: Text(
-                  'Otomatik adres çalışmazsa ya da uygulaman sistem ayarını '
-                  'okumuyorsa',
+                  'If the automatic address does not work or your app does not '
+                  'read the system setting',
                   style: theme.textTheme.bodySmall,
                 ),
                 children: [
@@ -866,7 +870,7 @@ class _LaptopSetupCardState extends State<_LaptopSetupCard> {
                 alignment: Alignment.centerRight,
                 child: TextButton(
                   onPressed: () => setState(() => _expanded = false),
-                  child: const Text('Gizle'),
+                  child: const Text('Hide'),
                 ),
               ),
           ],
@@ -891,7 +895,7 @@ class _CopyRow extends StatelessWidget {
         if (context.mounted) {
           ScaffoldMessenger.of(context).showSnackBar(
             SnackBar(
-              content: Text('$label kopyalandı'),
+              content: Text('$label copied'),
               duration: const Duration(seconds: 2),
             ),
           );
@@ -922,11 +926,11 @@ class _CopyRow extends StatelessWidget {
   }
 }
 
-/// Muafiyet alınmadığı sürece duran hatırlatma — kurulum sayfasının yerini alan satır.
+/// The reminder that stays until the exemption is granted — the row that replaces the setup page.
 ///
-/// §7 savunma katmanı 2 muafiyeti "opsiyonel ayar değil" diye yazıyor; alt sayfa bir kez
-/// soruyor, bu satır da ondan sonra görünür kalıyor. Muafiyetsiz bir proxy'nin
-/// öldürülmesi tam olarak §7'nin sessiz başarısızlığı.
+/// §7 defense layer 2 describes the exemption as "not an optional setting"; the bottom
+/// sheet asks once, and this row stays visible afterwards. A proxy killed for lacking the
+/// exemption is exactly §7's silent failure.
 class _BatteryChip extends StatelessWidget {
   const _BatteryChip({required this.onOpen});
 
@@ -935,17 +939,17 @@ class _BatteryChip extends StatelessWidget {
   @override
   Widget build(BuildContext context) => _NoticeRow(
     icon: Icons.battery_saver_outlined,
-    message: 'Telefon tüneli uyutabilir — pil izni verilmedi',
+    message: 'The phone may put the tunnel to sleep — battery permission not granted',
     onOpen: onOpen,
   );
 }
 
-/// Pil azaldı — ayar sayfasına götüren satır.
+/// Battery is low — the row that leads to the settings sheet.
 ///
-/// **Metin native taraftan geliyor** (`BatteryPolicy.note`): eşiği ve "şarjda ama pil
-/// düşüyor" kuralını bilen taraf orası. Burada eşik karşılaştırması yapmak kuralın
-/// kopyasını iki yerde tutmak olurdu. İkisi aynı anda görünebilir: biri "telefon tüneli
-/// uyutabilir", diğeri "tünel kendiliğinden kapanacak".
+/// **The text comes from the native side** (`BatteryPolicy.note`): that is the side that knows
+/// the threshold and the "charging but battery still dropping" rule. Comparing against a
+/// threshold here would keep a copy of the rule in two places. Both can be visible at the
+/// same time: one says "the phone may put the tunnel to sleep", the other "the tunnel will shut itself down".
 class _BatteryWarnChip extends StatelessWidget {
   const _BatteryWarnChip({required this.message, required this.onOpen});
 
@@ -960,7 +964,7 @@ class _BatteryWarnChip extends StatelessWidget {
   );
 }
 
-/// Ortak uyarı satırı: amber tonlu, kenarsız, dokunulabilir.
+/// Shared warning row: amber-toned, borderless, tappable.
 class _NoticeRow extends StatelessWidget {
   const _NoticeRow({
     required this.icon,
@@ -998,11 +1002,11 @@ class _NoticeRow extends StatelessWidget {
   }
 }
 
-/// Taşınan veri — **tek satır.**
+/// Data carried — **a single row.**
 ///
-/// **Neden iki sayı.** Oturum değeri teşhis için ("şu indirme gerçekten proxy'den mi
-/// geçti"), kalıcı toplam ise projenin asıl sorusu için ("bu pakette ne kadar yaktım").
-/// Değerler akıştan değil `getState`ten geliyor (§7).
+/// **Why two numbers.** The session value is for diagnostics ("did that download really go
+/// through the proxy"), the persistent total is for the project's real question ("how much
+/// did I burn on this plan"). Values come from `getState`, not from the stream (§7).
 class _UsageRow extends StatelessWidget {
   const _UsageRow({required this.usage, required this.onReset});
 
@@ -1027,13 +1031,13 @@ class _UsageRow extends StatelessWidget {
       padding: const EdgeInsets.only(left: 4),
       child: Row(
         children: [
-          stat('Bu oturum', state == null ? '—' : formatBytes(state.sessionBytes)),
-          stat('Toplam', state == null ? '—' : formatBytes(state.totalBytes)),
+          stat('This session', state == null ? '—' : formatBytes(state.sessionBytes)),
+          stat('Total', state == null ? '—' : formatBytes(state.totalBytes)),
           IconButton(
             onPressed: onReset,
             icon: const Icon(Icons.restart_alt_rounded, size: 20),
             color: theme.colorScheme.onSurfaceVariant,
-            tooltip: 'Toplam sayacı sıfırla',
+            tooltip: 'Reset the total counter',
           ),
         ],
       ),
@@ -1041,7 +1045,7 @@ class _UsageRow extends StatelessWidget {
   }
 }
 
-/// Ekranın tek birincil eylemi, dipte sabit.
+/// The screen's only primary action, fixed at the bottom.
 class _PrimaryAction extends StatelessWidget {
   const _PrimaryAction({
     required this.state,
@@ -1056,20 +1060,20 @@ class _PrimaryAction extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     const size = Size.fromHeight(56);
-    // Aktifken vurgu durum göstergesinde; Durdur nötr ve kenar çizgili kalıyor.
+    // When active the emphasis is on the status indicator; Stop stays neutral and outlined.
     if (state.isActive) {
       return OutlinedButton.icon(
         onPressed: onStop,
         style: OutlinedButton.styleFrom(minimumSize: size),
         icon: const Icon(Icons.stop_rounded),
-        label: const Text('Durdur'),
+        label: const Text('Stop'),
       );
     }
     return FilledButton.icon(
       onPressed: state.isBusy ? null : onStart,
       style: FilledButton.styleFrom(minimumSize: size),
       icon: const Icon(Icons.play_arrow_rounded),
-      label: Text(state.isBusy ? 'Kuruluyor…' : 'Başlat'),
+      label: Text(state.isBusy ? 'Starting…' : 'Start'),
     );
   }
 }

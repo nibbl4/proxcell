@@ -1,33 +1,34 @@
 package com.nibbl4.proxcell.bridge
 
 /**
- * Hata kartlarındaki **çözüm düğmelerinin** açtığı sistem ekranları.
+ * The system screens opened by the **fix buttons** on the error cards.
  *
- * [PermissionGateway] ve [SetupGateway] ile aynı kalıp: ekranı *açmak* Activity'ye bağlı
- * bir iş, kararı veren taraf arayüz. [ControlChannelHandler] Android API'si görmüyor.
+ * Same pattern as [PermissionGateway] and [SetupGateway]: *opening* the screen is tied to
+ * the Activity, the decision belongs to the UI. [ControlChannelHandler] sees no Android API.
  *
- * **Niçin ayrı bir port.** `SetupGateway` kurulum adımlarının (§7 savunma katmanı 2)
- * ekranları; buradakiler ise bir hatanın anındaki çözümü — Wi-Fi kapalıyken grup
- * kurulamıyor, hücresel veri yokken tünel işe yaramıyor. İkisi farklı anlarda ve farklı
- * sebeplerle açılıyor, aynı arayüzde toplamak ikisinin de adını yanlış yapardı.
+ * **Why a separate port.** `SetupGateway` holds the screens of the setup steps (section 7
+ * defense layer 2); the ones here are the fix at the moment of an error - with Wi-Fi off
+ * the group cannot be created, with no cellular data the tunnel is useless. The two are
+ * opened at different moments and for different reasons; merging them into one interface
+ * would make both names wrong.
  */
 interface SystemScreenGateway {
 
     /**
-     * Wi-Fi panelini açar — `Settings.Panel.ACTION_WIFI`.
+     * Opens the Wi-Fi panel - `Settings.Panel.ACTION_WIFI`.
      *
-     * **Panel bilinçli:** kayan bir yüzey, kullanıcı uygulamadan çıkmıyor ve Wi-Fi'ı
-     * orada açıyor. Radyoyu uygulama açamıyor (`setWifiEnabled` Android 10'dan beri
-     * uygulamalar için no-op), o yüzden tek yapılabilecek doğru ekrana götürmek.
+     * **The panel is deliberate:** a floating surface, the user does not leave the app and
+     * turns Wi-Fi on right there. The app cannot turn the radio on (`setWifiEnabled` has
+     * been a no-op for apps since Android 10), so the only right thing to do is lead to the screen.
      */
     fun openWifiPanel()
 
     /**
-     * İnternet panelini açar — `Settings.Panel.ACTION_INTERNET_CONNECTIVITY`.
+     * Opens the internet panel - `Settings.Panel.ACTION_INTERNET_CONNECTIVITY`.
      *
-     * Hücresel veri anahtarı ve sinyal durumu burada görünüyor. "Veri kapalı" mı
-     * "sinyal yok" mu olduğunu uygulama ek izin almadan güvenilir okuyamıyor; kullanıcı
-     * bu ekranda bir bakışta görüyor.
+     * The cellular data switch and the signal state are visible here. Whether it is "data
+     * off" or "no signal" cannot be read reliably by the app without extra permissions; the
+     * user sees it at a glance on this screen.
      */
     fun openInternetPanel()
 }

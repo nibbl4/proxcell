@@ -6,12 +6,12 @@ import '../models/group_settings.dart';
 import '../models/power_settings.dart';
 import '../models/setup_status.dart';
 
-/// Kotlin tarafındaki `PermissionGateway.Status` karşılığı.
+/// Counterpart of `PermissionGateway.Status` on the Kotlin side.
 enum PermissionStatus {
   granted,
   denied,
 
-  /// Sadece sistem ayarlarından açılabilir.
+  /// Can only be enabled from the system settings.
   permanentlyDenied;
 
   static PermissionStatus parse(Object? raw) => switch (raw) {
@@ -21,17 +21,17 @@ enum PermissionStatus {
   };
 }
 
-/// Kotlin motoruna açılan tek kapı.
+/// The single door into the Kotlin engine.
 ///
-/// ARCHITECTURE.md §3: komutlar [_control] üzerinden aşağı iner ve cevap bekler,
-/// durum [_state] üzerinden yukarı akar ve sorulmadan gelir.
+/// ARCHITECTURE.md §3: commands go down through [_control] and wait for a reply,
+/// state flows up through [_state] and arrives unasked.
 ///
-/// **Flutter tarafında soket kodu belirirse yanlış yoldayız demektir (§3).**
-/// Bu dosyanın altında ağ katmanı yok, olmayacak.
+/// **If socket code ever shows up on the Flutter side, we are on the wrong track (§3).**
+/// There is no network layer under this file and there will not be one.
 class NativeBridge {
   NativeBridge();
 
-  /// İsimler Kotlin tarafındaki `Channels` sabitleriyle eşleşmeli.
+  /// Names must match the `Channels` constants on the Kotlin side.
   static const MethodChannel _control = MethodChannel(
     'com.nibbl4.proxcell/control',
   );
@@ -39,21 +39,21 @@ class NativeBridge {
 
   Stream<EngineState>? _stateStream;
 
-  /// Motorun durum akışı. Kotlin tarafı son durumu sakladığı için yeni
-  /// dinleyici bağlandığında anında güncel değeri alır.
+  /// The engine's state stream. Since the Kotlin side keeps the latest state, a new
+  /// listener gets the current value immediately on connecting.
   Stream<EngineState> get state => _stateStream ??= _state
       .receiveBroadcastStream()
       .map((event) => EngineState.fromMap(event as Map<Object?, Object?>));
 
-  /// Grubu kurmaya başla. Hemen döner — sonuç [state] akışından gelir.
+  /// Starts forming the group. Returns immediately — the result arrives on the [state] stream.
   Future<void> startGroup() => _control.invokeMethod<void>('startGroup');
 
   Future<void> stopGroup() => _control.invokeMethod<void>('stopGroup');
 
-  // --- ayarlar ve veri sayacı ---
+  // --- settings and the data counter ---
   //
-  // Doğrulama Kotlin'de: kuralları dayatan `WifiP2pConfig` (SSID öneki, 32 bayt sınırı,
-  // WPA2'nin 8-63 karakteri), yani bilginin kaynağı o taraf. Buradaki iş sadece taşımak.
+  // Validation is in Kotlin: `WifiP2pConfig` enforces the rules (SSID prefix, 32-byte
+  // limit, WPA2's 8-63 characters), so that side is the source of truth. The job here is only to carry.
 
   Future<GroupSettings> settings() async {
     final map = await _control.invokeMethod<Map<Object?, Object?>>(
@@ -62,10 +62,10 @@ class NativeBridge {
     return GroupSettings.fromMap(map ?? const {});
   }
 
-  /// Kaydeder; grup ayaktaysa Kotlin tarafı grubu yeni ad/parolayla yeniden kurar.
+  /// Saves; if the group is up, the Kotlin side re-forms the group with the new name/password.
   ///
-  /// Doğrulama hatasında [InvalidSettingsException] atar — mesaj Kotlin'den gelir ve
-  /// olduğu gibi ekranda gösterilir.
+  /// Throws [InvalidSettingsException] on a validation error — the message comes from
+  /// Kotlin and is shown on screen as is.
   Future<GroupSettings> saveSettings({
     required String groupName,
     required String passphrase,
@@ -78,17 +78,17 @@ class NativeBridge {
       return GroupSettings.fromMap(map ?? const {});
     } on PlatformException catch (e) {
       if (e.code == 'invalidSettings') {
-        throw InvalidSettingsException(e.message ?? 'Ayarlar kaydedilemedi');
+        throw InvalidSettingsException(e.message ?? 'Settings could not be saved');
       }
       rethrow;
     }
   }
 
-  // --- güç ayarları (Aşama 4 / Adım 3) ---
+  // --- power settings (Stage 4 / Step 3) ---
   //
-  // `settings`/`saveSettings`'ten ayrı tutuldu: o yolun yan etkisi **grubu yeniden
-  // kurmak** (yayındaki bir grubun SSID'si değiştirilemiyor), yani kaydetmek bağlı
-  // dizüstünü düşürüyor. Pil eşiğini değiştirmenin böyle bir bedeli yok.
+  // Kept apart from `settings`/`saveSettings`: the side effect of that path is **re-forming
+  // the group** (the SSID of a live group cannot be changed), so saving drops the connected
+  // laptop. Changing a battery threshold has no such cost.
 
   Future<PowerSettings> powerSettings() async {
     final map = await _control.invokeMethod<Map<Object?, Object?>>(
@@ -99,10 +99,10 @@ class NativeBridge {
         : PowerSettings.fromMap(map);
   }
 
-  /// Kaydeder; eşikler bir sonraki servis tikinde geçerli oluyor, **grup düşmüyor.**
+  /// Saves; the thresholds take effect on the next service tick, **the group does not drop.**
   ///
-  /// Doğrulama hatasında [InvalidSettingsException] atar — mesaj Kotlin'den geliyor
-  /// (`PowerSettings.update`) ve olduğu gibi ekranda gösteriliyor.
+  /// Throws [InvalidSettingsException] on a validation error — the message comes from
+  /// Kotlin (`PowerSettings.update`) and is shown on screen as is.
   Future<PowerSettings> savePowerSettings({
     required int idleShutdownMinutes,
     required int batteryWarnPercent,
@@ -122,7 +122,7 @@ class NativeBridge {
           : PowerSettings.fromMap(map);
     } on PlatformException catch (e) {
       if (e.code == 'invalidSettings') {
-        throw InvalidSettingsException(e.message ?? 'Ayarlar kaydedilemedi');
+        throw InvalidSettingsException(e.message ?? 'Settings could not be saved');
       }
       rethrow;
     }
@@ -135,16 +135,16 @@ class NativeBridge {
     return map == null ? EngineState.initial : EngineState.fromMap(map);
   }
 
-  // --- izin akışı (§4.5: tek izin, NEARBY_WIFI_DEVICES) ---
+  // --- permission flow (§4.5: a single permission, NEARBY_WIFI_DEVICES) ---
   //
-  // Flutter paketi yerine köprü kullanılıyor: tek izin için 10 paketlik
-  // bağımlılık ağacı ve compileSdk 37 zorunluluğu geliyordu.
+  // A bridge is used instead of a Flutter package: for one permission that would have
+  // brought a 10-package dependency tree and a compileSdk 37 requirement.
 
   Future<PermissionStatus> permissionStatus() async => PermissionStatus.parse(
     await _control.invokeMethod<String>('permissionStatus'),
   );
 
-  /// Sistem diyaloğunu açar ve kapanmasını bekler.
+  /// Opens the system dialog and waits for it to close.
   Future<PermissionStatus> requestPermission() async => PermissionStatus.parse(
     await _control.invokeMethod<String>('requestPermission'),
   );
@@ -152,10 +152,10 @@ class NativeBridge {
   Future<void> openAppSettings() =>
       _control.invokeMethod<void>('openAppSettings');
 
-  // --- kurulum adımları (§7 savunma katmanı 2) ---
+  // --- setup steps (§7 defense layer 2) ---
   //
-  // Durum akıştan değil **buradan** okunuyor: muafiyet olay güdümlü bir şey değil, ve
-  // kullanıcı sistem ekranından döndüğünde ekran kendisi soruyor.
+  // State is read from **here**, not from the stream: the exemption is not event-driven,
+  // and the screen asks by itself when the user returns from the system screen.
 
   Future<SetupStatus> setupStatus() async {
     final map = await _control.invokeMethod<Map<Object?, Object?>>(
@@ -164,33 +164,33 @@ class NativeBridge {
     return map == null ? SetupStatus.unknown : SetupStatus.fromMap(map);
   }
 
-  /// Muafiyet diyaloğunu açar. Hemen döner — sonuç, kullanıcı geri geldiğinde
-  /// [setupStatus] ile okunur.
+  /// Opens the exemption dialog. Returns immediately — the result is read with
+  /// [setupStatus] once the user comes back.
   Future<void> openBatteryExemption() =>
       _control.invokeMethod<void>('openBatteryExemption');
 
-  /// Samsung'un bakım ekranını açar.
+  /// Opens Samsung's device-care screen.
   ///
-  /// `false` dönerse o ekran bu cihazda yok ve uygulama detay ayarlarına düşüldü —
-  /// çağıran bunu kullanıcıya söylemek zorunda, yoksa yanlış ekran açıldı sanılıyor.
+  /// If it returns `false`, that screen does not exist on this device and the app fell back
+  /// to the app-details settings — the caller has to tell the user, otherwise they think the wrong screen opened.
   Future<bool> openAppSleepSettings() async =>
       await _control.invokeMethod<bool>('openAppSleepSettings') ?? false;
 
-  /// Alt sayfa gösterildi — bir daha kendiliğinden açılmıyor.
+  /// The sheet was shown — it will not open by itself again.
   Future<void> markBatteryPromptShown() =>
       _control.invokeMethod<void>('markBatteryPromptShown');
 
-  // --- hata kartlarının çözüm düğmeleri (Adım 1b) ---
+  // --- fix buttons of the error cards (Step 1b) ---
   //
-  // Radyoyu uygulama açamıyor (`setWifiEnabled` Android 10'dan beri no-op); tek
-  // yapılabilecek doğru ekrana götürmek. Panel kayan bir yüzey, uygulamadan çıkılmıyor.
+  // The app cannot toggle the radio (`setWifiEnabled` has been a no-op since Android 10); the
+  // only right thing to do is take the user to the correct screen. The panel is a floating surface, the app is not left.
 
   Future<void> openWifiPanel() => _control.invokeMethod<void>('openWifiPanel');
 
   Future<void> openInternetPanel() =>
       _control.invokeMethod<void>('openInternetPanel');
 
-  /// Tema tercihi: `system` | `light` | `dark`. Kalıcılık native tarafta (`UiPrefs`).
+  /// Theme preference: `system` | `light` | `dark`. Persistence is on the native side (`UiPrefs`).
   Future<ThemeMode> themeMode() async {
     final raw = await _control.invokeMethod<String>('getThemeMode');
     return _parseTheme(raw);
@@ -205,7 +205,7 @@ class NativeBridge {
     _ => ThemeMode.system,
   };
 
-  /// Akış başlamadan önceki tek seferlik durum sorgusu.
+  /// One-time state query before the stream starts.
   Future<EngineState> currentState() async {
     final map = await _control.invokeMethod<Map<Object?, Object?>>('getState');
     return map == null ? EngineState.initial : EngineState.fromMap(map);

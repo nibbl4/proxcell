@@ -1,54 +1,54 @@
 package com.nibbl4.proxcell.bridge
 
 /**
- * Pil muafiyeti — ARCHITECTURE.md §7 savunma katmanı 2.
+ * Battery exemption - ARCHITECTURE.md section 7 defense layer 2.
  *
- * [PermissionGateway] ile aynı kalıp: sistem ekranını *açmak* Activity'ye bağlı bir iş,
- * akış Flutter'da. [ControlChannelHandler] Android API'si görmüyor.
+ * Same pattern as [PermissionGateway]: *opening* the system screen is tied to the Activity,
+ * the flow lives in Flutter. [ControlChannelHandler] sees no Android API.
  *
- * **Sunum 09.10'da değişti.** Önce tam ekran bir kurulum sayfası vardı ve uygulama ona
- * açılıyordu; kullanıcı bunu reddetti ("indirdiğim vpnler daha modern ve kolay"). Katman
- * duruyor, karşılama ekranı gitti: muafiyet artık **ilk başarılı başlatmadan sonra**,
- * tek düğmelik bir alt sayfayla soruluyor. [Key.BATTERY_PROMPT_SHOWN] o sayfanın bir kez
- * gösterildiğinin kaydı — ikinci kez rahatsız etmemek için.
+ * **The presentation changed.** There used to be a full-screen setup page that the app
+ * opened to; it was rejected in review (other VPN apps feel more modern and easier). The
+ * layer stays, the welcome screen is gone: the exemption is now asked **after the first
+ * successful start** with a one-button bottom sheet. [Key.BATTERY_PROMPT_SHOWN] records
+ * that the sheet was shown once - so as not to bother the user a second time.
  *
- * Samsung'un uygulama uyku listesi de kaldı ama **ikincil**: public API'si yok, yani
- * durumu okunamıyor ve bir onay kutusuyla "yaptım" dedirtmek kullanıcıya iş çıkarmaktan
- * başka bir şey değildi. Artık yalnız ekranı açan bir bağlantı.
+ * Samsung's app sleep list also stayed but is **secondary**: it has no public API, so its
+ * state cannot be read, and making the user tick an "I did it" checkbox was nothing but
+ * busywork. It is now just a link that opens the screen.
  */
 interface SetupGateway {
 
-    /** [Key] anahtarlarıyla muafiyetin son hali. */
+    /** The latest state of the exemption, under the [Key] keys. */
     fun status(): Map<String, Any?>
 
     /**
-     * Pil optimizasyonu muafiyeti diyaloğunu açar (tek dokunuşta "İzin ver").
+     * Opens the battery optimization exemption dialog (one tap on "Allow").
      *
-     * Diyalog bulunamazsa sistemin muafiyet listesine düşülür — kullanıcı orada
-     * uygulamayı kendi bulur. Sessizce hiçbir şey yapmamak seçenek değil.
+     * If the dialog cannot be found we fall back to the system's exemption list - the user
+     * finds the app there. Silently doing nothing is not an option.
      */
     fun openBatteryExemption()
 
     /**
-     * Samsung'un uygulama uyku/pil bakım ekranını açar.
+     * Opens Samsung's app sleep / battery care screen.
      *
-     * @return `true` ise Samsung'un kendi ekranı açıldı; `false` ise bu cihazda yok ve
-     *   uygulama detay ayarlarına düşüldü — ekran kullanıcıya hangisine düştüğünü
-     *   söylemek zorunda, yoksa "yanlış ekran açıldı" diye okunuyor.
+     * @return `true` if Samsung's own screen opened; `false` if it does not exist on this
+     *   device and we fell back to the app detail settings - the screen has to tell the user
+     *   which one it fell on, otherwise it reads as "the wrong screen opened".
      */
     fun openAppSleepSettings(): Boolean
 
-    /** Alt sayfa gösterildi: bir daha kendiliğinden açılmıyor. */
+    /** The sheet was shown: it does not open by itself again. */
     fun markBatteryPromptShown()
 
     object Key {
-        /** Sistemden okunan **gerçek** durum. */
+        /** The **real** state read from the system. */
         const val BATTERY_EXEMPT = "batteryExempt"
 
-        /** Alt sayfa daha önce gösterildi mi. */
+        /** Whether the sheet was shown before. */
         const val BATTERY_PROMPT_SHOWN = "batteryPromptShown"
 
-        /** Samsung'un bakım ekranı bu cihazda açılabiliyor mu — bağlantı buna göre çiziliyor. */
+        /** Whether Samsung's care screen can be opened on this device - the link is drawn accordingly. */
         const val SLEEP_SCREEN_AVAILABLE = "sleepScreenAvailable"
     }
 }

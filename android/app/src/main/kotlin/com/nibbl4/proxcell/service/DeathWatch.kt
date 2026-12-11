@@ -8,48 +8,48 @@ import com.nibbl4.proxcell.engine.RunExit
 import com.nibbl4.proxcell.engine.RunLedger
 
 /**
- * Ölüm tespiti — ARCHITECTURE.md §7 savunma katmanı 3.
+ * Death detection - ARCHITECTURE.md section 7 defense layer 3.
  *
- * **Çözdüğü belirti.** Sistem servisi öldürdüğünde süreçle birlikte her şey gidiyor:
- * P2P grubu, soketler ve **ön plan bildirimi**. Yani uygulamanın tek teşhis yüzeyi tam
- * ihtiyaç duyulduğu anda kayboluyor; dizüstü internetsiz kalıyor ve kullanıcı bunu
- * farketmiyor. §7 bu hali "diğer bütün hatalardan yıkıcı" sayıyor.
+ * **The symptom it solves.** When the system kills the service everything goes with the process:
+ * the P2P group, the sockets and **the foreground notification**. So the app's only diagnostic
+ * surface disappears exactly when it is needed; the laptop is left without internet and the
+ * user does not notice. Section 7 counts this state as "more destructive than all other failures".
  *
- * **Tespit, dirilme değil** (kullanıcı kararı). Bu sınıf grubu kurmuyor, servisi
- * başlatmıyor; tek işi [RunLedger]'ın bayrağını okumak, bildirimi atmak ve bayrağı
- * kapatmak. `START_NOT_STICKY` olduğu gibi duruyor — yarım bir dirilme (grup yok ama
- * servis ayakta) sessiz başarısızlığın ta kendisi olurdu.
+ * **Detection, not revival** (a user decision). This class does not create the group and does
+ * not start the service; its only job is to read [RunLedger]'s flag, post the notification and
+ * clear the flag. `START_NOT_STICKY` stays as it is - a half revival (no group but the service
+ * up) would be the silent failure itself.
  *
- * **Dürüst sınırı — kabul edilen bedel.** Tespit **anında değil.** Süreç ölürken hiçbir
- * alarm kurulmuyor ve hiçbir servis geri gelmiyor; bildirim ancak süreç bir sebeple
- * yeniden ayağa kalktığında görünüyor:
+ * **The honest limit - the accepted cost.** Detection is **not instantaneous.** While the process
+ * dies no alarm is set and no service comes back; the notification appears only when the process
+ * is raised again for some reason:
  *
- * | Yol | Gecikme |
+ * | Path | Delay |
  * | --- | --- |
- * | Kullanıcı uygulamayı açar | Saatler olabilir |
- * | Telefon şarja takılır ([DeathWatchReceiver]) | Dakikalar — §7'nin "şarjda kullanılacak bir uygulama" sonucu bunu en sık yol yapıyor |
- * | Telefon yeniden başlar ([DeathWatchReceiver]) | Hemen |
+ * | The user opens the app | Can be hours |
+ * | The phone is plugged in ([DeathWatchReceiver]) | Minutes - section 7's "an app to be used while charging" conclusion makes this the most frequent path |
+ * | The phone restarts ([DeathWatchReceiver]) | Immediate |
  *
- * Arada geçen sürede telefonda bunu söyleyen hiçbir şey yok. Kapatmanın tek yolu
- * periyodik bir alarm (pil maliyeti) ya da otomatik dirilme olurdu; ikisi de reddedildi.
+ * In the time in between nothing on the phone says so. The only way to close the gap would have
+ * been a periodic alarm (battery cost) or automatic revival; both were rejected.
  */
 object DeathWatch {
 
     /**
-     * Süreç başına bir kez — üç çağıran var ve ilk gelen kazanıyor.
+     * Once per process - there are three callers and the first one wins.
      *
-     * `@Volatile`: receiver sistemin binder thread'inden, Activity ve servis ana
-     * looper'dan çağırıyor.
+     * `@Volatile`: the receiver calls from the system's binder thread, the Activity and the
+     * service from the main looper.
      */
     @Volatile
     private var reported = false
 
     /**
-     * Önceki oturum temiz kapanmış mı diye bakar; kapanmamışsa haber verir.
+     * Checks whether the previous session closed cleanly; reports if not.
      *
-     * @param notify bildirim atılsın mı. **Servisin kendi açılışında `false`:** kullanıcı
-     *   Başlat'a bastığı anda "tünel koptu" demek gürültü olurdu — bayrak yine de
-     *   temizlenmeli, yoksa yeni oturumun ortasında eski ölüm bildirilirdi.
+     * @param notify whether to post a notification. **`false` in the service's own startup:** saying
+     *   "the tunnel dropped" the moment the user presses Start would be noise - the flag still
+     *   has to be cleared, otherwise an old death would be reported in the middle of the new session.
      */
     fun reportIfDied(context: Context, notify: Boolean) {
         if (reported) return
@@ -58,39 +58,39 @@ object DeathWatch {
         val ledger = RunLedger(context)
         val death = ledger.readDeath() ?: return
 
-        // Bayrak hemen iniyor: aynı ölümün ikinci kez bildirilmemesi buna bağlı.
+        // The flag comes down at once: the same death not being reported a second time depends on this.
         ledger.markStopped(RunExit.KILLED)
         val livedMs = death.lastAliveWall - death.startedWall
         Log.w(
             TAG,
-            "[death] önceki oturum temiz kapanmadı " +
-                "(rebooted=${death.rebooted} yaşadı=${livedMs / 1000}s " +
-                "sonNabız=${death.lastAliveWall})",
+            "[death] the previous session did not close cleanly " +
+                "(rebooted=${death.rebooted} lived=${livedMs / 1000}s " +
+                "lastHeartbeat=${death.lastAliveWall})",
         )
 
         if (notify) {
             val notifications = NotificationFactory(context)
-            // Kanal kurulu olmayabilir: süreç bu açılışta yalnız receiver yüzünden
-            // ayakta olabilir ve servisin onCreate'i hiç koşmamış olabilir.
+            // The channel may not be set up: the process may be up only because of the receiver
+            // on this launch and the service's onCreate may never have run.
             notifications.ensureChannels()
             notifications.deathAlert(death)
         }
 
-        // Receiver'ın işi bitti: tünel ayakta değil, yani bizi uyandırmasının anlamı yok.
+        // The receiver's job is done: the tunnel is not up, so there is no point in it waking us.
         setReceiverEnabled(context, false)
     }
 
     /**
-     * [DeathWatchReceiver]'ı açar/kapatır.
+     * Turns [DeathWatchReceiver] on/off.
      *
-     * **Niçin manifestte `enabled="false"` ve buradan açılıyor.** Receiver yalnız "tünel
-     * ayakta olmalı" dönemi boyunca var olmalı: uygulama kapalıyken her şarj takmada ve
-     * her yeniden başlatmada süreç ayağa kalkmasın — §7'nin pil disiplini. Bileşen durumu
-     * süreç ölümünden ve yeniden başlatmadan **sağ çıkıyor**, yani tam ihtiyaç duyulan
-     * anda açık kalıyor ve kendi kendini kapatıyor.
+     * **Why `enabled="false"` in the manifest and turning it on from here.** The receiver should
+     * exist only during the "tunnel should be up" period: while the app is closed, the process
+     * should not come up on every charger plug-in and every restart - section 7's battery
+     * discipline. The component state **survives** process death and a reboot, so it stays on
+     * exactly when needed and turns itself off.
      *
-     * `DONT_KILL_APP`: bayrak değişimi süreci öldürmesin — çağıranlardan biri ayakta
-     * tüneli taşıyan servisin kendisi.
+     * `DONT_KILL_APP`: the flag change must not kill the process - one of the callers is the
+     * service itself carrying the tunnel.
      */
     fun setReceiverEnabled(context: Context, enabled: Boolean) {
         val state = if (enabled) {
@@ -104,7 +104,7 @@ object DeathWatch {
                 state,
                 PackageManager.DONT_KILL_APP,
             )
-        }.onFailure { Log.w(TAG, "ölüm bekçisi ${if (enabled) "açılamadı" else "kapatılamadı"}: ${it.message}") }
+        }.onFailure { Log.w(TAG, "the death watch ${if (enabled) "could not be enabled" else "could not be disabled"}: ${it.message}") }
     }
 
     private const val TAG = "Proxcell"

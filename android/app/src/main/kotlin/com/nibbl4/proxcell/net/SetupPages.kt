@@ -1,30 +1,31 @@
 package com.nibbl4.proxcell.net
 
 /**
- * HTTP portunun (8080) kendi sunduğu iki sabit cevap: **PAC dosyası** ve **kurulum sayfası.**
+ * The two fixed replies the HTTP port (8080) serves itself: **the PAC file** and **the setup page.**
  *
- * **Niçin.** Proxy ayarını elle girmek ("HTTP proxy: 192.168.49.1:8080") ev ağına dönünce
- * interneti kesiyor; kullanıcı her seferinde ayarı açıp kapatmak zorunda kalıyor. PAC
- * adresi ise telefon ağı dışında erişilemiyor ve macOS ile Windows o durumda **doğrudan
- * bağlantıya düşüyor**: ayar bir kez girilir ve unutulur. Bu NetShare'in modeli (§10).
- * Dizüstüne hiçbir program kurulmuyor.
+ * **Why.** Entering the proxy setting by hand ("HTTP proxy: 192.168.49.1:8080") cuts off the
+ * internet when returning to the home network; the user has to turn the setting on and off every
+ * time. A PAC address, on the other hand, is unreachable outside the phone's network and macOS and
+ * Windows then **fall back to a direct connection**: the setting is entered once and forgotten.
+ * This is the model used by the closed-source app this project replaces (ARCHITECTURE.md section 10).
+ * No program is installed on the laptop.
  *
- * **Sınır.** PAC'i yalnız sistem proxy ayarını okuyan uygulamalar devralıyor. Node
- * (the coding assistant) okumuyor; sayfa onun için `HTTPS_PROXY` satırını veriyor.
+ * **Limit.** Only apps that read the system proxy setting inherit the PAC. Node-based
+ * tools do not read it; for them the page provides the `HTTPS_PROXY` line.
  *
- * Saf Kotlin, Android API'si yok. Adres ve portlar motordan geliyor, cevaplar bir kez
- * üretilip saklanıyor: istek başına tahsis yok.
+ * Pure Kotlin, no Android API. The address and ports come from the engine, the replies are
+ * produced once and stored: no allocation per request.
  */
 class SetupPages(val host: String, val httpPort: Int, private val socksPort: Int) {
 
     val pacUrl: String get() = "http://$host:$httpPort/$PAC_PATH"
 
-    /** Ayar kutusuna yazılacak kısa biçim: kök, tarayıcı olmayan isteğe PAC veriyor. */
+    /** The short form to type into the setting box: the root gives the PAC to a non-browser request. */
     val shortPacUrl: String get() = "http://$host:$httpPort"
 
     /**
-     * `dnsResolve` ve `isInNet` **bilerek yok**: grupta DNS yok, ikisi de her istekte
-     * zaman aşımına kadar takılır. Karar yalnız host adının metnine bakıyor.
+     * `dnsResolve` and `isInNet` are **deliberately absent**: there is no DNS in the group, both would
+     * hang until timeout on every request. The decision looks only at the text of the host name.
      */
     val pac: String = """
         |function FindProxyForURL(url, host) {
@@ -47,11 +48,11 @@ class SetupPages(val host: String, val httpPort: Int, private val socksPort: Int
     private val indexResponse = response("text/html; charset=utf-8", index)
 
     /**
-     * Yol için hazır HTTP cevabı; bu iki yoldan biri değilse null.
+     * The ready HTTP reply for a path; null if it is not one of these two.
      *
-     * @param head HEAD isteği: yalnız başlık.
-     * @param wantsHtml istek `text/html` kabul ediyor (tarayıcı). Kökte sayfa ile PAC
-     *   arasında seçen tek şey bu.
+     * @param head a HEAD request: headers only.
+     * @param wantsHtml the request accepts `text/html` (a browser). At the root this is the only
+     *   thing that chooses between the page and the PAC.
      */
     fun respond(path: String, head: Boolean, wantsHtml: Boolean = true): ByteArray? {
         val full = when (path.substringBefore('?')) {
@@ -69,9 +70,9 @@ class SetupPages(val host: String, val httpPort: Int, private val socksPort: Int
             append("HTTP/1.1 200 OK\r\n")
             append("Content-Type: $contentType\r\n")
             append("Content-Length: ${bytes.size}\r\n")
-            // Telefon adresi ya da portu değişirse eski PAC takılı kalmasın.
+            // So that an old PAC does not stay stuck if the phone's address or port changes.
             append("Cache-Control: no-cache\r\n")
-            // Kök iki cevap veriyor; ara bellek ikisini karıştırmasın.
+            // The root gives two replies; the cache must not mix them up.
             append("Vary: Accept\r\n")
             append("Connection: close\r\n\r\n")
         }
@@ -89,7 +90,7 @@ class SetupPages(val host: String, val httpPort: Int, private val socksPort: Int
         val proxy = "http://$host:$httpPort"
         return """
         |<!DOCTYPE html>
-        |<html lang="tr"><head><meta charset="utf-8">
+        |<html lang="en"><head><meta charset="utf-8">
         |<meta name="viewport" content="width=device-width,initial-scale=1">
         |<title>Proxcell</title>
         |<style>
@@ -103,39 +104,39 @@ class SetupPages(val host: String, val httpPort: Int, private val socksPort: Int
         |@media(prefers-color-scheme:dark){body{background:#141416;color:#ececf0}code{background:#26262b}ol,p.sub,small{color:#a8a8b0}}
         |</style></head><body>
         |<h1>Proxcell</h1>
-        |<p class="sub">Bu adresi bilgisayarının proxy ayarına bir kez gir. Ev ağına dönünce bir şey kapatman gerekmez.</p>
-        |<div class="row"><code id="pac">$shortPacUrl</code><button data-copy="pac">Kopyala</button></div>
+        |<p class="sub">Enter this address once in your computer's proxy settings. Nothing needs to be turned off when you return to your home network.</p>
+        |<div class="row"><code id="pac">$shortPacUrl</code><button data-copy="pac">Copy</button></div>
         |
         |<h2>macOS</h2>
-        |<ol><li>Sistem Ayarları › Wi-Fi › bu ağın yanındaki <b>Ayrıntılar</b></li>
-        |<li><b>Proxy'ler</b> › <b>Otomatik proxy yapılandırması</b>'nı aç, adresi yapıştır</li></ol>
+        |<ol><li>System Settings › Wi-Fi › <b>Details</b> next to this network</li>
+        |<li>Turn on <b>Proxies</b> › <b>Automatic proxy configuration</b>, paste the address</li></ol>
         |
         |<h2>Windows</h2>
-        |<ol><li>Ayarlar › Ağ ve İnternet › <b>Proxy</b></li>
-        |<li><b>Kurulum betiği kullan</b> › Ayarla, adresi yapıştır, Kaydet</li></ol>
+        |<ol><li>Settings › Network &amp; Internet › <b>Proxy</b></li>
+        |<li><b>Use setup script</b> › Set up, paste the address, Save</li></ol>
         |
         |<h2>Linux</h2>
-        |<ol><li>Ayarlar › Ağ › <b>Ağ Vekil Sunucusu</b> › <b>Otomatik</b></li>
-        |<li>Yapılandırma URL'sine adresi yapıştır</li></ol>
+        |<ol><li>Settings › Network › <b>Network Proxy</b> › <b>Automatic</b></li>
+        |<li>Paste the address into the Configuration URL</li></ol>
         |
-        |<h2>Elle kurulum</h2>
-        |<p><small>Otomatik adres çalışmazsa ya da bir uygulama sistem ayarını okumuyorsa:</small></p>
-        |<div class="row"><code id="http">$host:$httpPort</code><button data-copy="http">Kopyala</button></div>
-        |<p><small>HTTP proxy. SOCKS5 isteyen uygulamalar için:</small></p>
-        |<div class="row"><code id="socks">$host:$socksPort</code><button data-copy="socks">Kopyala</button></div>
+        |<h2>Manual setup</h2>
+        |<p><small>If the automatic address does not work or an app does not read the system setting:</small></p>
+        |<div class="row"><code id="http">$host:$httpPort</code><button data-copy="http">Copy</button></div>
+        |<p><small>HTTP proxy. For apps that want SOCKS5:</small></p>
+        |<div class="row"><code id="socks">$host:$socksPort</code><button data-copy="socks">Copy</button></div>
         |
-        |<h2>Komut satırı</h2>
-        |<p><small>Terminal araçları sistem ayarını okumaz. Terminale yapıştır, o pencere boyunca geçerli:</small></p>
-        |<div class="row"><code id="sh">export HTTPS_PROXY=$proxy HTTP_PROXY=$proxy</code><button data-copy="sh">Kopyala</button></div>
+        |<h2>Command line</h2>
+        |<p><small>Terminal tools do not read the system setting. Paste into the terminal; it applies for that window:</small></p>
+        |<div class="row"><code id="sh">export HTTPS_PROXY=$proxy HTTP_PROXY=$proxy</code><button data-copy="sh">Copy</button></div>
         |<p><small>Windows PowerShell:</small></p>
-        |<div class="row"><code id="ps">${'$'}env:HTTPS_PROXY="$proxy"; ${'$'}env:HTTP_PROXY="$proxy"</code><button data-copy="ps">Kopyala</button></div>
+        |<div class="row"><code id="ps">${'$'}env:HTTPS_PROXY="$proxy"; ${'$'}env:HTTP_PROXY="$proxy"</code><button data-copy="ps">Copy</button></div>
         |
         |<script>
         |document.querySelectorAll("button[data-copy]").forEach(function(b){b.onclick=function(){
         |var r=document.createRange();r.selectNodeContents(document.getElementById(b.dataset.copy));
         |var s=getSelection();s.removeAllRanges();s.addRange(r);
-        |try{document.execCommand("copy");b.textContent="Kopyalandı"}catch(e){}
-        |setTimeout(function(){b.textContent="Kopyala"},1500)}})
+        |try{document.execCommand("copy");b.textContent="Copied"}catch(e){}
+        |setTimeout(function(){b.textContent="Copy"},1500)}})
         |</script>
         |</body></html>
         |""".trimMargin()

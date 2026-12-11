@@ -3,50 +3,50 @@ package com.nibbl4.proxcell.engine
 import android.content.Context
 
 /**
- * Süreçteki tek motor ve onun durum relay'i.
+ * The process's single engine and its state relay.
  *
- * **Niçin tekil (Aşama 4 / Adım 0).** Motor Aşama 3'e kadar `MainActivity` içinde
- * kuruluyordu ve `onDestroy`'da yıkılıyordu — yani Activity'ye bağlı yaşıyordu. Android 16
- * arka plandaki süreci donduruyor, `accept()` duruyor, dizüstü sessizce internetini
- * kaybediyor. Motorun ömrü Activity'den koparıldı.
+ * **Why a singleton (Stage 4 / Step 0).** Until Stage 3 the engine was created inside
+ * `MainActivity` and torn down in `onDestroy` - so it lived tied to the Activity. Android 16
+ * freezes a backgrounded process, `accept()` stops, the laptop silently loses its
+ * internet. The engine's lifetime was cut loose from the Activity.
  *
- * **Ömrün sahibi servis, nesnenin adresi burası.** `ProxyForegroundService` motoru
- * başlatıp durduruyor (`start`/`stop` yalnız ondan geçiyor, bkz. `ProxyServiceClient`);
- * bu `object` ise "o motor nerede" sorusunun cevabı. Alternatif `bindService` + `Binder`
- * yoluydu: ders kitabı çözümü ama `getState`/`getSettings` bind tamamlanana kadar
- * cevapsız kalıyor, oysa ekran ilk karede ikisini de çekiyor. Tekil, o yarışı tamamen
- * kaldırıyor ve Dart tarafına tek satır değişiklik getirmiyor.
+ * **The service owns the lifetime, this is the object's address.** `ProxyForegroundService`
+ * starts and stops the engine (`start`/`stop` pass only through it, see `ProxyServiceClient`);
+ * this `object` answers "where is that engine". The alternative was `bindService` + `Binder`:
+ * the textbook solution, but `getState`/`getSettings` stay unanswered until the bind
+ * completes, while the screen pulls both in its first frame. A singleton removes that race
+ * entirely and brings no change to the Dart side.
  *
- * **Kurulum ucuz ve yan etkisiz** — bu yüzden `getState` yolundan tembel kurulmasında
- * sakınca yok (okunarak doğrulandı, varsayılmadı):
+ * **Construction is cheap and side-effect free** - so there is no harm in building it lazily
+ * from the `getState` path (verified by reading, not assumed):
  *
- * - `GroupSettings` + `UsageStore`: yalnız `SharedPreferences` okuyor.
- * - `P2pGroupManager` yapıcısı: `WifiP2pManager` referansı alıyor, **receiver kaydetmiyor**
- *   ve kanal açmıyor — ikisi de `start()` içinde.
- * - `CellularBinder` yapıcısı: `requestNetwork` dosyalamıyor.
+ * - `GroupSettings` + `UsageStore`: only read `SharedPreferences`.
+ * - `P2pGroupManager` constructor: takes a `WifiP2pManager` reference, **registers no receiver**
+ *   and opens no channel - both happen in `start()`.
+ * - `CellularBinder` constructor: files no `requestNetwork`.
  *
- * `applicationContext` tutuluyor: Activity sızdırmıyor ve motor ondan uzun yaşıyor.
+ * `applicationContext` is held: it leaks no Activity and the engine outlives it.
  */
 object EngineHolder {
 
-    /** Motorun tek sink'i; dinleyiciler servis ve (varsa) Activity. */
+    /** The engine's single sink; its listeners are the service and (if any) the Activity. */
     val relay = StateRelay()
 
     @Volatile
     private var instance: ProxcellEngine? = null
 
     /**
-     * Motoru verir, yoksa kurar.
+     * Returns the engine, building it if absent.
      *
-     * `@Synchronized`: iki yerden birden çağrılabiliyor — köprü (ana thread) ve servisin
-     * `onStartCommand`'ı. İki motor kurulması iki P2P yöneticisi ve iki `UsageStore`
-     * demek olurdu; kalıcı sayaç o noktada iki kez sayardı.
+     * `@Synchronized`: it can be called from two places at once - the bridge (main thread)
+     * and the service's `onStartCommand`. Building two engines would mean two P2P managers and
+     * two `UsageStore`s; the persistent counter would count twice at that point.
      */
     @Synchronized
     fun of(context: Context): ProxcellEngine =
         instance ?: ProxcellEngine(context.applicationContext, relay::emit)
             .also { instance = it }
 
-    /** Motor kurulmuşsa verir, **kurmaz**. Durdurma yollarının ihtiyacı bu. */
+    /** Returns the engine if built, **does not build it**. The stop paths need this. */
     fun peek(): ProxcellEngine? = instance
 }

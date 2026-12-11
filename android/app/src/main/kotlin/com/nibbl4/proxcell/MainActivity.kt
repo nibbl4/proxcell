@@ -18,25 +18,27 @@ import io.flutter.plugin.common.EventChannel
 import io.flutter.plugin.common.MethodChannel
 
 /**
- * Köprünün kurulduğu yer. Burada mantık yok, sadece kablolama.
+ * Where the bridge is wired up. No logic here, only wiring.
  *
- * **Aşama 4 / Adım 0'da değişen:** motor artık burada kurulmuyor ve burada yıkılmıyor.
- * Ömrünün sahibi `ProxyForegroundService`, adresi `EngineHolder`; bu Activity yalnızca
- * iki kablo bağlıyor — komut kanalı ([ProxyServiceClient]) ve durum aboneliği.
+ * **Changed in Stage 4 / Step 0:** the engine is no longer created or torn down here.
+ * Its lifetime is owned by `ProxyForegroundService`, its address by `EngineHolder`; this
+ * Activity only connects two wires - the command channel ([ProxyServiceClient]) and the
+ * state subscription.
  *
- * Eskiden `onDestroy` motoru `dispose()` ediyordu, yani **ekran kapanınca tünel
- * kopuyordu.** Kullanıcının bildirdiği belirtinin kök sebebi tam olarak o satırdı.
+ * `onDestroy` used to `dispose()` the engine, i.e. **the tunnel dropped when the screen
+ * closed.** That one line was the root cause of the symptom seen in real use.
  */
 class MainActivity : FlutterActivity() {
 
     private val streamer = StateEventStreamer()
 
     /**
-     * Durum aboneliği **alanda tutuluyor.**
+     * The state subscription is **kept in a field.**
      *
-     * `StateRelay.remove` eşitlik üzerinden çalışıyor ve `streamer::emit` her yazıldığında
-     * yeni bir referans üretiyor: satır içinde verilirse abonelik `onDestroy`'da düşmez ve
-     * relay ölü bir Activity'nin sink'ine durum basmaya devam eder.
+     * `StateRelay.remove` works by equality and `streamer::emit` produces a new
+     * reference every time it is written: if passed inline, the subscription is not
+     * dropped in `onDestroy` and the relay keeps pushing state into the sink of a dead
+     * Activity.
      */
     private val stateListener: StateListener = streamer::emit
 
@@ -44,30 +46,32 @@ class MainActivity : FlutterActivity() {
 
     private val permissions by lazy { NearbyWifiPermission(this) }
 
-    /** §7 savunma katmanı 2'nin sistem ekranları — izinler gibi Activity'ye bağlı. */
+    /** The system screens of section 7 defense layer 2 - bound to the Activity like permissions. */
     private val setup by lazy { BatteryExemption(this) }
 
-    /** Hata kartlarının çözüm düğmeleri (Wi-Fi / internet paneli). */
+    /** Fix buttons of the error cards (Wi-Fi / internet panel). */
     private val screens by lazy { SystemScreens(this) }
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
 
-        // Önceki oturum temiz kapanmadıysa kullanıcıya burada söyleniyor — pratikte
-        // **en sık** tetiklenen tespit yolu (Aşama 4 / Adım 2). Süreç öldüğünde ön plan
-        // bildirimi de gidiyor, yani uygulamayı açmak kullanıcının o anda elindeki tek
-        // teşhis hareketi. Süreç başına bir kez çalışıyor; `DeathWatch` kendi kapısını
-        // tutuyor, yani Activity yeniden kurulduğunda uyarı tekrarlanmıyor.
+        // If the previous session did not shut down cleanly, the user is told here - in
+        // practice the **most frequent** detection path (Stage 4 / Step 2). When the
+        // process dies the foreground notification goes too, so opening the app is the
+        // only diagnostic gesture the user has at that moment. Runs once per process;
+        // `DeathWatch` keeps its own gate, so the warning is not repeated when the
+        // Activity is recreated.
         DeathWatch.reportIfDied(applicationContext, notify = true)
 
         val messenger = flutterEngine.dartExecutor.binaryMessenger
 
-        // Uygulama bağlamı: komutlar Activity'den uzun yaşayan bir servise gidiyor.
+        // Application context: commands go from the Activity to a longer-lived service.
         val controller = ProxyServiceClient(applicationContext)
         this.controller = controller
 
-        // Motor zaten çalışıyorsa (servis ayakta, Activity yeni açıldı) relay son durumu
-        // bu abonelikte anında basıyor — ekran "kapalı" gösterip sonra düzelmiyor.
+        // If the engine is already running (service up, Activity just opened) the relay
+        // pushes the last state to this subscription immediately - the screen does not
+        // show "off" and then correct itself.
         EngineHolder.relay.add(stateListener)
 
         MethodChannel(messenger, Channels.CONTROL)
@@ -89,8 +93,8 @@ class MainActivity : FlutterActivity() {
     }
 
     /**
-     * **Motor yıkılmıyor.** Düşen tek şey bu Activity'nin durum aboneliği; grup, dinleyici
-     * ve açık tüneller servise ait ve yaşamaya devam ediyor.
+     * **The engine is not torn down.** The only thing that drops is this Activity's state
+     * subscription; the group, the listener and the open tunnels belong to the service and keep living.
      */
     override fun onDestroy() {
         EngineHolder.relay.remove(stateListener)

@@ -1,43 +1,43 @@
 package com.nibbl4.proxcell.power
 
 /**
- * Boşta otomatik kapanma — **§7'nin en etkili optimizasyon kalemi**
- * ("10-15 dakika trafiksizlikte grubu kapatmak, diğer bütün optimizasyonların
- * toplamından fazla kazandırır").
+ * Idle auto shutdown - **section 7's most effective optimization item**
+ * ("closing the group after 10-15 minutes without traffic earns more than all other
+ * optimizations combined").
  *
- * **Saf karar, Android API'si yok.** Girdi üç sayı, çıktı bir karar; zamanı ve baytı
- * çağıran veriyor. Böylece eşik mantığı cihaz olmadan okunabilir ve `Context` tutmuyor.
+ * **A pure decision, no Android API.** The input is three numbers, the output is a decision; the
+ * caller supplies the time and the bytes. So the threshold logic can be read without a device and
+ * holds no `Context`.
  *
- * **"Boşta" = bayt, bağlantı değil.** Bağlantı sayısına bakan bir eşik hiç ateşlemezdi:
- * Aşama 3 / Adım 0'da trafik bittikten 60 saniye sonra **20 tünel hâlâ açıktı**
- * (tarayıcılar keep-alive'ı dakikalarca tutuyor). §7 de "trafiksizlik" diyor, "bağlantısız"
- * demiyor. Bağlı dizüstünün varlığı da veto etmiyor — uyuyan bir laptop gruba bağlı
- * kalıyor ve hiç bayt taşımıyor; §7'nin kapatmak istediği tam olarak bu hal.
+ * **"Idle" = bytes, not connections.** A threshold that looked at the connection count would never
+ * fire: in Stage 3 / Step 0, 60 seconds after traffic ended **20 tunnels were still open**
+ * (browsers hold keep-alive for minutes). Section 7 also says "no traffic", not "no connections".
+ * The presence of a connected laptop does not veto either - a sleeping laptop stays connected to
+ * the group and carries no bytes at all; that is exactly the state section 7 wants to shut down.
  *
- * **Bu, tünel başına boşta zaman aşımından ayrı bir katman.**
- * `NioProxyServer.IDLE_TIMEOUT_MS` (5 dk) tek bir sessiz **tüneli** kapatıyor; bu ise
- * trafik hiç yoksa **erişim noktasını** kapatıyor. O sabite dokunulmuyor.
+ * **This is a separate layer from the per-tunnel idle timeout.**
+ * `NioProxyServer.IDLE_TIMEOUT_MS` (5 min) closes a single quiet **tunnel**; this closes the
+ * **access point** when there is no traffic at all. That constant is not touched.
  *
- * **Kabul edilen davranış bedeli:** keep-alive'ı olmayan uzun bir SSH ya da IMAP oturumu
- * eşik kadar sessiz kalırsa tünelle birlikte düşüyor. Varsayılan 15 dakika ve ayar
- * sayfasındaki yardımcı satır bu yüzden var; kullanıcı 30'a çıkarabiliyor ya da
- * kapatabiliyor.
+ * **The accepted behavioral cost:** a long SSH or IMAP session without keep-alive that stays
+ * quiet for the threshold drops together with the tunnel. That is why the default is 15 minutes
+ * and the helper line on the settings page exists; the user can raise it to 30 or turn it off.
  */
 class IdleShutdownWatcher {
 
     private var lastBytes = -1L
 
-    /** Sessizliğin başladığı an (`elapsedRealtime`). */
+    /** The moment the silence began (`elapsedRealtime`). */
     private var quietSince = 0L
 
-    /** Uyarı bu sessizlik penceresinde verildi mi — bir kez veriliyor. */
+    /** Whether the warning was given in this silence window - given once. */
     private var warned = false
 
-    /** Son örnekte ölçülen sessizlik süresi; `[health]` satırının `quiet=` alanı. */
+    /** The silence duration measured in the last sample; the `quiet=` field of the `[health]` line. */
     var quietMs: Long = 0L
         private set
 
-    /** Yeni oturum: sessizlik sayacı sıfırdan başlıyor. */
+    /** New session: the silence counter starts from zero. */
     fun reset(nowElapsed: Long) {
         lastBytes = -1L
         quietSince = nowElapsed
@@ -46,21 +46,20 @@ class IdleShutdownWatcher {
     }
 
     /**
-     * Bir örnek al ve kararı ver.
+     * Takes a sample and makes the decision.
      *
-     * @param totalBytes oturumda taşınan toplam bayt (`ProxcellEngine.sessionBytes()`).
-     *   Monoton artıyor ve proxy yenilenmesinde sıfırlanmıyor, yani yeni bir sayaç
-     *   gerekmiyor.
-     * @param nowElapsed `SystemClock.elapsedRealtime()`. **Duvar saati değil:** servisin
-     *   tick'i `uptimeMillis` tabanlı `postDelayed` ile kuruluyor ve derin uykuda
-     *   geciyor, yani "15 tick geçti = 15 dakika" yanlış. `elapsedRealtime` farkı ile
-     *   eşik asla **erken** ateşlemiyor; gecikiyor, ve muhasebe doğru kalıyor.
-     * @param thresholdMinutes kullanıcının seçtiği süre; **0 ise kapalı**.
+     * @param totalBytes the total bytes carried in the session (`ProxcellEngine.sessionBytes()`).
+     *   Monotonically increasing and not reset on a proxy refresh, so no new counter is needed.
+     * @param nowElapsed `SystemClock.elapsedRealtime()`. **Not wall clock:** the service's tick is
+     *   armed with an `uptimeMillis`-based `postDelayed` and stalls in deep sleep, so "15 ticks
+     *   passed = 15 minutes" is wrong. With the `elapsedRealtime` difference the threshold never
+     *   fires **early**; it is late, and the accounting stays correct.
+     * @param thresholdMinutes the duration the user chose; **0 means off**.
      */
     fun sample(totalBytes: Long, nowElapsed: Long, thresholdMinutes: Int): IdleDecision {
         if (thresholdMinutes <= 0) {
-            // Kapalı: sayacı da sıfırda tut, yoksa kullanıcı ayarı açtığı an birikmiş
-            // bir sessizlikle karşılaşıp tünel anında kapanırdı.
+            // Off: keep the counter at zero too, otherwise the moment the user turns the setting
+            // on they would meet an accumulated silence and the tunnel would close at once.
             lastBytes = totalBytes
             quietSince = nowElapsed
             quietMs = 0L
@@ -69,7 +68,7 @@ class IdleShutdownWatcher {
             return if (hadWarned) IdleDecision.Cleared else IdleDecision.None
         }
 
-        // İlk örnek: taban al, karar verme.
+        // First sample: take the baseline, make no decision.
         if (lastBytes < 0) {
             lastBytes = totalBytes
             quietSince = nowElapsed
@@ -81,9 +80,9 @@ class IdleShutdownWatcher {
             lastBytes = totalBytes
             quietSince = nowElapsed
             quietMs = 0L
-            // Trafik geri geldi: bekleyen uyarı artık yanlış bilgi, kaldırılması gerekiyor.
-            // Bırakılsa "2 dakika içinde kapanacak" bildirimi kapanma iptal edildikten
-            // sonra da asılı kalırdı — teşhisin tersi.
+            // Traffic came back: the pending warning is now false information and must be removed.
+            // If left, the "will close within 2 minutes" notification would hang around even
+            // after the shutdown was cancelled - the opposite of diagnosis.
             val hadWarned = warned
             warned = false
             return if (hadWarned) IdleDecision.Cleared else IdleDecision.None
@@ -101,49 +100,49 @@ class IdleShutdownWatcher {
     }
 
     /**
-     * Kalıcı bildirime eklenecek satır — **yalnız kapanma yakınken**.
+     * The line to add to the persistent notification - **only when shutdown is near**.
      *
-     * [sample] `Warn`'ı bir kez döndürüyor (olay), bu ise o anki hali veriyor (durum):
-     * bildirim her tikte yeniden çiziliyor ve satırın orada kalması gerekiyor. Durumdan
-     * yeniden hesaplanıyor, ayrı bir bayrak tutulmuyor.
+     * [sample] returns `Warn` once (an event), this gives the current state (a status): the
+     * notification is redrawn on every tick and the line has to stay there. It is recomputed
+     * from the state, no separate flag is kept.
      */
     fun pendingNote(thresholdMinutes: Int): String? {
         if (thresholdMinutes <= 0) return null
         val threshold = thresholdMinutes * 60_000L
         if (quietMs < threshold - WARN_LEAD_MS) return null
         val leftMs = (threshold - quietMs).coerceAtLeast(0L)
-        // Yukarı yuvarlanıyor: "0 dakika içinde kapanacak" bilgi değil.
+        // Rounded up: "will close within 0 minutes" is not information.
         val leftMin = (leftMs + 59_999L) / 60_000L
-        return "Trafik yok — $leftMin dakika içinde kapanacak"
+        return "No traffic - will close within $leftMin minutes"
     }
 
     private companion object {
         /**
-         * Kapanmadan ne kadar önce uyarılıyor.
+         * How long before shutdown the warning is given.
          *
-         * **Sabit, orantılı değil.** 30 dakikanın %10'u 3 dakika olurdu; kazancı yok,
-         * mantığı karmaşıklaştırırdı. İki dakika kullanıcının gerçek bir eylem yapmasına
-         * yetiyor (dizüstünde bir sayfa açmak sayacı sıfırlıyor).
+         * **Fixed, not proportional.** 10% of 30 minutes would be 3 minutes; no gain, it would
+         * complicate the logic. Two minutes is enough for the user to take a real action (opening
+         * a page on the laptop resets the counter).
          *
-         * Uyarı §7'nin "sessiz başarısızlığı önlemek" maddesi: eylemsiz kapanma, kullanıcı
-         * açısından tünelin kendi kendine ölmesinden ayırt edilemez.
+         * The warning is section 7's "prevent silent failure" item: a shutdown without a warning is,
+         * from the user's side, indistinguishable from the tunnel dying by itself.
          */
         const val WARN_LEAD_MS = 2 * 60 * 1000L
     }
 }
 
-/** [IdleShutdownWatcher.sample] sonucu. */
+/** The result of [IdleShutdownWatcher.sample]. */
 sealed interface IdleDecision {
 
-    /** Yapılacak bir şey yok. */
+    /** Nothing to do. */
     data object None : IdleDecision
 
-    /** Trafik geri geldi (ya da ayar kapandı): bekleyen uyarı kaldırılmalı. */
+    /** Traffic came back (or the setting was turned off): the pending warning must be removed. */
     data object Cleared : IdleDecision
 
-    /** @param minutes kaç dakika sonra kapanacak. */
+    /** @param minutes how many minutes until shutdown. */
     data class Warn(val minutes: Long) : IdleDecision
 
-    /** @param thresholdMinutes kullanıcının seçtiği süre — mesajda geçiyor. */
+    /** @param thresholdMinutes the duration the user chose - it appears in the message. */
     data class Shutdown(val thresholdMinutes: Int) : IdleDecision
 }

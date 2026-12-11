@@ -3,18 +3,18 @@ package com.nibbl4.proxcell.bridge
 import android.content.Context
 
 /**
- * Yalnız arayüz tercihleri — şimdilik tek anahtar: tema modu.
+ * UI preferences only - for now a single key: the theme mode.
  *
- * Motorla ilgisi yok, bu yüzden `GroupController` zincirine girmiyor; köprü doğrudan
- * okuyup yazıyor. Flutter tarafı `shared_preferences` bağımlılığı almasın diye (§8)
- * kalıcılık native tarafta.
+ * Unrelated to the engine, so it does not enter the `GroupController` chain; the bridge
+ * reads and writes it directly. Persistence is on the native side so that the Flutter
+ * side takes no `shared_preferences` dependency (section 8).
  */
 class UiPrefs(context: Context) {
 
     private val prefs = context.applicationContext
         .getSharedPreferences("ui_prefs", Context.MODE_PRIVATE)
 
-    /** `system` | `light` | `dark`. Bilinmeyen değer `system`'e düşüyor. */
+    /** `system` | `light` | `dark`. An unknown value falls back to `system`. */
     var themeMode: String
         get() = prefs.getString(KEY_THEME, SYSTEM)?.takeIf { it in MODES } ?: SYSTEM
         set(value) {

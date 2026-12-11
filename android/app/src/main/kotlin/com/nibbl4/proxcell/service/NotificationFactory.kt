@@ -15,15 +15,15 @@ import com.nibbl4.proxcell.engine.RunLedger
 import java.util.Date
 
 /**
- * Kalıcı bildirim — uygulama kapalıyken **tek teşhis yüzeyi.**
+ * The persistent notification - **the only diagnostic surface** while the app is closed.
  *
- * ARCHITECTURE.md §7 bu uygulamanın işini "sessiz başarısızlığı önlemek" diye tanımlıyor:
- * proxy öldüğünde dizüstü internetini kaybeder ama kullanıcı anında anlamaz. Ekran
- * kapalıyken `_ProxyCard`'a bakılamadığı için aynı teşhisi bildirim taşıyor ve
- * **hangi koşulun düştüğünü** yazıyor — "çalışmıyor" demek teşhis değil.
+ * ARCHITECTURE.md section 7 defines this app's job as "preventing silent failure": when the proxy
+ * dies the laptop loses its internet but the user does not notice at once. Since `_ProxyCard`
+ * cannot be looked at with the screen off, the notification carries the same diagnosis and
+ * writes **which condition failed** - saying "not working" is not a diagnosis.
  *
- * Metin mantığı bilerek ekrandaki `_ProxyCard._fault` ile aynı sırada: dinleyici yoksa
- * hücresel referansın durumu zaten önemsiz.
+ * The text logic is deliberately in the same order as the screen's `_ProxyCard._fault`: if there
+ * is no listener the state of the cellular reference is irrelevant anyway.
  */
 class NotificationFactory(private val context: Context) {
 
@@ -31,65 +31,65 @@ class NotificationFactory(private val context: Context) {
         context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
 
     /**
-     * Üç kanalı kurar. Tekrar çağrılması zararsız — aynı id ile
-     * `createNotificationChannel` mevcut kanalı günceller.
+     * Creates the three channels. Calling it again is harmless - `createNotificationChannel`
+     * with the same id updates the existing channel.
      *
-     * **Niçin üç kanal.** Üç farklı iş var ve kullanıcının üçünü ayrı ayrı kısabilmesi
-     * gerekiyor — ama en çok, **ölüm uyarısını kısmaması** gerekiyor. Tek kanalda
-     * `IMPORTANCE_LOW` kalıcı bildirime doğru, "tünel koptu"ya yanlış: sessiz ve
-     * heads-up'sız bir ölüm uyarısı §7'nin sessiz başarısızlığının başka kılığı olurdu.
-     * Ters yön de geçerli: saatlerce duran bir göstergeyi `HIGH` yapmak kullanıcıyı
-     * kanalı tamamen kapatmaya iter ve uyarıyı da beraberinde götürür.
+     * **Why three channels.** There are three different jobs and the user must be able to silence
+     * each separately - but most of all they must be able to **not silence the death warning.**
+     * In a single channel `IMPORTANCE_LOW` is right for the persistent notification and wrong for
+     * "the tunnel dropped": a silent, no-heads-up death warning would be another disguise of
+     * section 7's silent failure. The reverse is also true: making an indicator that stays for
+     * hours `HIGH` pushes the user to turn the channel off entirely and takes the warning with it.
      */
     fun ensureChannels() {
         manager.createNotificationChannel(
             NotificationChannel(
                 CHANNEL_SERVICE,
-                "Proxy servisi",
-                // Ses ve titreşim yok: bu bir uyarı değil, gösterge; saatler boyu duracak.
+                "Proxy service",
+                // No sound or vibration: this is an indicator, not a warning; it will stay for hours.
                 NotificationManager.IMPORTANCE_LOW,
             ).apply {
-                description = "Tünel ayakta olduğu sürece görünen kalıcı bildirim"
+                description = "The persistent notification shown while the tunnel is up"
                 setShowBadge(false)
             },
         )
         manager.createNotificationChannel(
             NotificationChannel(
                 CHANNEL_ALERT,
-                "Tünel koptu",
-                // Sesli ve heads-up: kullanıcı bunu kaçırırsa dizüstü sessizce
-                // internetsiz kalıyor ve §7'nin önlemek istediği hal geri geliyor.
+                "Tunnel dropped",
+                // With sound and heads-up: if the user misses this the laptop is silently left
+                // without internet and the state section 7 wants to prevent comes back.
                 NotificationManager.IMPORTANCE_HIGH,
             ).apply {
                 description =
-                    "Tünel beklenmedik şekilde kapandığında verilen uyarı. " +
-                        "Kapatılırsa tünelin koptuğunu söyleyen hiçbir şey kalmaz."
+                    "The warning given when the tunnel closes unexpectedly. " +
+                        "If it is turned off, nothing is left to tell you the tunnel dropped."
             },
         )
         manager.createNotificationChannel(
             NotificationChannel(
                 CHANNEL_NOTICE,
-                "Otomatik kapanma",
+                "Automatic shutdown",
                 NotificationManager.IMPORTANCE_DEFAULT,
             ).apply {
                 description =
-                    "Boşta kalma ve pil eşiği haberleri. Kapatılırsa tünelin niçin " +
-                        "kapandığı yalnız uygulama ekranında görünür."
+                    "News about idle shutdown and the battery threshold. If it is turned off, why the tunnel " +
+                        "closed is visible only on the app screen."
             },
         )
     }
 
-    /** Bildirimi yeniden çizer. Servis `startForeground`'dan sonra bunu kullanıyor. */
+    /** Redraws the notification. The service uses this after `startForeground`. */
     fun notify(notification: Notification) = manager.notify(NOTIFICATION_ID, notification)
 
     /**
-     * @param state `StateRelay`'in son durumu; servis daha hiç yayın görmediyse null.
-     * @param sessionBytes bu oturumda taşınan toplam bayt; null ise satır yazılmıyor.
-     * @param notes politika katmanlarının eklediği satırlar (pil seviyesi, yaklaşan
-     *   boşta kapanma). Metni **politika üretiyor**, bu sınıf değil: eşiği ve histerezisi
-     *   bilen taraf `BatteryPolicy`/`IdleShutdownWatcher`, burada onların kopyasını
-     *   tutmak iki yerin zamanla ayrışması olurdu. Boş liste normal hal — bildirim
-     *   dar kalıyor.
+     * @param state the last state from `StateRelay`; null if the service has not seen a publish yet.
+     * @param sessionBytes the total bytes carried in this session; if null no line is written.
+     * @param notes lines added by the policy layers (battery level, approaching idle shutdown).
+     *   The text is **produced by the policy**, not this class: the side that knows the threshold
+     *   and hysteresis is `BatteryPolicy`/`IdleShutdownWatcher`, keeping a copy of them here
+     *   would let the two places drift apart. An empty list is the normal state - the
+     *   notification stays narrow.
      */
     fun build(
         state: Map<String, Any?>?,
@@ -99,63 +99,63 @@ class NotificationFactory(private val context: Context) {
         val ready = isTunnelReady(state)
         val detail = if (ready) readyLine(state) else fault(state)
         val usage = sessionBytes?.takeIf { it > 0 }?.let { " · ${formatBytes(it)}" } ?: ""
-        // Notlar ikinci satıra: ilk satır "nerede ne çalışıyor", notlar "neyin
-        // değişmek üzere olduğu". Tek satıra katlamak ikisini de okunmaz yapıyordu.
+        // Notes go on the second line: the first line is "what runs where", the notes are "what
+        // is about to change". Folding them into a single line made both unreadable.
         val extra = if (notes.isEmpty()) "" else "\n" + notes.joinToString("\n")
 
         return Notification.Builder(context, CHANNEL_SERVICE)
             .setSmallIcon(R.drawable.ic_proxcell_notification)
-            .setContentTitle(if (ready) "Proxcell — tünel hazır" else "Proxcell — tünel hazır değil")
-            // Katlanmış halde notların ilki görünüyor; tamamı açılınca okunuyor.
+            .setContentTitle(if (ready) "Proxcell - tunnel ready" else "Proxcell - tunnel not ready")
+            // In the collapsed form the first of the notes shows; all of it is read when expanded.
             .setContentText(notes.firstOrNull() ?: (detail + usage))
-            // Uzun teşhis metni tek satıra sığmıyor; açılınca tamamı okunabilsin.
+            // A long diagnostic text does not fit on one line; it should be fully readable when expanded.
             .setStyle(Notification.BigTextStyle().bigText(detail + usage + extra))
             .setContentIntent(openApp())
             .addAction(stopAction())
-            // Kullanıcı kaydırarak atamasın: servis ayakta olduğu sürece bildirim de
-            // ayakta kalmalı, yoksa "çalışıyor mu" sorusunun cevabı kaybolur.
+            // So the user cannot swipe it away: while the service is up the notification should
+            // stay up too, otherwise the answer to "is it running" is lost.
             //
-            // **Tek başına yetmiyor.** Android 13'ten beri ön plan servisi bildirimleri
-            // kaydırılarak atılabiliyor; `setOngoing` artık atılmayı engellemiyor, yalnız
-            // bildirimi sıralamada sabitliyor. Yasaklamak mümkün değil — altındaki
-            // [dismissed] bu yüzden var: atıldığı an geri konuyor.
+            // **Not enough on its own.** Since Android 13 foreground service notifications can be
+            // dismissed by swiping; `setOngoing` no longer prevents dismissal, it only pins the
+            // notification in the ordering. Forbidding it is not possible - [dismissed] below exists
+            // for this reason: it is put back the moment it is dismissed.
             .setOngoing(true)
             .setDeleteIntent(dismissed())
-            // Zaman damgası bir olay bildirimi izlenimi veriyor; bu bir gösterge.
+            // A timestamp gives the impression of an event notification; this is an indicator.
             .setShowWhen(false)
             .build()
     }
 
     /**
-     * "Tünel koptu" — ölüm tespitinin tek görünür çıktısı (§7 savunma katmanı 3).
+     * "Tunnel dropped" - the only visible output of death detection (section 7 defense layer 3).
      *
-     * **Olay bildirimi, gösterge değil.** Üç bayrak kalıcı bildirimin tersi:
-     * `setOngoing(false)` (kullanıcı atabilir — bu bir haber, silinmesi bilgi kaybı
-     * değil), `setAutoCancel(true)` (dokununca gidiyor), `setShowWhen(true)` (zaman
-     * damgası burada **anlamlı**; 4601'de bilerek kapalı).
+     * **An event notification, not an indicator.** The three flags are the opposite of the
+     * persistent notification: `setOngoing(false)` (the user can dismiss it - this is news,
+     * deleting it is not a loss of information), `setAutoCancel(true)` (it goes when tapped),
+     * `setShowWhen(true)` (the timestamp is **meaningful** here; deliberately off in 4601).
      *
-     * **Eylem düğmesi bilerek yok.** Bildirimden Başlat koymak, reddedilen "otomatik
-     * dirilme" kararının tek dokunuşluk hali olurdu: kullanıcı o an telefonun yanında
-     * olmayabilir ve grubu kurmak radyoyu açmak demek. Gövdeye dokunmak uygulamayı
-     * açıyor, karar orada veriliyor.
+     * **There is deliberately no action button.** Putting Start on the notification would be a
+     * one-tap form of the rejected "automatic revival" decision: the user may not be near the
+     * phone at that moment and creating the group means turning the radio on. Tapping the body
+     * opens the app, the decision is made there.
      */
     fun deathAlert(death: RunLedger.Death) {
         val clock = DateFormat.getTimeFormat(context)
         val at = death.lastAliveWall.takeIf { it > 0 }?.let { clock.format(Date(it)) }
         val text = when {
             death.rebooted ->
-                "Telefon yeniden başladığı için tünel kapandı. Dizüstü internetsiz kaldı."
+                "The tunnel closed because the phone restarted. The laptop was left without internet."
             at != null ->
-                "Erişim noktası $at civarında kapandı — dizüstü internetsiz kaldı. " +
-                    "Yeniden açmak için dokun."
-            // Nabız hiç yazılmamış: tünel bir dakika dolmadan öldü.
+                "The access point closed around $at - the laptop was left without internet. " +
+                    "Tap to open it again."
+            // No heartbeat was ever written: the tunnel died before a minute passed.
             else ->
-                "Erişim noktası beklenmedik şekilde kapandı — dizüstü internetsiz kaldı. " +
-                    "Yeniden açmak için dokun."
+                "The access point closed unexpectedly - the laptop was left without internet. " +
+                    "Tap to open it again."
         }
         val notification = Notification.Builder(context, CHANNEL_ALERT)
             .setSmallIcon(R.drawable.ic_proxcell_notification)
-            .setContentTitle("Proxcell — tünel koptu")
+            .setContentTitle("Proxcell - tunnel dropped")
             .setContentText(text)
             .setStyle(Notification.BigTextStyle().bigText(text))
             .setContentIntent(openApp())
@@ -167,11 +167,11 @@ class NotificationFactory(private val context: Context) {
     }
 
     /**
-     * Boşta/pil haberi — hata değil, haber.
+     * Idle/battery news - news, not an error.
      *
-     * **Tek id bilerek:** "2 dakika içinde kapanacak" ile "boşta kaldığı için kapandı"
-     * aynı bildirimi **değiştiriyor**, iki satır birikmiyor. Kullanıcı bildirim
-     * gölgesinde bir olayın geçmişini değil, son halini okumak istiyor.
+     * **A single id on purpose:** "will close within 2 minutes" and "closed because it was idle"
+     * **replace** the same notification, two lines do not accumulate. In the notification shade the
+     * user wants to read the latest state of an event, not its history.
      */
     fun notice(title: String, text: String) {
         val notification = Notification.Builder(context, CHANNEL_NOTICE)
@@ -188,14 +188,14 @@ class NotificationFactory(private val context: Context) {
     }
 
     /**
-     * Bekleyen haberi kaldırır — trafik geri geldiğinde ya da yeni bir oturum açılırken.
+     * Removes the pending news - when traffic comes back or when a new session opens.
      *
-     * Olmazsa "2 dakika içinde kapanacak" uyarısı, kapanma iptal edildikten sonra da
-     * bildirim gölgesinde asılı kalırdı: yanlış bilgi, yani teşhisin tersi.
+     * Without it the "will close within 2 minutes" warning would hang in the notification shade
+     * even after the shutdown was cancelled: false information, the opposite of diagnosis.
      */
     fun cancelNotice() = manager.cancel(NOTICE_ID)
 
-    /** Ekrandaki `isTunnelReady` ile aynı üç koşul: grup + dinleyici + hücresel. */
+    /** The same three conditions as the screen's `isTunnelReady`: group + listener + cellular. */
     private fun isTunnelReady(state: Map<String, Any?>?): Boolean {
         if (state == null) return false
         return state[Channels.StateKey.STATUS] == Channels.Status.ACTIVE &&
@@ -203,66 +203,66 @@ class NotificationFactory(private val context: Context) {
             state[Channels.StateKey.CELLULAR_READY] == true
     }
 
-    /** Dizüstüne girilecek satır — adres ve portlar durumdan geliyor, hardcode değil. */
+    /** The line to enter on the laptop - the address and ports come from the state, not hardcoded. */
     private fun readyLine(state: Map<String, Any?>?): String {
         val address = state?.get(Channels.StateKey.OWNER_ADDRESS) as? String
         val port = state?.get(Channels.StateKey.PROXY_PORT) as? Int
         val httpPort = state?.get(Channels.StateKey.PROXY_HTTP_PORT) as? Int
         val ssid = state?.get(Channels.StateKey.SSID) as? String
-        val socks = if (address != null && port != null) "SOCKS5 $address:$port" else "SOCKS5 hazır"
-        // HTTP portu açılamadıysa satır hiç yazılmıyor; bildirim dar, ekran ayrıntıyı veriyor.
+        val socks = if (address != null && port != null) "SOCKS5 $address:$port" else "SOCKS5 ready"
+        // If the HTTP port could not be opened the line is not written at all; the notification is narrow, the screen gives the detail.
         val http = if (address != null && httpPort != null) " · HTTP $address:$httpPort" else ""
         return if (ssid == null) socks + http else "$ssid · $socks$http"
     }
 
     /**
-     * Üç koşuldan **hangisi** düştü.
+     * **Which** of the three conditions failed.
      *
-     * Sıra `_ProxyCard._fault` ile birebir: grup yoksa proxy'nin durumu önemsiz,
-     * dinleyici yoksa hücresel referansın durumu önemsiz.
+     * The order is identical to `_ProxyCard._fault`: with no group the proxy's state is
+     * irrelevant, with no listener the cellular reference's state is irrelevant.
      */
     private fun fault(state: Map<String, Any?>?): String {
-        if (state == null) return "Motor henüz durum bildirmedi."
+        if (state == null) return "The engine has not reported a state yet."
         return when (state[Channels.StateKey.STATUS]) {
-            Channels.Status.IDLE -> "Grup kapalı."
-            Channels.Status.STARTING -> "Grup kuruluyor…"
-            // Mesaj Adım 1b'den beri **tam bir insan cümlesi** ("Wi-Fi kapalı. Açınca…"),
-            // ham `reasonName` değil: önüne "Grup kurulamadı:" eklemek fazlalık olurdu.
+            Channels.Status.IDLE -> "The group is off."
+            Channels.Status.STARTING -> "The group is being created…"
+            // Since Step 1b the message is **a complete human sentence** ("Wi-Fi is off. Once..."),
+            // not the raw `reasonName`: prefixing "Could not create the group:" would be redundant.
             Channels.Status.FAILED ->
-                state[Channels.StateKey.ERROR] as? String ?: "Grup kurulamadı."
+                state[Channels.StateKey.ERROR] as? String ?: "Could not create the group."
             else -> proxyFault(state)
         }
     }
 
     private fun proxyFault(state: Map<String, Any?>): String = when {
         state[Channels.StateKey.PROXY_STATUS] == Channels.ProxyStatus.FAILED ->
-            "Dinleyici açılamadı: ${state[Channels.StateKey.PROXY_ERROR] ?: "bilinmeyen hata"}"
+            "The listener could not be opened: ${state[Channels.StateKey.PROXY_ERROR] ?: "unknown error"}"
 
         state[Channels.StateKey.PROXY_STATUS] != Channels.ProxyStatus.LISTENING ->
-            "Dinleyici henüz açık değil."
+            "The listener is not open yet."
 
         state[Channels.StateKey.CELLULAR_READY] != true -> {
-            // cellularInterface'in asıl işi bu satır: "internet çalışmıyor"u adb kablosu
-            // olmadan okunabilir bir şeye çeviriyor (§4.4).
+            // The real job of cellularInterface is this line: it turns "the internet doesn't work"
+            // into something readable without an adb cable (section 4.4).
             val iface = state[Channels.StateKey.CELLULAR_IFACE] as? String
-            "Hücresel ağ yok — dış bağlantılar açılamıyor." +
-                if (iface == null) "" else " Arayüz: $iface."
+            "No cellular network - outbound connections cannot be opened." +
+                if (iface == null) "" else " Interface: $iface."
         }
 
-        else -> "Grup ayakta değil."
+        else -> "The group is not up."
     }
 
     /**
-     * Kullanıcı bildirimi kaydırdığında (ve "Tümünü temizle"de) servise haber verir.
+     * Notifies the service when the user swipes the notification (and on "Clear all").
      *
-     * **Niçin gerekiyor.** Bildirim, uygulama kapalıyken tek teşhis yüzeyi (§7). Silinince
-     * tünelin açık olduğu unutuluyor ve pil ile veri sessizce akmaya devam ediyor —
-     * kullanıcının bildirdiği belirti tam olarak bu. Servis bu Intent'i alınca bildirimi
-     * anında geri koyuyor, yani **durdurmadan silmek mümkün olmuyor**; kaldırmanın tek
-     * yolu "Durdur" eylemi.
+     * **Why it is needed.** The notification is the only diagnostic surface while the app is
+     * closed (section 7). When it is deleted the fact that the tunnel is open is forgotten and
+     * battery and data keep flowing silently - the symptom the user reported is exactly this. When
+     * the service receives this Intent it puts the notification back at once, i.e. **deleting it
+     * without stopping is not possible**; the only way to remove it is the "Stop" action.
      *
-     * Dakikalık servis tick'i de bildirimi yeniden çiziyordu, yani geri gelme davranışı
-     * zaten vardı; bu Intent gecikmeyi bir dakikadan sıfıra indiriyor.
+     * The service's minute tick also redrew the notification, so the come-back behavior
+     * already existed; this Intent reduces the delay from a minute to zero.
      */
     private fun dismissed(): PendingIntent = PendingIntent.getService(
         context,
@@ -271,7 +271,7 @@ class NotificationFactory(private val context: Context) {
         PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
     )
 
-    /** Gövdeye dokunma: uygulamayı öne getiriyor. */
+    /** Tapping the body: brings the app to the front. */
     private fun openApp(): PendingIntent = PendingIntent.getActivity(
         context,
         REQUEST_OPEN,
@@ -282,16 +282,16 @@ class NotificationFactory(private val context: Context) {
     )
 
     /**
-     * "Durdur" — uygulamayı açmadan kapatma yolu.
+     * "Stop" - the way to shut down without opening the app.
      *
-     * Ölçüm açısından da gerekli: ekran kapalı turunu bitirmek için uygulamayı öne
-     * getirmek, tam olarak ölçülen koşulu bozmak olurdu.
+     * Also needed for measurement: bringing the app to the front to finish the screen-off round
+     * would be breaking exactly the condition being measured.
      */
     private fun stopAction(): Notification.Action = Notification.Action.Builder(
-        // Icon null da kabul ediliyor ama sürümler arasında farklı davranıyor; mevcut
-        // vektörü vermek bedava.
+        // A null icon is accepted too but behaves differently across versions; giving the
+        // existing vector is free.
         Icon.createWithResource(context, R.drawable.ic_proxcell_notification),
-        "Durdur",
+        "Stop",
         PendingIntent.getService(
             context,
             REQUEST_STOP,
@@ -301,9 +301,9 @@ class NotificationFactory(private val context: Context) {
     ).build()
 
     /**
-     * `lib/shared/format.dart`'ın Kotlin karşılığı. **1000 tabanı bilinçli:** operatörün
-     * ve işletim sistemlerinin veri kotasında kullandığı taban bu (1 GB = 10⁹). Ekranla
-     * aynı sayıyı göstermesi gerekiyor, yoksa iki yüzey çelişir.
+     * The Kotlin counterpart of `lib/shared/format.dart`. **Base 1000 on purpose:** this is the
+     * base the carrier and the operating systems use in data quotas (1 GB = 10^9). It must show
+     * the same number as the screen, otherwise the two surfaces contradict each other.
      */
     private fun formatBytes(bytes: Long): String {
         if (bytes < 1000) return "$bytes B"
@@ -319,13 +319,13 @@ class NotificationFactory(private val context: Context) {
     }
 
     companion object {
-        /** Servis `startForeground`'da aynı id'yi kullanıyor. */
+        /** The service uses the same id in `startForeground`. */
         const val NOTIFICATION_ID = 4601
 
-        /** "Tünel koptu" — ön plan bildirimini kirletmiyor (o anda 4601 zaten yok). */
+        /** "Tunnel dropped" - does not pollute the foreground notification (4601 is not there at that moment anyway). */
         private const val ALERT_ID = 4602
 
-        /** Boşta/pil haberleri — **tek id**, son hal eskisini değiştiriyor. */
+        /** Idle/battery news - **a single id**, the latest state replaces the older one. */
         private const val NOTICE_ID = 4603
 
         private const val CHANNEL_SERVICE = "proxcell.service"

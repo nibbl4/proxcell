@@ -6,36 +6,35 @@ import android.content.Intent
 import android.util.Log
 
 /**
- * Sistem ekranı açmanın **tek** güvenli yolu.
+ * The **only** safe way to open a system screen.
  *
- * Adım 1'de [BatteryExemption] içinde yazıldı, Adım 1b'de buraya çıkarıldı: ikinci bir
- * çağıran ([SystemScreens]) gelince aynı disiplinin kopyalanması gerekiyordu. Kural tek
- * cümle: **bu paketten çıplak `startActivity` çağrılmaz.**
+ * Written inside [BatteryExemption] in Step 1, extracted here in Step 1b: with a second caller
+ * ([SystemScreens]) the same discipline would have had to be copied. The rule is one sentence:
+ * **no bare `startActivity` is called from this package.**
  *
- * Niçin: buradan açılan Intent'lerin hepsi başarısız olabilir — OEM ekranı kaldırmış
- * olabilir, hedef başka bir cihazda hiç olmayabilir, çözülen bir hedef `exported=false`
- * yüzünden açılmayabilir. Yakalanmayan bir `ActivityNotFoundException` kullanıcının
- * "çözüm" düğmesine bastığında çökme demek olurdu — düzeltmeye çalıştığımız şeyin tam
- * tersi.
+ * Why: every Intent opened from here can fail - the OEM may have removed the screen, the target
+ * may not exist on another device at all, a resolved target may not open because of
+ * `exported=false`. An uncaught `ActivityNotFoundException` would mean a crash when the user
+ * presses the "fix" button - the exact opposite of what we are trying to fix.
  */
 internal fun Activity.launchSystemScreen(intent: Intent): Boolean = try {
     startActivity(intent)
     true
 } catch (e: ActivityNotFoundException) {
-    Log.w(TAG, "ekran yok: ${intent.label()} (${e.message})")
+    Log.w(TAG, "no such screen: ${intent.label()} (${e.message})")
     false
 } catch (e: SecurityException) {
-    // Çözülen hedef exported=false olabiliyor: resolveActivity görüyor, açılmıyor.
-    Log.w(TAG, "ekran açılamadı: ${intent.label()} (${e.message})")
+    // A resolved target can be exported=false: resolveActivity sees it, it does not open.
+    Log.w(TAG, "could not open the screen: ${intent.label()} (${e.message})")
     false
 }
 
 /**
- * Log satırının kimliği.
+ * The identity of a log line.
  *
- * `component` yazmak yetmiyor: hedeflerin çoğu action + `setPackage` ile kuruluyor, yani
- * `component` **null**. Bu projede logcat tek teşhis kaynağı (§7); "ekran açılamadı: null"
- * satırı bir sonraki oturumu hiçbir yere götürmez.
+ * Writing `component` is not enough: most targets are built with action + `setPackage`, so
+ * `component` is **null**. In this project logcat is the only source of diagnosis (section 7);
+ * a "could not open the screen: null" line would lead the next session nowhere.
  */
 internal fun Intent.label(): String = action ?: component?.flattenToShortString() ?: "?"
 

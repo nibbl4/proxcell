@@ -7,11 +7,11 @@ import android.util.Log
 import com.nibbl4.proxcell.bridge.SystemScreenGateway
 
 /**
- * [SystemScreenGateway]'in uygulaması: hata kartlarının çözüm düğmeleri.
+ * The implementation of [SystemScreenGateway]: the fix buttons of the error cards.
  *
- * Panel API'leri (`Settings.Panel.*`) API 29'dan beri var, minSdk 33 — sürüm dalı yok.
- * Panel açılmazsa tam ayarlar ekranına düşülüyor: düğmenin hiçbir şey yapmaması, hata
- * mesajını iyileştirme işini boşa çıkarırdı.
+ * The panel APIs (`Settings.Panel.*`) exist since API 29, minSdk is 33 - no version branch.
+ * If the panel does not open we fall back to the full settings screen: a button that does
+ * nothing would waste the work of improving the error message.
  */
 class SystemScreens(private val activity: Activity) : SystemScreenGateway {
 
@@ -22,24 +22,24 @@ class SystemScreens(private val activity: Activity) : SystemScreenGateway {
 
     override fun openInternetPanel() = open(
         Settings.Panel.ACTION_INTERNET_CONNECTIVITY,
-        // Hücresel tarafın tam ekranı; panel yoksa veri anahtarı buradan geçiliyor.
+        // The full screen of the cellular side; if there is no panel the data switch is reached from here.
         fallback = Settings.ACTION_NETWORK_OPERATOR_SETTINGS,
     )
 
     private fun open(panel: String, fallback: String) {
-        // Başarı da loglanıyor: kullanıcı "ayara gitmiyor" dediğinde, uygulamanın ekranı
-        // açtığını sandığı mı yoksa hiç denemediği mi olduğu logdan ayırt edilebilmeli.
-        // Adım 1b'de yalnız hata loglanıyordu ve bu ayrım yapılamadı (§7).
+        // Success is logged too: when the user says "it doesn't go to settings", it must be
+        // possible to tell from the log whether the app thought it opened the screen or never tried.
+        // In Step 1b only failures were logged and that distinction could not be made (section 7).
         if (activity.launchSystemScreen(Intent(panel))) {
-            Log.i(TAG, "sistem ekranı açıldı: $panel")
+            Log.i(TAG, "system screen opened: $panel")
             return
         }
-        Log.w(TAG, "panel açılamadı ($panel) — tam ayarlar ekranına düşülüyor")
+        Log.w(TAG, "could not open the panel ($panel) - falling back to the full settings screen")
         if (activity.launchSystemScreen(Intent(fallback))) {
-            Log.i(TAG, "sistem ekranı açıldı (yedek): $fallback")
+            Log.i(TAG, "system screen opened (fallback): $fallback")
             return
         }
-        Log.w(TAG, "ayarlar ekranı da açılamadı ($fallback)")
+        Log.w(TAG, "could not open the settings screen either ($fallback)")
     }
 
     private companion object {

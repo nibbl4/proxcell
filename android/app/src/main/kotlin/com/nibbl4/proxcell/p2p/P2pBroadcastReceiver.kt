@@ -7,10 +7,10 @@ import android.content.IntentFilter
 import android.net.wifi.p2p.WifiP2pManager
 
 /**
- * Sistemin P2P olayları. Burada karar verilmez, [P2pGroupManager]'a haber verilir.
+ * The system's P2P events. No decisions are made here, [P2pGroupManager] is notified.
  *
- * `CONNECTION_CHANGED` hem grup kurulduğunda hem istemci gelip gittiğinde düşer —
- * bağlı cihaz sayısı (§4.3) bu yoldan güncelleniyor.
+ * `CONNECTION_CHANGED` fires both when the group is created and when a client comes or goes -
+ * the connected device count (section 4.3) is updated through this path.
  */
 class P2pBroadcastReceiver(
     private val onConnectionChanged: () -> Unit,

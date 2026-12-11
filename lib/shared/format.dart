@@ -1,9 +1,10 @@
-/// Ekranda bayt gösterimi.
+/// On-screen byte formatting.
 library;
 
-/// İnsan okunur bayt. 1000 tabanı **bilinçli**: operatörlerin ve işletim sistemlerinin
-/// veri kotasında kullandığı taban bu (1 GB = 10⁹), oysa 1024 tabanı bellek tarafının
-/// geleneği. "Ne kadar veri yaktım" sorusunun cevabı operatörün ölçeğiyle okunmalı.
+/// Human-readable bytes. The base-1000 scale is **deliberate**: it is the one carriers
+/// and operating systems use for data quotas (1 GB = 10⁹), whereas base 1024 is the
+/// convention of the memory world. "How much data have I burned" must be read on the
+/// carrier's scale.
 String formatBytes(int bytes) {
   if (bytes < 1000) return '$bytes B';
   const units = ['kB', 'MB', 'GB', 'TB'];
@@ -13,7 +14,7 @@ String formatBytes(int bytes) {
     value /= 1000;
     unit++;
   }
-  // 10'un altında tek ondalık: 1.4 MB okunur, 847.3 MB gürültü.
+  // One decimal below 10: 1.4 MB is readable, 847.3 MB is noise.
   final digits = value < 10 ? 1 : 0;
   return '${value.toStringAsFixed(digits)} ${units[unit]}';
 }

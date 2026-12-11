@@ -1,9 +1,10 @@
 import 'package:flutter/material.dart';
 
-/// `ColorScheme`'de karşılığı olmayan renkler: başarı, uyarı, ikinci yüzey, kenar çizgisi.
+/// Colors that have no counterpart in `ColorScheme`: success, warning, secondary surface, border.
 ///
-/// Palet sıcak ve tek vurgulu (terrakota). Ekranlarda sabit `Colors.green` gibi renkler
-/// yerine `context.appColors` okunuyor ki aydınlık/karanlık geçişi tek yerden yönetilsin.
+/// The palette is warm with a single accent (terracotta). Screens read `context.appColors`
+/// instead of hard-coded colors such as `Colors.green`, so the light/dark switch is managed
+/// in one place.
 @immutable
 class AppColors extends ThemeExtension<AppColors> {
   const AppColors({
@@ -16,10 +17,10 @@ class AppColors extends ThemeExtension<AppColors> {
   final Color success;
   final Color warning;
 
-  /// Adres kutusu, uyarı çipi zemini gibi kartın içindeki ikinci yüzey.
+  /// Secondary surface inside a card, such as the address box or the warning chip background.
   final Color surface2;
 
-  /// Kartların 1 px'lik ince kenarı.
+  /// Thin 1 px border of the cards.
   final Color hairline;
 
   static const light = AppColors(

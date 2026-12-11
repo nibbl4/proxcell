@@ -1,55 +1,55 @@
 package com.nibbl4.proxcell.bridge
 
 /**
- * Köprünün motordan beklediği tek şey.
+ * The only thing the bridge expects from the engine.
  *
- * [ControlChannelHandler] bu arayüze karşı yazılır, arkasında kimin durduğunu
- * bilmez: Aşama 1'de sahte bir denetleyici, Aşama 2-3'te doğrudan `ProxcellEngine`,
- * Aşama 4'ten beri `ProxyServiceClient` (komut servise, sorgu motora).
- * Durum bu arayüzden dönmez — [StateEventStreamer] üzerinden yukarı akar (§3).
+ * [ControlChannelHandler] is written against this interface and does not know who stands
+ * behind it: a fake controller in Stage 1, `ProxcellEngine` directly in Stages 2-3,
+ * `ProxyServiceClient` since Stage 4 (commands to the service, queries to the engine).
+ * State does not return through this interface - it flows up via [StateEventStreamer] (section 3).
  */
 interface GroupController {
 
-    /** Grubu kurmaya başla. Uzun sürer; sonuç durum akışından gelir. */
+    /** Start creating the group. Takes a while; the result arrives via the state stream. */
     fun start()
 
-    /** Grubu kaldır. */
+    /** Tear the group down. */
     fun stop()
 
-    /** Flutter yeni açıldığında "şu an ne haldeyiz" sorusunun cevabı. */
+    /** The answer to "what state are we in" when Flutter has just opened. */
     fun currentState(): Map<String, Any?>
 
-    /** Kayıtlı ağ adı, parola ve ekranın doğrulama için ihtiyaç duyduğu sınırlar. */
+    /** The saved network name, passphrase and the limits the screen needs for validation. */
     fun settings(): Map<String, Any?>
 
     /**
-     * Ayarları kaydeder. Grup ayaktaysa yeni ad/parolayla **yeniden kurulur** — bağlı
-     * dizüstü düşer, ekran bunu önceden yazıyor.
+     * Saves the settings. If the group is up it is **recreated** with the new name/passphrase -
+     * the connected laptop drops, the screen says so in advance.
      *
-     * @throws IllegalArgumentException doğrulama hatasında; mesajı ekranda gösteriliyor.
+     * @throws IllegalArgumentException on a validation error; its message is shown on screen.
      */
     fun saveSettings(groupName: String, passphrase: String)
 
-    /** Boşta kapanma süresi, pil eşikleri ve ekranın ihtiyaç duyduğu sınırlar. */
+    /** The idle shutdown duration, battery thresholds and the limits the screen needs. */
     fun powerSettings(): Map<String, Any?>
 
     /**
-     * Güç ayarlarını kaydeder. [saveSettings]'in aksine **grubu yeniden kurmuyor**:
-     * eşikler bir sonraki servis tikinde okunuyor, bağlı dizüstü düşmüyor.
+     * Saves the power settings. Unlike [saveSettings] it **does not recreate the group**:
+     * the thresholds are read on the next service tick, the connected laptop does not drop.
      *
-     * @throws IllegalArgumentException doğrulama hatasında; mesajı ekranda gösteriliyor.
+     * @throws IllegalArgumentException on a validation error; its message is shown on screen.
      */
     fun savePowerSettings(idleMinutes: Int, warnPercent: Int, stopPercent: Int)
 
-    /** Kalıcı veri sayacını sıfırlar. */
+    /** Resets the persistent data counter. */
     fun resetUsage()
 
     /**
-     * Activity ölürken çağrılır.
+     * Called when the Activity dies.
      *
-     * **Aşama 4 / Adım 0'dan beri motoru yıkmıyor.** Motorun ömrü ön plan servisine ait;
-     * Activity'nin ölmesi grubu, dinleyiciyi ve açık tünelleri etkilemiyor. Uygulama
-     * ekranda değilken proxy'nin hizmet vermeye devam etmesinin sebebi bu.
+     * **Does not tear the engine down since Stage 4 / Step 0.** The engine's lifetime belongs
+     * to the foreground service; the Activity dying does not affect the group, the listener or
+     * the open tunnels. This is why the proxy keeps serving while the app is off screen.
      */
     fun dispose()
 }

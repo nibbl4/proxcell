@@ -1,86 +1,87 @@
 package com.nibbl4.proxcell.bridge
 
 /**
- * Köprünün tek sözlüğü. Dart tarafı bu isimlere karşı yazılır; bir isim
- * değişecekse iki yerde birden değişmeli (buradaki sabit + Dart karşılığı).
+ * The bridge's single vocabulary. The Dart side is written against these names; if a
+ * name changes it must change in two places at once (the constant here + its Dart counterpart).
  *
- * ARCHITECTURE.md §3: köprü asimetrik — komutlar [CONTROL] üzerinden aşağı iner ve
- * cevap bekler, durum [STATE] üzerinden yukarı akar ve Flutter sormadan gelir.
+ * ARCHITECTURE.md section 3: the bridge is asymmetric - commands go down over [CONTROL] and
+ * expect an answer, state flows up over [STATE] and arrives without Flutter asking.
  */
 object Channels {
 
     private const val PREFIX = "com.nibbl4.proxcell"
 
-    /** MethodChannel — Flutter komut verir, cevap bekler. */
+    /** MethodChannel - Flutter issues commands and waits for the answer. */
     const val CONTROL = "$PREFIX/control"
 
-    /** EventChannel — Kotlin durum yayar, Flutter dinler. */
+    /** EventChannel - Kotlin emits state, Flutter listens. */
     const val STATE = "$PREFIX/state"
 
-    /** [CONTROL] üzerindeki komutlar. */
+    /** Commands on [CONTROL]. */
     object Method {
         const val START_GROUP = "startGroup"
         const val STOP_GROUP = "stopGroup"
         const val GET_STATE = "getState"
 
-        // --- ayarlar ve veri sayacı ---
+        // --- settings and the data counter ---
         const val GET_SETTINGS = "getSettings"
 
-        /** Ad/parolayı kaydeder; grup ayaktaysa yeni değerlerle yeniden kurar. */
+        /** Saves name/passphrase; if the group is up, recreates it with the new values. */
         const val SAVE_SETTINGS = "saveSettings"
 
         const val RESET_USAGE = "resetUsage"
 
         /**
-         * Boşta kapanma ve pil eşikleri.
+         * Idle shutdown and battery thresholds.
          *
-         * **[GET_SETTINGS]/[SAVE_SETTINGS] genişletilmedi, bilerek.** O yolun yan etkisi
-         * **grubu yeniden kurmak**: yayındaki bir grubun SSID'si ya da parolası
-         * değiştirilemiyor, yani kaydetmek bağlı dizüstünü düşürüyor. Pil eşiğini
-         * değiştirmenin böyle bir bedeli olmamalı. Tek metoda katlamak "hangi alan
-         * değiştiyse ona göre davran" diff mantığı demek olurdu.
+         * **[GET_SETTINGS]/[SAVE_SETTINGS] were deliberately not extended.** The side effect
+         * of that path is **recreating the group**: the SSID or passphrase of a live group
+         * cannot be changed, so saving drops the connected laptop. Changing a battery
+         * threshold should carry no such cost. Folding it into one method would have meant
+         * "act according to whichever field changed" diff logic.
          */
         const val GET_POWER_SETTINGS = "getPowerSettings"
         const val SAVE_POWER_SETTINGS = "savePowerSettings"
 
-        // İzin akışı Flutter'da, isteme işi Activity'de (§8).
+        // The permission flow lives in Flutter, the requesting happens in the Activity (section 8).
         const val PERMISSION_STATUS = "permissionStatus"
         const val REQUEST_PERMISSION = "requestPermission"
         const val OPEN_APP_SETTINGS = "openAppSettings"
 
-        // --- kurulum adımları (§7 savunma katmanı 2) ---
+        // --- setup steps (section 7 defense layer 2) ---
         //
-        // Durum burada **çekiliyor**, [STATE] akışına girmiyor: muafiyet olay güdümlü
-        // değil, yalnız kurulum ekranı ve hotspot kartı soruyor. Anahtarları
-        // `SetupGateway.Key` tutuyor.
+        // State is **pulled** here, it does not enter the [STATE] stream: the exemption is
+        // not event driven, only the setup screen and the hotspot card ask for it. Its keys
+        // are kept by `SetupGateway.Key`.
 
         const val SETUP_STATUS = "setupStatus"
         const val OPEN_BATTERY_EXEMPTION = "openBatteryExemption"
 
-        /** Samsung'un bakım ekranı; cevabı "o ekran mı açıldı, yedeği mi". */
+        /** Samsung's care screen; the answer is "did that screen open, or the fallback". */
         const val OPEN_APP_SLEEP_SETTINGS = "openAppSleepSettings"
 
-        /** Alt sayfa gösterildi — bir daha kendiliğinden açılmıyor. */
+        /** The sheet was shown - it does not open by itself again. */
         const val MARK_BATTERY_PROMPT_SHOWN = "markBatteryPromptShown"
 
-        // --- arayüz tercihi: tema modu (system | light | dark) ---
+        // --- UI preference: theme mode (system | light | dark) ---
         const val GET_THEME_MODE = "getThemeMode"
         const val SET_THEME_MODE = "setThemeMode"
 
-        // --- hata kartlarının çözüm düğmeleri (Adım 1b) ---
+        // --- fix buttons of the error cards (Step 1b) ---
 
         const val OPEN_WIFI_PANEL = "openWifiPanel"
         const val OPEN_INTERNET_PANEL = "openInternetPanel"
     }
 
     /**
-     * [STATE] üzerinden giden haritanın anahtarları.
+     * Keys of the map sent over [STATE].
      *
-     * **İki grup, iki yön.** Üstteki anahtarlar olay güdümlü ve nadir (başlat, durdur,
-     * ağ flap'i) — akışa **basılır**. Alttaki üç sayaç bir sayfa yüklemede binlerce kez
-     * değişiyor; olay başına basmak ARCHITECTURE.md §7'nin "seyrek arayüz güncellemesi"
-     * maddesini doğrudan ihlal ederdi, o yüzden yalnızca [Method.GET_STATE] ile
-     * **çekilir**. Ayrım `ProxcellEngine`'de: `snapshot()` basar, `currentState()` çeker.
+     * **Two groups, two directions.** The upper keys are event driven and rare (start,
+     * stop, network flap) - they are **pushed** onto the stream. The three counters below
+     * change thousands of times during a page load; pushing per event would directly
+     * violate ARCHITECTURE.md section 7's "infrequent UI updates" item, so they are only
+     * **pulled** via [Method.GET_STATE]. The split lives in `ProxcellEngine`: `snapshot()`
+     * pushes, `currentState()` pulls.
      */
     object StateKey {
         const val STATUS = "status"
@@ -92,58 +93,58 @@ object Channels {
         const val ERROR = "errorMessage"
 
         /**
-         * Hatanın makine okunur kimliği — [ErrorCode] değerlerinden biri.
+         * Machine-readable identity of the error - one of the [ErrorCode] values.
          *
-         * [ERROR] insan cümlesi, bu ise ekranın **çözüm düğmesi koyabilmesi** için.
-         * Mesaj metnini ayrıştırmak kırılgan olurdu: metin kullanıcıya göre değişir,
-         * kod değişmez.
+         * [ERROR] is a human sentence; this exists so the screen **can attach a fix
+         * button**. Parsing the message text would be brittle: the text varies per user,
+         * the code does not.
          */
         const val ERROR_CODE = "errorCode"
 
         /**
-         * Tünel niçin kapandı — otomatik kapanmalarda dolu, kullanıcı durdurduğunda null.
+         * Why the tunnel closed - set for automatic shutdowns, null when the user stopped it.
          *
-         * **[ERROR]'dan ayrı olmasının sebebi anlamsal.** Boşta kapanma ve pil eşiği bir
-         * hata değil, uygulanmış bir politika: ekran bunları "Hata" diye kırmızı
-         * göstermemeli, "Kapalı" diye gri gösterip altına gerekçeyi yazmalı. Aynı alanı
-         * paylaşmak iki farklı anlamı tek yerde taşımak olurdu.
+         * **Separate from [ERROR] for semantic reasons.** Idle shutdown and the battery
+         * threshold are not errors but applied policies: the screen should not show them
+         * red as "Error", it should show gray "Off" with the reason underneath. Sharing the
+         * same field would carry two different meanings in one place.
          */
         const val CLOSE_REASON = "closeReason"
 
-        /** [CloseCode] değerlerinden biri; makine okunur kimlik. */
+        /** One of the [CloseCode] values; the machine-readable identity. */
         const val CLOSE_CODE = "closeCode"
 
         const val PROXY_STATUS = "proxyStatus"
         const val PROXY_PORT = "proxyPort"
 
         /**
-         * HTTP proxy portu (Adım 3). **null olabilir:** port açılamadıysa proxy yalnız
-         * SOCKS5 ile çalışıyor ve ekran bunu söylemek zorunda — §7'nin sessiz
-         * başarısızlık kuralı.
+         * HTTP proxy port (Step 3). **May be null:** if the port could not be opened the
+         * proxy works over SOCKS5 only and the screen must say so - section 7's silent
+         * failure rule.
          */
         const val PROXY_HTTP_PORT = "proxyHttpPort"
         const val PROXY_ERROR = "proxyErrorMessage"
         const val CELLULAR_READY = "cellularReady"
 
         /**
-         * Hücresel arayüzün adı (`rmnet0`) — teşhis için, süs değil.
+         * Name of the cellular interface (`rmnet0`) - for diagnosis, not decoration.
          *
-         * "İnternet çalışmıyor"u, adb kablosu olmadan, ekranda "arayüz yok"a çeviren
-         * şey bu. §7 uygulamanın işini sessiz başarısızlığı önlemek diye tanımlıyor.
+         * This is what turns "the internet doesn't work" into "no interface" on screen,
+         * without an adb cable. Section 7 defines the app's job as preventing silent failure.
          */
         const val CELLULAR_IFACE = "cellularInterface"
 
-        // --- sadece getState (pull) ---
+        // --- getState only (pull) ---
         const val ACTIVE_CONNECTIONS = "activeConnections"
         const val BYTES_UP = "bytesUp"
         const val BYTES_DOWN = "bytesDown"
 
         /**
-         * Bu `start()`'tan beri ve kurulumdan beri taşınan bayt.
+         * Bytes carried since this `start()` and since installation.
          *
-         * Proxy sayaçları ([BYTES_UP]/[BYTES_DOWN]) proxy nesnesiyle birlikte sıfırlanıyor;
-         * bunlar `UsageStore`'dan geliyor ve grup yeniden kurulsa da süreç ölse de
-         * yaşıyor. Hepsi **çekilen** tarafta: bir sayfa yüklemede binlerce kez değişiyorlar.
+         * The proxy counters ([BYTES_UP]/[BYTES_DOWN]) reset together with the proxy object;
+         * these come from `UsageStore` and survive both a group rebuild and a process death.
+         * All on the **pulled** side: they change thousands of times during a page load.
          */
         const val SESSION_UP = "sessionUp"
         const val SESSION_DOWN = "sessionDown"
@@ -151,28 +152,28 @@ object Channels {
         const val TOTAL_DOWN = "totalDown"
 
         /**
-         * Pil seviyesi ve şarj durumu — **çekilen** tarafta (Aşama 4 / Adım 3).
+         * Battery level and charging state - on the **pulled** side (Stage 4 / Step 3).
          *
-         * Basılan tarafa koymak her yüzde değişiminde bütün snapshot'ı yayınlamak ve
-         * Flutter'ı uyandırmak olurdu; oysa bu bilgiyi yalnız **ekran öndeyken** biri
-         * okuyor ve orada zaten 2 saniyelik `getState` nabzı var. Arka plandaki tüketici
-         * (bildirim) durum haritasından değil, `NotificationFactory.build`'in `notes`
-         * parametresinden besleniyor.
+         * Putting them on the pushed side would mean publishing the whole snapshot and
+         * waking Flutter on every percent change; yet only someone **with the screen in
+         * front** reads this and there is already a 2-second `getState` heartbeat there. The
+         * background consumer (the notification) is fed not from the state map but from
+         * the `notes` parameter of `NotificationFactory.build`.
          */
         const val BATTERY_LEVEL = "batteryLevel"
         const val BATTERY_CHARGING = "batteryCharging"
 
         /**
-         * Pil uyarı cümlesi; **null ise uyarı yok** ve ekranda satır çıkmıyor.
+         * Battery warning sentence; **if null there is no warning** and no row appears.
          *
-         * Metni politika üretiyor ([power.BatteryPolicy.note]): eşiği ve askıya alma
-         * kuralını bilen taraf orası. Ekranın eşiği ayrıca çekip karşılaştırması, kuralın
-         * kopyasını iki yerde tutmak olurdu.
+         * The text is produced by the policy ([power.BatteryPolicy.note]): that is the side
+         * that knows the threshold and the suspend rule. Having the screen pull the
+         * threshold separately and compare would keep a copy of the rule in two places.
          */
         const val BATTERY_WARNING = "batteryWarning"
     }
 
-    /** [StateKey.STATUS] değerleri. */
+    /** Values of [StateKey.STATUS]. */
     object Status {
         const val IDLE = "idle"
         const val STARTING = "starting"
@@ -181,49 +182,49 @@ object Channels {
     }
 
     /**
-     * [StateKey.ERROR_CODE] değerleri.
+     * Values of [StateKey.ERROR_CODE].
      *
-     * Her kodun ekranda bir **çözümü** var (ya da bilinçli olarak yok): bir hata kodu
-     * eklemek, kullanıcıya ne yapacağını söylemeyi de üstlenmek demek. §7 uygulamanın
-     * işini "sessiz başarısızlığı önlemek" diye tanımlıyor; ham `reasonName` basmak
-     * (eski davranış) teşhis değil, yanıltma.
+     * Every code has a **fix** on screen (or deliberately none): adding an error code
+     * also means taking on telling the user what to do. Section 7 defines the app's job
+     * as "preventing silent failure"; printing the raw `reasonName` (the old behavior) is
+     * misleading, not diagnostic.
      */
     object ErrorCode {
-        /** Wi-Fi radyosu kapalı. Grup kurulamaz; açılınca otomatik yeniden denenir. */
+        /** The Wi-Fi radio is off. The group cannot be created; retried automatically once it turns on. */
         const val WIFI_OFF = "wifiOff"
 
-        /** `createGroup` BUSY döndü ama Wi-Fi açık. Çözüm: radyoyu kapat-aç. */
+        /** `createGroup` returned BUSY but Wi-Fi is on. Fix: toggle the radio off and on. */
         const val BUSY = "busy"
 
-        /** `NEARBY_WIFI_DEVICES` yok (§4.5). Çözüm: uygulama ayarları. */
+        /** `NEARBY_WIFI_DEVICES` missing (section 4.5). Fix: app settings. */
         const val PERMISSION = "permission"
 
-        /** Cihaz Wi-Fi Direct desteklemiyor. Çözüm **yok** — düğme de konmuyor. */
+        /** The device does not support Wi-Fi Direct. There is **no** fix - no button is shown either. */
         const val UNSUPPORTED = "unsupported"
 
-        /** P2P kanalı düştü. Çözüm: yeniden Başlat. */
+        /** The P2P channel was lost. Fix: Start again. */
         const val CHANNEL_LOST = "channelLost"
 
         const val UNKNOWN = "unknown"
     }
 
     /**
-     * [StateKey.CLOSE_CODE] değerleri — tünelin kendiliğinden kapanma sebepleri.
+     * Values of [StateKey.CLOSE_CODE] - reasons the tunnel closed by itself.
      *
-     * **[ErrorCode]'un "her kod bir çözüm düğmesi üstlenir" kuralı burada bilinçli olarak
-     * geçerli değil.** Çözüm zaten ekranın birincil düğmesi (Başlat); ikinci bir düğme
-     * koymak gürültü olurdu. Kod yine de gerekiyor: ekranın ve ileride ölçüm betiklerinin
-     * cümleyi ayrıştırmadan hangi politikanın ateşlediğini bilmesi için.
+     * **[ErrorCode]'s rule "every code takes on a fix button" deliberately does not apply
+     * here.** The fix is already the screen's primary button (Start); a second button
+     * would be noise. The code is still needed: so that the screen and, later, measurement
+     * scripts know which policy fired without parsing the sentence.
      */
     object CloseCode {
-        /** Trafiksizlik eşiği doldu (§7'nin en etkili optimizasyon kalemi). */
+        /** The no-traffic threshold elapsed (section 7's most effective optimization item). */
         const val IDLE_SHUTDOWN = "idleShutdown"
 
-        /** Pil kapanma eşiğinin altına düştü. */
+        /** Battery dropped below the shutdown threshold. */
         const val BATTERY_LOW = "batteryLow"
     }
 
-    /** [StateKey.PROXY_STATUS] değerleri — `ProxyState` alt tiplerinin karşılığı. */
+    /** Values of [StateKey.PROXY_STATUS] - counterparts of the `ProxyState` subtypes. */
     object ProxyStatus {
         const val STOPPED = "stopped"
         const val LISTENING = "listening"

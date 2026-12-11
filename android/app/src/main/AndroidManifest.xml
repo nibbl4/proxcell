@@ -1,50 +1,51 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
-    <!-- Proxy'nin dış bağlantıları (ARCHITECTURE.md §8). Aşama 2'ye kadar sadece
-         debug/profile manifestinde vardı; release build soket açamazdı. -->
+    <!-- The proxy's outbound connections (ARCHITECTURE.md §8). It used to exist only in the
+         debug/profile manifest; a release build could not open sockets. -->
     <uses-permission android:name="android.permission.INTERNET"/>
 
-    <!-- Wi-Fi Direct grup yönetimi (ARCHITECTURE.md §8) -->
+    <!-- Wi-Fi Direct group management (ARCHITECTURE.md §8) -->
     <uses-permission android:name="android.permission.ACCESS_WIFI_STATE"/>
     <uses-permission android:name="android.permission.CHANGE_WIFI_STATE"/>
 
-    <!-- Hücresel ağ referansı — Aşama 2'de CellularBinder kullanacak -->
+    <!-- Cellular network reference — used by CellularBinder -->
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE"/>
     <uses-permission android:name="android.permission.CHANGE_NETWORK_STATE"/>
 
-    <!-- §4.5: tek izin yolu. neverForLocation = konum izni istemiyoruz. -->
+    <!-- §4.5: the single-permission path. neverForLocation = we do not ask for location. -->
     <uses-permission android:name="android.permission.NEARBY_WIFI_DEVICES"
         android:usesPermissionFlags="neverForLocation" />
 
-    <!-- Aşama 4 / Adım 0: motor Activity'den koptu, ömrünün sahibi ön plan servisi.
-         FOREGROUND_SERVICE_CONNECTED_DEVICE tipin kendi izni; tipin Android 14+ ön koşulu
-         (CHANGE_NETWORK_STATE / CHANGE_WIFI_STATE) yukarıda zaten karşılanıyor. -->
+    <!-- Stage 4 / Step 0: the engine was detached from the Activity; the foreground service owns its lifetime.
+         FOREGROUND_SERVICE_CONNECTED_DEVICE is the type's own permission; the type's Android 14+
+         prerequisites (CHANGE_NETWORK_STATE / CHANGE_WIFI_STATE) are already met above. -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE"/>
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_CONNECTED_DEVICE"/>
 
-    <!-- Kalıcı bildirim: uygulama kapalıyken tek teşhis yüzeyi (§7). Reddedilirse servis
-         çalışmaya devam eder, yalnız görünmez olur — izin ekranı bu yüzden yalnız
-         NEARBY_WIFI_DEVICES'ta bloklamaya devam ediyor. -->
+    <!-- Persistent notification: the only diagnostic surface while the app is closed (§7). If denied,
+         the service keeps running and only becomes invisible — that is why the permission
+         flow still blocks only on NEARBY_WIFI_DEVICES. -->
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>
 
-    <!-- Aşama 4 / Adım 1: pil optimizasyonu muafiyeti diyaloğu
-         (ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS) bu izin olmadan açılmıyor.
+    <!-- Stage 4 / Step 1: the battery-optimization exemption dialog
+         (ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS) does not open without this permission.
 
-         ARCHITECTURE.md §8'in tablosunda yoktu, oraya eklendi: §7 savunma katmanı 2 muafiyeti
-         "opsiyonel ayar değil, kurulum adımı" diye yazıyor ve izinsiz yol kullanıcıyı
-         sistem listesinde uygulamayı aratmaya bırakıyor. Play politikası bu izne hassas;
-         uygulama sideload dağıtıldığı için bağlayıcı değil (PROGRESS, sapma tablosu). -->
+         It was not in the ARCHITECTURE.md §8 table and was added there: §7 defense layer 2
+         describes the exemption as "not an optional setting, a setup step", and the
+         permission-less path leaves the user hunting for the app in a system list. Google Play
+         policy is sensitive about this permission; it is not binding here since the
+         app is distributed by sideloading. -->
     <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS"/>
 
-    <!-- Aşama 4 / Adım 2: ölüm tespiti (§7 savunma katmanı 3). Süreç öldürüldüğünde
-         ön plan bildirimi de gidiyor, yani uygulamanın tek teşhis yüzeyi kayboluyor;
-         bu izin "telefon yeniden başladı" yayınını alıp durumu söyleyebilmek için.
+    <!-- Stage 4 / Step 2: death detection (§7 defense layer 3). When the process is killed the
+         foreground notification goes too, so the app's only diagnostic surface disappears;
+         this permission is so the app can receive the "phone rebooted" broadcast and report the state.
 
-         Çalışma zamanı izni DEĞİL ve konumla ilgisi yok — §4.5'in tek izin yolu
-         bozulmuyor. Receiver manifestte enabled="false": yalnız tünel ayakta olması
-         gerektiği sürece açılıyor (DeathWatch.setReceiverEnabled). -->
+         It is NOT a runtime permission and has nothing to do with location — the
+         single-permission path of §4.5 stays intact. The receiver is enabled="false" in the manifest: it is
+         enabled only while the tunnel is supposed to be up (DeathWatch.setReceiverEnabled). -->
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED"/>
 
-    <!-- Wi-Fi Direct olmayan cihazda uygulamanın anlamı yok -->
+    <!-- The app is meaningless on a device without Wi-Fi Direct -->
     <uses-feature android:name="android.hardware.wifi.direct" android:required="true"/>
 
     <application
@@ -73,29 +74,29 @@
                 <category android:name="android.intent.category.LAUNCHER"/>
             </intent-filter>
         </activity>
-        <!-- Motorun ömrünün sahibi (ARCHITECTURE.md §7).
+        <!-- Owns the engine's lifetime (ARCHITECTURE.md §7).
 
-             connectedDevice: Android 15+'ın ön plan servisi zaman aşımlarının dışındaki
-             tip — §7'nin savunma katmanı 1.
+             connectedDevice: the foreground-service type that is outside Android 15+'s
+             foreground-service timeouts — §7's defense layer 1.
 
-             stopWithTask="false" varsayılanla aynı, ama niyet manifestte yazılı olsun:
-             kullanıcı uygulamayı son kullanılanlardan kaydırdığında tünel kopmayacak. -->
+             stopWithTask="false" is the same as the default, but let the intent be written in the manifest:
+             the tunnel must not drop when the user swipes the app away from recents. -->
         <service
             android:name=".service.ProxyForegroundService"
             android:exported="false"
             android:foregroundServiceType="connectedDevice"
             android:stopWithTask="false"/>
 
-        <!-- Ölüm tespitinin tetikleyicisi (Aşama 4 / Adım 2).
+        <!-- The trigger for death detection (Stage 4 / Step 2).
 
-             enabled="false" bilinçli: bileşen yalnız "tünel ayakta olmalı" dönemi
-             boyunca açılıyor (DeathWatch.setReceiverEnabled) ve bildirimi attıktan sonra
-             kendini kapatıyor. Sürekli açık bırakmak, uygulama kapalıyken her şarj
-             takmada ve her yeniden başlatmada süreci ayağa kaldırmak olurdu — §7'nin
-             pil disiplinine aykırı.
+             enabled="false" is deliberate: the component is enabled only during the "tunnel is
+             supposed to be up" period (DeathWatch.setReceiverEnabled) and disables itself
+             after posting the notification. Leaving it always on would bring the process up
+             on every charger plug-in and every reboot while the app is closed — against §7's
+             battery discipline.
 
-             Bileşen durumu süreç ölümünden ve reboot'tan sağ çıkıyor, yani tam ihtiyaç
-             duyulan anda açık kalıyor. Yalnız sistem yayınları dinleniyor: exported="false". -->
+             Component state survives process death and reboot, so it stays enabled at exactly
+             the moment it is needed. Only system broadcasts are listened to: exported="false". -->
         <receiver
             android:name=".service.DeathWatchReceiver"
             android:enabled="false"
@@ -118,9 +119,9 @@
 
          In particular, this is used by the Flutter engine in io.flutter.plugin.text.ProcessTextPlugin. -->
     <queries>
-        <!-- Aşama 4 / Adım 1: Samsung'un bakım ekranı (Device Care) `resolveActivity` ile
-             yoklanıyor. Android 11+ paket görünürlüğü olmadan bileşen cihazda dururken
-             `null` dönüyor ve kurulum ekranı "bu cihazda yok" diye yanlış bilgi veriyordu. -->
+        <!-- Stage 4 / Step 1: Samsung's Device Care screen is probed with `resolveActivity`.
+             Without Android 11+ package visibility the call returned `null` even though the
+             component was on the device, and the setup screen wrongly said "not on this device". -->
         <package android:name="com.samsung.android.lool"/>
         <intent>
             <action android:name="android.intent.action.PROCESS_TEXT"/>

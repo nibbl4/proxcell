@@ -4,21 +4,22 @@ import android.content.Context
 import android.util.Log
 
 /**
- * Taşınan baytların **kalıcı** toplamı.
+ * The **persistent** total of carried bytes.
  *
- * `TrafficCounters` proxy nesnesine bağlı: `ensureProxy()` grup adresi değişince yeni
- * sunucu kuruyor ve sayaçlar sıfırlanıyor, uygulama öldürülünce de her şey gidiyor. Oysa
- * sorulan soru "bugüne kadar ne kadar veri yaktım" — yani değerin proxy'den, gruptan ve
- * süreçten uzun yaşaması gerekiyor.
+ * `TrafficCounters` is tied to the proxy object: `ensureProxy()` builds a new server when the
+ * group address changes and the counters reset, and when the app is killed everything goes
+ * too. Yet the question asked is "how much data have I burned so far" - so the value has to
+ * outlive the proxy, the group and the process.
  *
- * **Çalışma şekli.** Proxy sayaçları monoton artan; bu sınıf en son gördüğü değeri
- * ([baseUp]/[baseDown]) saklıyor ve yalnız **farkı** topluyor. Proxy değiştiğinde
- * [onProxyReplaced] taban sıfırlanıyor, yoksa fark negatife düşer ve toplam geri gider.
+ * **How it works.** The proxy counters are monotonically increasing; this class stores the
+ * last value it saw ([baseUp]/[baseDown]) and accumulates only the **difference**. When the
+ * proxy changes, [onProxyReplaced] resets the baseline, otherwise the difference would go
+ * negative and the total would run backwards.
  *
- * **Diske yazma seyrek** ([COMMIT_INTERVAL_MS]): §7 bu uygulamanın öldürülebileceğini
- * varsayıyor, yani yalnız kapanışta yazmak kabul edilemez (ölümde oturum verisi kaybolur);
- * ama 2 saniyede bir `getState` çağrısında disk yazmak da gereksiz I/O. Ara değerler
- * RAM'de, dakikada bir commit ediliyor, durdurmada zorla.
+ * **Disk writes are rare** ([COMMIT_INTERVAL_MS]): section 7 assumes this app can be killed,
+ * so writing only at shutdown is unacceptable (session data is lost on death); but writing
+ * to disk on a `getState` call every 2 seconds is needless I/O too. Intermediate values
+ * live in RAM, are committed once a minute, and forcibly on stop.
  */
 class UsageStore(context: Context) {
 
@@ -33,7 +34,7 @@ class UsageStore(context: Context) {
     var totalDown: Long = prefs.getLong(KEY_DOWN, 0L)
         private set
 
-    /** Bu `start()`'tan beri taşınan — ekranda "bu oturum" satırı. */
+    /** Bytes carried since this `start()` - the "this session" row on screen. */
     @Volatile
     var sessionUp: Long = 0L
         private set
@@ -47,24 +48,24 @@ class UsageStore(context: Context) {
     private var lastCommit = 0L
     private var dirty = false
 
-    /** Başlat'a basıldı: oturum sayacı sıfırdan başlıyor, kalıcı toplam korunuyor. */
+    /** Start was pressed: the session counter starts from zero, the persistent total is kept. */
     fun startSession() {
         sessionUp = 0L
         sessionDown = 0L
         onProxyReplaced()
     }
 
-    /** Yeni bir proxy nesnesi kuruldu: sayaçları sıfırdan sayıyor. */
+    /** A new proxy object was built: it counts the counters from zero. */
     fun onProxyReplaced() {
         baseUp = 0L
         baseDown = 0L
     }
 
     /**
-     * Proxy sayaçlarının o anki değeri. Farkı toplamlara ekler.
+     * The current value of the proxy counters. Adds the difference to the totals.
      *
-     * `getState` yolundan (2 sn) ve proxy kapanmadan önce çağrılıyor; ikisi de aynı
-     * thread'de değil, o yüzden `synchronized` — fark hesabı okuma+yazma.
+     * Called from the `getState` path (2 s) and before the proxy shuts down; the two are not
+     * on the same thread, hence `synchronized` - the difference computation is read+write.
      */
     @Synchronized
     fun observe(proxyUp: Long, proxyDown: Long) {
@@ -86,7 +87,7 @@ class UsageStore(context: Context) {
         if (now - lastCommit >= COMMIT_INTERVAL_MS) commit(now)
     }
 
-    /** Durdurmada ve `dispose`'da: biriken fark diske yazılır. */
+    /** On stop and in `dispose`: the accumulated difference is written to disk. */
     @Synchronized
     fun flush() {
         if (dirty) commit(System.currentTimeMillis())
@@ -102,7 +103,7 @@ class UsageStore(context: Context) {
         dirty = false
         lastCommit = System.currentTimeMillis()
         prefs.edit().putLong(KEY_UP, 0L).putLong(KEY_DOWN, 0L).apply()
-        Log.i(TAG, "veri sayacı sıfırlandı")
+        Log.i(TAG, "data counter reset")
     }
 
     private fun commit(now: Long) {

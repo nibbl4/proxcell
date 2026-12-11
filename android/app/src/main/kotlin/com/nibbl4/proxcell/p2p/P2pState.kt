@@ -3,40 +3,40 @@ package com.nibbl4.proxcell.p2p
 import com.nibbl4.proxcell.bridge.Channels
 
 /**
- * Tünelin niçin kapandığı — [P2pState.Idle]'ın taşıdığı açıklama.
+ * Why the tunnel closed - the explanation carried by [P2pState.Idle].
  *
- * **Niçin `Failed` değil (Aşama 4 / Adım 3'ün en kritik kararı).** Boşta kapanma ve pil
- * eşiği bir **hata değil**, başarılı bir politika uygulaması: §7 boşta otomatik kapanmayı
- * "diğer bütün optimizasyonların toplamından fazla kazandıran" kalem diye yazıyor. Ekran
- * `Failed`'i kırmızı "Hata" olarak çiziyor ve [Channels.ErrorCode]'un sözleşmesi "her kod
- * ekranda bir çözüm düğmesi üstlenir" — çözümü olmayan bir kodu o listeye sokmak kuralı
- * çürütürdü.
+ * **Why not `Failed` (the most critical decision of Stage 4 / Step 3).** Idle shutdown and the
+ * battery threshold are **not an error**, they are the successful application of a policy:
+ * section 7 writes idle auto shutdown as the item that "earns more than all other optimizations
+ * combined". The screen draws `Failed` as a red "Error" and [Channels.ErrorCode]'s contract is
+ * "every code takes on a fix button on screen" - putting a code with no fix into that list
+ * would refute the rule.
  *
- * `Idle` ise yalan söylemiyor: kapanmadan sonra gerçekten grup yok. Eklenen tek şey
- * "niçin yok". Ekrandaki etiket "Kapalı" kalıyor, değişen yalnız altındaki cümle —
- * Dart tarafındaki tükenmiş `status` switch'lerine hiç dokunulmuyor.
+ * `Idle` does not lie: after the shutdown there really is no group. The only thing added is
+ * "why not". The label on screen stays "Off", only the sentence under it changes -
+ * the exhaustive `status` switches on the Dart side are not touched at all.
  *
- * @param reason kullanıcıya gösterilecek insan cümlesi.
- * @param code [Channels.CloseCode] değerlerinden biri; makine okunur kimlik.
+ * @param reason the human sentence to show the user.
+ * @param code one of the [Channels.CloseCode] values; the machine-readable identity.
  */
 data class ShutdownNotice(val reason: String, val code: String)
 
 /**
- * Motorun durumu. Köprüye [toMap] ile serileşir; anahtarlar [Channels.StateKey].
+ * The engine's state. Serialized to the bridge with [toMap]; the keys are [Channels.StateKey].
  */
 sealed interface P2pState {
 
     fun toMap(): Map<String, Any?>
 
     /**
-     * Grup yok. Başlangıç hali ve `stop()` sonrası.
+     * No group. The initial state and the state after `stop()`.
      *
-     * [notice] yalnız otomatik kapanmalarda dolu (boşta, pil). Kullanıcının bastığı
-     * Durdur'da null: niçin kapandığını kendisi biliyor, cümle fazlalık olurdu.
+     * [notice] is set only for automatic shutdowns (idle, battery). When the user presses
+     * Stop it is null: they know why it closed, a sentence would be redundant.
      *
-     * **Anahtarlar her yayında yazılıyor, `notice` null olsa bile.** Harita yama değil
-     * tam durum: `CLOSE_REASON` atlanırsa bir önceki kapanmanın cümlesi Dart tarafında
-     * ayakta kalır ve kullanıcı Başlat'a bastıktan sonra bile "boşta kapandı" okur.
+     * **The keys are written on every publish, even if `notice` is null.** The map is a full
+     * state, not a patch: if `CLOSE_REASON` is skipped the previous shutdown's sentence stays
+     * alive on the Dart side and the user reads "closed while idle" even after pressing Start.
      */
     data class Idle(val notice: ShutdownNotice? = null) : P2pState {
         override fun toMap(): Map<String, Any?> = mapOf(
@@ -47,7 +47,7 @@ sealed interface P2pState {
         )
     }
 
-    /** `createGroup` çağrıldı, sonuç bekleniyor. Saniyeler sürebilir. */
+    /** `createGroup` was called, awaiting the result. Can take seconds. */
     data object Starting : P2pState {
         override fun toMap(): Map<String, Any?> = mapOf(
             Channels.StateKey.STATUS to Channels.Status.STARTING,
@@ -56,11 +56,11 @@ sealed interface P2pState {
     }
 
     /**
-     * Grup ayakta.
+     * The group is up.
      *
-     * [ownerAddress] null olabilir: grup kurulduktan sonra bağlantı bilgisi
-     * birkaç yüz ms gecikebiliyor. Aşama 2'de proxy'nin bind edeceği adres bu —
-     * null'ken bind edilmemeli.
+     * [ownerAddress] can be null: after the group is created the connection info can lag a
+     * few hundred ms. This is the address the proxy will bind to in Stage 2 -
+     * it must not be bound while null.
      */
     data class Active(
         val ssid: String,
@@ -80,10 +80,10 @@ sealed interface P2pState {
     }
 
     /**
-     * @param reason kullanıcıya gösterilecek **insan cümlesi**. Ham sebep (`BUSY` gibi)
-     *   cümlenin içinde parantezle duruyor: teşhisi atmadan okunur olmak gerekiyor.
-     * @param code ekranın çözüm düğmesi seçmesi için [Channels.ErrorCode]. Metni
-     *   ayrıştırmak kırılgan olurdu.
+     * @param reason the **human sentence** to show the user. The raw reason (like `BUSY`) stays
+     *   in parentheses inside the sentence: it has to be readable without throwing away the diagnosis.
+     * @param code [Channels.ErrorCode], so the screen can pick a fix button. Parsing the
+     *   text would be brittle.
      */
     data class Failed(
         val reason: String,

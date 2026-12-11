@@ -4,18 +4,18 @@ import '../../core/bridge/native_bridge.dart';
 import '../../core/models/group_settings.dart';
 import '../../core/models/power_settings.dart';
 
-/// Boşta kapanma ve pil eşikleri — ikinci alt sayfa.
+/// Idle shutdown and battery thresholds — the second bottom sheet.
 ///
-/// **Niçin ayrı sayfa, `GroupSettingsSheet`'e bölüm değil.** O sayfa tek Kaydet düğmeli
-/// bir form ve kaydetmek **grubu yeniden kuruyor**: bağlı dizüstü düşüyor, sayfa bunu
-/// önceden yazıyor. Yarısı dizüstünü düşüren, yarısı düşürmeyen tek bir Kaydet düğmesi
-/// kullanıcıya açıklanamaz.
+/// **Why a separate sheet, not a section of `GroupSettingsSheet`.** That sheet is a form
+/// with a single Save button, and saving **re-forms the group**: the connected laptop
+/// drops, and the sheet says so up front. A single Save button where half the fields drop
+/// the laptop and half don't cannot be explained to the user.
 ///
-/// **Metin alanı yok** — bu yüzden ekranda doğrulama hatası yolu da neredeyse hiç
-/// oluşmuyor (SSID önekinin kilitli olmasıyla aynı felsefe): süre kümeden seçiliyor,
-/// eşikler kaydırıcıyla ve sınırları native taraftan geliyor. Yine de native doğrulama
-/// mesajı gösteriliyor — `stop < warn` kuralı iki kaydırıcının birlikte ihlal edebildiği
-/// tek şey.
+/// **No text fields** — so the on-screen validation error path almost never arises (same
+/// philosophy as the locked SSID prefix): the duration is picked from a set, the thresholds
+/// come from sliders and their bounds come from the native side. The native validation
+/// message is still shown — the `stop < warn` rule is the one thing the two sliders can
+/// violate together.
 Future<bool> showPowerSettingsSheet(
   BuildContext context,
   NativeBridge bridge,
@@ -71,7 +71,7 @@ class _PowerSettingsSheetState extends State<_PowerSettingsSheet> {
       });
     } catch (e) {
       setState(() {
-        _error = 'Kaydedilemedi: $e';
+        _error = 'Could not save: $e';
         _saving = false;
       });
     }
@@ -88,19 +88,19 @@ class _PowerSettingsSheetState extends State<_PowerSettingsSheet> {
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            Text('Pil ve boşta kapanma', style: theme.textTheme.titleLarge),
+            Text('Battery and idle shutdown', style: theme.textTheme.titleLarge),
             const SizedBox(height: 24),
 
-            Text('Boşta kapanma', style: theme.textTheme.titleSmall),
+            Text('Idle shutdown', style: theme.textTheme.titleSmall),
             const SizedBox(height: 8),
-            // Kümeden seçim: serbest sayı "3 dakika" gibi kullanılamaz bir değere
-            // kapı açardı ve native taraf onu reddediyor.
+            // Pick from a set: a free-form number would open the door to an unusable value
+            // such as "3 minutes", and the native side rejects it.
             SegmentedButton<int>(
               segments: [
                 for (final choice in settings.idleChoices)
                   ButtonSegment<int>(
                     value: choice,
-                    label: Text(choice == 0 ? 'Kapalı' : '$choice dk'),
+                    label: Text(choice == 0 ? 'Off' : '$choice min'),
                   ),
               ],
               selected: {_idle},
@@ -115,18 +115,18 @@ class _PowerSettingsSheetState extends State<_PowerSettingsSheet> {
             const SizedBox(height: 8),
             Text(
               _idle == 0
-                  ? 'Erişim noktası trafik olmasa da açık kalır. Pilin en büyük '
-                        'kalemi budur.'
-                  : 'Trafik olmadığında erişim noktası kapanır. Kapanmadan 2 dakika '
-                        'önce bildirim gelir. Sessiz kalan SSH oturumları da düşer.',
+                  ? 'The access point stays up even without traffic. This is the '
+                        'biggest battery cost.'
+                  : 'With no traffic the access point shuts down. A notification arrives 2 minutes '
+                        'before it does. Idle SSH sessions are dropped too.',
               style: theme.textTheme.bodySmall,
             ),
 
             const SizedBox(height: 28),
-            Text('Pil eşikleri', style: theme.textTheme.titleSmall),
+            Text('Battery thresholds', style: theme.textTheme.titleSmall),
             const SizedBox(height: 4),
             _PercentSlider(
-              label: 'Uyarı',
+              label: 'Warning',
               value: _warn,
               min: settings.warnMin,
               max: settings.warnMax,
@@ -137,7 +137,7 @@ class _PowerSettingsSheetState extends State<_PowerSettingsSheet> {
               }),
             ),
             _PercentSlider(
-              label: 'Kapanma',
+              label: 'Shutdown',
               value: _stop,
               min: settings.stopMin,
               max: settings.stopMax,
@@ -149,8 +149,8 @@ class _PowerSettingsSheetState extends State<_PowerSettingsSheet> {
             ),
             const SizedBox(height: 8),
             Text(
-              'Şarjdayken ve pil gerçekten düşmüyorken bu kurallar uygulanmaz — '
-              'telefon dizüstünü beslerken pil düşmeye devam ederse uygulanır.',
+              'These rules do not apply while charging and the battery is not really dropping — '
+              'they apply if the battery keeps dropping while the phone feeds the laptop.',
               style: theme.textTheme.bodySmall,
             ),
 
@@ -167,14 +167,14 @@ class _PowerSettingsSheetState extends State<_PowerSettingsSheet> {
                     onPressed: _saving
                         ? null
                         : () => Navigator.of(context).pop(false),
-                    child: const Text('Vazgeç'),
+                    child: const Text('Cancel'),
                   ),
                 ),
                 const SizedBox(width: 12),
                 Expanded(
                   child: FilledButton(
                     onPressed: _saving ? null : _save,
-                    child: Text(_saving ? 'Kaydediliyor…' : 'Kaydet'),
+                    child: Text(_saving ? 'Saving…' : 'Save'),
                   ),
                 ),
               ],
@@ -186,10 +186,10 @@ class _PowerSettingsSheetState extends State<_PowerSettingsSheet> {
   }
 }
 
-/// Yüzde kaydırıcısı; **en soldaki durak "Kapalı"**.
+/// Percentage slider; **the leftmost stop is "Off"**.
 ///
-/// Sıfır ayrı bir anahtarla değil kaydırıcının içinde: iki eşik için iki ek anahtar
-/// sayfayı dört kontrole çıkarırdı ve "kapalı" zaten eşiğin doğal uç hali.
+/// Zero lives inside the slider rather than behind a separate switch: two extra switches for
+/// two thresholds would raise the sheet to four controls, and "off" is the natural end state of a threshold anyway.
 class _PercentSlider extends StatelessWidget {
   const _PercentSlider({
     required this.label,
@@ -210,20 +210,20 @@ class _PercentSlider extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    // **Adım 1 puan, 5 değil.** Beşli adım `min`in beşin katı olmadığı halde bozuluyordu:
-    // kapanma eşiği 3-30 aralığında `divisions` 6.4'e düşüp 6'ya yuvarlanıyor ve
-    // duraklar 3.33 / 8.67 gibi değerlere oturuyordu. Bir puanlık ızgara hem her aralıkta
-    // temiz hem yüzde seçmek için fazlasıyla keskin.
+    // **Step of 1 point, not 5.** A step of five broke when `min` was not a multiple of
+    // five: on the 3-30 shutdown range `divisions` dropped to 6.4 and was rounded to 6,
+    // and the stops landed on values like 3.33 / 8.67. A one-point grid is clean in every
+    // range and still fine enough for picking a percentage.
     final sliderMin = (min - 1).toDouble();
     final off = value < min;
-    final text = off ? 'Kapalı' : '%${value.round()}';
+    final text = off ? 'Off' : '${value.round()}%';
     return Row(
       children: [
         SizedBox(width: 76, child: Text(label, style: theme.textTheme.bodyMedium)),
         Expanded(
           child: Slider(
-            // Kapalı hali kaydırıcıda min'in bir puan solunda duruyor: iki eşik için iki
-            // ek anahtar sayfayı dört kontrole çıkarırdı.
+            // The off state sits one point left of min on the slider: two extra switches for two
+            // thresholds would raise the sheet to four controls.
             value: off
                 ? sliderMin
                 : value.clamp(min.toDouble(), max.toDouble()),

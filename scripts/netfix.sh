@@ -1,13 +1,13 @@
 #!/bin/bash
-# Proxcell — "Mac internetsiz kaldı" komutu. İdempotent, her an koşulabilir.
+# Proxcell — the "the Mac lost its internet" command. Idempotent, can be run at any time.
 #
-# Mac Proxcell grubuna katıldığında internetini kaybediyor. Test betikleri çıkışta kendi
-# geri dönüşünü yapıyor ama betik öldürülürse (ya da bu makinedeki oturum koptuğu için
-# yarıda kalırsa) Mac grupta kalıyor. Bu betik o durumun tek komutluk cevabı — ve
-# `mac_guard`'ın bekçi süreci de bunu çağırıyor.
+# When the Mac joins the Proxcell group it loses its internet. The test scripts restore
+# it on exit, but if a script is killed (or cut short because the session on this machine
+# dropped) the Mac stays in the group. This script is the one-command answer to that — and
+# `mac_guard`'s watchdog process calls it too.
 #
-# Kullanım: scripts/netfix.sh
+# Usage: scripts/netfix.sh
 set -u
 . "$(dirname "$0")/lib/macnet.sh"
-echo "netfix: $(date +%H:%M:%S) — ev ağına dönülüyor ($HOME_SSID)"
+echo "netfix: $(date +%H:%M:%S) — returning to the home network ($HOME_SSID)"
 mac_restore

@@ -6,27 +6,28 @@ import android.content.IntentFilter
 import android.os.BatteryManager
 
 /**
- * Pil eşikleri — §7'nin "%20'de uyarı, %10'da otomatik kapanma" maddesi.
+ * Battery thresholds - section 7's "warning at 20%, automatic shutdown at 10%" item.
  *
- * **Okuma `getIntProperty`, receiver değil.** `ACTION_BATTERY_CHANGED` yayını yüzde
- * değişmeden de düşüyor (voltaj, sıcaklık) — dakikada birkaç kez, her biri servisin
- * looper'ında bir callback. §7'nin "uyanan thread/çağrı sayısını artırmama" disiplinine
- * aykırı ve kazancı yok: bu yük altında pil yüzde başına ~4-5 dakika harcıyor, yani
- * servisin mevcut 60 saniyelik tick'i eşik kararı için fazlasıyla keskin. Yeni bir
- * uyanma kaynağı eklenmiyor.
+ * **Reading is `getIntProperty`, not a receiver.** The `ACTION_BATTERY_CHANGED` broadcast also
+ * fires without a percent change (voltage, temperature) - several times a minute, each one a
+ * callback on the service's looper. That violates section 7's discipline of "not increasing
+ * the number of waking threads/calls" and gains nothing: under this load the battery spends
+ * ~4-5 minutes per percent, so the service's existing 60-second tick is more than sharp enough
+ * for a threshold decision. No new wake source is added.
  *
- * **"Şarjda askıya al" değil, "pil düşmüyorsa askıya al".** İki yanlıştan kaçınıyor:
+ * **Not "suspend while charging" but "suspend if the battery is not dropping".** It avoids two mistakes:
  *
- * 1. Şarjdayken %10'da kapatmak **hatalı**: %8'deki telefon yarım saat sonra %30'da
- *    olacak. Üstelik §7'nin kendi sonucu *"şarjda kullanılacak bir uygulama"* —
- *    birincil kullanım senaryosunda ateş eden bir kural hatadır.
- * 2. Ama "takılı = güvende" de yanlış ve bu projede somut: telefon dizüstüne USB ile
- *    takılıyken 5G + AP modu yükü şarj akımını aşabiliyor, yani `isCharging == true`
- *    iken pil **düşüyor**. Saf "şarjdaysa askıya al" o halde kuralı tamamen kaldırır ve
- *    telefon sıfıra iner.
+ * 1. Shutting down at 10% while charging is **wrong**: a phone at 8% will be at 30% half an
+ *    hour later. Besides, section 7's own conclusion is *"an app to be used while charging"* -
+ *    a rule that fires in the primary use case is a bug.
+ * 2. But "plugged in = safe" is also wrong and in this project concretely so: with the phone
+ *    plugged into the laptop over USB the 5G + AP mode load can exceed the charge current, so
+ *    the battery **drops** while `isCharging == true`. A pure "suspend if charging" removes the
+ *    rule entirely in that state and the phone goes down to zero.
  *
- * Çözüm elimizdeki dakikalık örnek: son [WINDOW] örnek tutuluyor, `şarjda **ve** pencere
- * boyunca düşmemiş` ise kurallar askıda. Düşüyorsa normal işliyor ve mesaj bunu söylüyor.
+ * The solution is the minute samples we already have: the last [WINDOW] samples are kept, and if
+ * "charging **and** has not dropped across the window" the rules are suspended. If it is
+ * dropping they work normally and the message says so.
  */
 class BatteryPolicy(context: Context) {
 
@@ -35,23 +36,23 @@ class BatteryPolicy(context: Context) {
     private val manager =
         appContext.getSystemService(Context.BATTERY_SERVICE) as? BatteryManager
 
-    /** Son okunan yüzde; **-1 = okunamadı**. */
+    /** The last read percent; **-1 = could not be read**. */
     var level: Int = UNKNOWN
         private set
 
     var charging: Boolean = false
         private set
 
-    /** Kurallar askıda mı (şarjda ve pil düşmüyor) — `[health]` satırı bunu yazıyor. */
+    /** Whether the rules are suspended (charging and the battery is not dropping) - the `[health]` line writes this. */
     var suspended: Boolean = false
         private set
 
     /**
-     * Son [WINDOW] örnek. Trend kontrolünün tamamı bu: başı ile sonu karşılaştırılıyor.
+     * The last [WINDOW] samples. The whole trend check is this: the start is compared with the end.
      */
     private val samples = ArrayDeque<Int>()
 
-    /** Uyarı verildi mi — histerezis için (bkz. [HYSTERESIS]). */
+    /** Whether the warning was given - for hysteresis (see [HYSTERESIS]). */
     private var warned = false
 
     fun reset() {
@@ -61,18 +62,18 @@ class BatteryPolicy(context: Context) {
     }
 
     /**
-     * Pili okur ve kararı verir.
+     * Reads the battery and makes the decision.
      *
-     * @param warnPercent uyarı eşiği; **0 ise kapalı**.
-     * @param stopPercent kapanma eşiği; **0 ise kapalı**.
+     * @param warnPercent the warning threshold; **0 means off**.
+     * @param stopPercent the shutdown threshold; **0 means off**.
      */
     fun sample(warnPercent: Int, stopPercent: Int): BatteryDecision {
         val read = readLevel()
         val plugged = readCharging()
         charging = plugged
         if (read == UNKNOWN) {
-            // Seviye okunamıyorsa karar verilmiyor: tahminle tünel kapatmak,
-            // çözmeye çalıştığımız sessiz başarısızlığın daha kötü hali olurdu.
+            // If the level cannot be read no decision is made: closing the tunnel on a guess
+            // would be an even worse form of the silent failure we are trying to solve.
             level = UNKNOWN
             suspended = false
             return BatteryDecision.None
@@ -82,12 +83,12 @@ class BatteryPolicy(context: Context) {
         samples.addLast(read)
         while (samples.size > WINDOW) samples.removeFirst()
 
-        // **Pencere dolmadan şarja şüphe duyulmuyor.** İlk taslak bunun tersini yapıyordu
-        // (`samples.size < WINDOW` → "düşüyor" sayılıyordu) ve o, kaçınılmak istenen
-        // hatanın zamanla sınırlı hali oluyordu: telefon %9'da şarja takılıyken ilk on
-        // dakika boyunca kural ateşler, yani kullanıcının fişe taktığı cihazda tünel
-        // kapanırdı. Kullanıcı fişe takmakla niyetini açıkça söylüyor; kuralı ancak
-        // **düşüşün kanıtı** varken uygulamak doğru olan.
+        // **The charger is not doubted until the window fills.** The first draft did the
+        // opposite (`samples.size < WINDOW` -> counted as "dropping") and that turned out to be a
+        // time-limited form of the very mistake we wanted to avoid: with the phone plugged in at
+        // 9% the rule would fire for the first ten minutes, i.e. the tunnel would close on a
+        // device the user just plugged in. By plugging in the user states their intent clearly;
+        // the right thing is to apply the rule only when there is **evidence of a drop**.
         val draining = samples.size >= WINDOW && read < samples.first()
         suspended = plugged && !draining
         if (suspended) {
@@ -106,8 +107,8 @@ class BatteryPolicy(context: Context) {
             return BatteryDecision.Warn(read, plugged)
         }
 
-        // Histerezis: uyarı ancak eşiğin belirgin üstüne çıkınca sıfırlanıyor. Tam
-        // eşikte sıfırlamak %20 ↔ %21 salınımında bildirimi döverdi.
+        // Hysteresis: the warning resets only once the level rises clearly above the threshold.
+        // Resetting exactly at the threshold would hammer the notification on a 20% <-> 21% oscillation.
         if (warned && warnPercent > 0 && read >= warnPercent + HYSTERESIS) {
             warned = false
             return BatteryDecision.Cleared
@@ -116,22 +117,22 @@ class BatteryPolicy(context: Context) {
     }
 
     /**
-     * Bildirime eklenecek satır — **yalnız eşik altındayken**.
+     * The line to add to the notification - **only when below the threshold**.
      *
-     * Normalde null dönüyor ve bildirim dar kalıyor; HTTP portu satırının mantığıyla
-     * aynı (`NotificationFactory.readyLine`). Metni politika üretiyor çünkü eşiği ve
-     * askıya alma kuralını bilen taraf burası.
+     * Normally returns null and the notification stays narrow; the same logic as the HTTP port
+     * line (`NotificationFactory.readyLine`). The policy produces the text because this is the
+     * side that knows the threshold and the suspend rule.
      */
     fun note(warnPercent: Int): String? {
         if (level == UNKNOWN || warnPercent <= 0 || level > warnPercent) return null
         return when {
-            suspended -> "Pil %$level — şarjda, kural askıda"
-            charging -> "Pil %$level — şarjda ama düşüyor"
-            else -> "Pil %$level"
+            suspended -> "Battery %$level - charging, rule suspended"
+            charging -> "Battery %$level - charging but dropping"
+            else -> "Battery %$level"
         }
     }
 
-    /** `[health]` satırının `batt=` alanı. */
+    /** The `batt=` field of the `[health]` line. */
     fun describe(): String {
         if (level == UNKNOWN) return "?"
         val suffix = when {
@@ -145,8 +146,8 @@ class BatteryPolicy(context: Context) {
     private fun readLevel(): Int {
         val fromManager = manager?.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY)
         if (fromManager != null && fromManager in 0..100) return fromManager
-        // Yedek: yapışkan intent'i **receiver kaydetmeden** okumak — tek senkron çağrı,
-        // callback yok, yani §7'nin uyanma disiplini bozulmuyor.
+        // Fallback: reading the sticky intent **without registering a receiver** - a single
+        // synchronous call, no callback, so section 7's wake discipline is not broken.
         val sticky = runCatching {
             appContext.registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
         }.getOrNull() ?: return UNKNOWN
@@ -168,26 +169,25 @@ class BatteryPolicy(context: Context) {
         const val UNKNOWN = -1
 
         /**
-         * Trend penceresi — örnek sayısı, yani dakika (tick 60 sn).
+         * The trend window - the number of samples, i.e. minutes (tick is 60 s).
          *
-         * On dakika: 5G + AP yükü altında pil yüzde başına ~4-5 dakika harcıyor, yani
-         * pencere gerçek bir düşüşü yakalayacak kadar uzun ve kararı geciktirmeyecek
-         * kadar kısa. **Pencerenin doğru boy olduğu ölçülmedi** — Adım 4'ün turu bunu
-         * da gösterecek.
+         * Ten minutes: under the 5G + AP load the battery spends ~4-5 minutes per percent, so the
+         * window is long enough to catch a real drop and short enough not to delay the decision.
+         * **Whether the window is the right size has not been measured** - Step 4's round will show that too.
          */
         const val WINDOW = 10
 
-        /** Uyarının yeniden kurulması için eşiğin kaç puan üstüne çıkılması gerekiyor. */
+        /** How many points above the threshold the level must rise for the warning to re-arm. */
         const val HYSTERESIS = 3
     }
 }
 
-/** [BatteryPolicy.sample] sonucu. */
+/** The result of [BatteryPolicy.sample]. */
 sealed interface BatteryDecision {
 
     data object None : BatteryDecision
 
-    /** Eşiğin üstüne çıkıldı ya da kural askıya alındı: bekleyen uyarı kaldırılmalı. */
+    /** The level rose above the threshold or the rule was suspended: the pending warning must be removed. */
     data object Cleared : BatteryDecision
 
     data class Warn(val level: Int, val charging: Boolean) : BatteryDecision

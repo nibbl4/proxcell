@@ -4,13 +4,13 @@ import java.net.InetAddress
 import java.nio.ByteBuffer
 
 /**
- * İstemcinin bağlanmak istediği hedef.
+ * The destination the client wants to connect to.
  *
- * [host] ve [literal]'den tam olarak biri dolu: ad geldiyse [host] (çözümleme hücresel
- * ağa mühürlü resolver'ın işi — [CellularBinder.resolve]), IP literal geldiyse [literal]
- * (ham baytlardan ya da sayısal metinden kuruldu, DNS'e hiç gidilmedi).
+ * Exactly one of [host] and [literal] is set: if a name arrived it is [host] (resolution is the
+ * job of the resolver bound to the cellular network - [CellularBinder.resolve]), if an IP
+ * literal arrived it is [literal] (built from raw bytes or numeric text, DNS was never consulted).
  *
- * Aşama 3 / Adım 3'e kadar adı `Socks5Target`'tı; artık iki protokol birden üretiyor.
+ * Until Stage 3 / Step 3 it was named `Socks5Target`; now two protocols produce it.
  */
 data class ProxyTarget(
     val host: String?,
@@ -21,13 +21,13 @@ data class ProxyTarget(
 }
 
 /**
- * Sunucunun **iç hata dili** — RFC 1928'in REP kodları.
+ * The server's **internal error language** - RFC 1928's REP codes.
  *
- * `NioProxyServer` hatayı bu kodlarla konuşuyor (`rejectUpstream` istisnaları bunlara
- * eşliyor) ve tel biçimini hiç bilmiyor: her el sıkışma kodu kendi diline çeviriyor —
- * SOCKS5'te 10 baytlık cevap, HTTP'de durum satırı. Kodların SOCKS'tan gelmesi tarihsel,
- * ama vokabüler olarak yeterli: "ağ yok", "host'a ulaşılamadı", "reddedildi", "komut
- * desteklenmiyor" ikisinde de aynı şeyi anlatıyor.
+ * `NioProxyServer` talks about errors with these codes (`rejectUpstream` maps exceptions to them)
+ * and does not know the wire format at all: each handshake translates the code into its own
+ * language - a 10-byte reply in SOCKS5, a status line in HTTP. That the codes come from SOCKS is
+ * historical, but sufficient as a vocabulary: "no network", "host unreachable", "refused",
+ * "command not supported" mean the same thing in both.
  */
 object Rep {
     const val SUCCESS = 0x00
@@ -38,99 +38,99 @@ object Rep {
     const val COMMAND_NOT_SUPPORTED = 0x07
     const val ADDRESS_NOT_SUPPORTED = 0x08
 
-    /** Gerçek bir REP değil: "cevap yazma, sessizce kapat". */
+    /** Not a real REP: "write no reply, close silently". */
     const val SILENT = -1
 }
 
 /**
- * Bir istemci el sıkışmasının sözleşmesi — **bloklamadan, soket görmeden.**
+ * The contract of a client handshake - **non-blocking, without seeing a socket.**
  *
- * Tek girdisi bir [ByteBuffer], tek çıktısı bir [Step]. Soket açmaz, [CellularBinder]'ı
- * tanımaz, röle bilmez. Selector döngüsünde bloklamak yasak: tek thread bütün bağlantılara
- * hizmet veriyor, bir istemcinin yarım gönderdiği selam hepsini kitlerdi — eksik bayt
- * gelince [Step.NeedMore] dönülüp tampon olduğu gibi bırakılıyor.
+ * Its only input is a [ByteBuffer], its only output a [Step]. It opens no socket, does not know
+ * [CellularBinder], knows no relay. Blocking in the selector loop is forbidden: a single thread
+ * serves all connections, a greeting a client sent halfway would lock them all up - when bytes are
+ * missing [Step.NeedMore] is returned and the buffer is left as it is.
  *
- * İki uygulaması var ve `NioProxyServer` ikisini de aynı şekilde sürüyor:
- * [Socks5Handshake] (port 1080) ve [HttpProxyHandshake] (port 8080).
+ * There are two implementations and `NioProxyServer` drives both the same way:
+ * [Socks5Handshake] (port 1080) and [HttpProxyHandshake] (port 8080).
  *
- * Çağrı sözleşmesi: [feed]'e verilen tampon **drain modunda** (flip'lenmiş) olmalı.
- * Ayrıştırıcı tükettiği kadarını ilerletir; yetmeyen bir mesajda `position`'ı mesajın
- * başına geri alır, yani çağıran tamponu `compact()` ile doldurmaya devam edebilir.
+ * Call contract: the buffer given to [feed] must be in **drain mode** (flipped). The parser
+ * advances as much as it consumed; on an incomplete message it rewinds `position` to the start of
+ * the message, so the caller can keep filling the buffer with `compact()`.
  */
 interface ProxyHandshake {
 
-    /** [feed]'in tek turda verdiği sonuç. */
+    /** The result [feed] gives in one round. */
     sealed interface Step {
-        /** Mesaj yarım geldi; tampon dokunulmadı. Daha fazla bayt oku, tekrar çağır. */
+        /** The message arrived incomplete; the buffer was not touched. Read more bytes, call again. */
         data object NeedMore : Step
 
         /**
-         * İstemciye yazılacak ara cevap. Yazıldıktan sonra [feed] yine çağrılmalı:
-         * istemci birden fazla mesajı aynı TCP segmentinde gönderebiliyor (SOCKS5'te
-         * selam + istek; curl tam bunu yapıyor).
+         * An intermediate reply to write to the client. [feed] must be called again after writing:
+         * the client can send several messages in the same TCP segment (in SOCKS5 greeting +
+         * request; curl does exactly this).
          */
         class Write(val bytes: ByteArray) : Step
 
-        /** El sıkışma tamam; sırada upstream var. */
+        /** The handshake is complete; upstream is next. */
         class Ready(val target: ProxyTarget) : Step
 
         /**
-         * Reddedildi.
+         * Rejected.
          *
-         * @param rep istemciye yazılacak [Rep] kodu; [Rep.SILENT] ise cevap yazılmaz.
-         * @param preface REP'ten önce yazılacak ham bayt (SOCKS5'te yöntem reddi `05 FF`).
+         * @param rep the [Rep] code to write to the client; if [Rep.SILENT] no reply is written.
+         * @param preface raw bytes to write before the REP (in SOCKS5 the method rejection `05 FF`).
          */
         class Reject(val rep: Int, val message: String, val preface: ByteArray? = null) : Step
 
         /**
-         * İstek proxy'nin kendisine: hazır cevabı yaz ve kapat. Upstream açılmıyor.
-         * Yalnız HTTP portunda, [SetupPages]'in iki yolu için.
+         * The request is for the proxy itself: write the ready reply and close. No upstream is opened.
+         * Only on the HTTP port, for [SetupPages]'s two paths.
          */
         class Serve(val bytes: ByteArray, val message: String) : Step
     }
 
     /**
-     * El sıkışma tamponunun boyutu — protokole göre değişiyor.
+     * The size of the handshake buffer - varies by protocol.
      *
-     * SOCKS5'in en büyük mesajı 262 bayt, HTTP'nin başlık bloğu kilobaytlar sürebiliyor.
-     * `NioProxyServer` tamponu bu değerle ayırıyor, yani tavan dolu bir SOCKS bağlantısı
-     * HTTP'nin tamponunu ödemiyor.
+     * SOCKS5's largest message is 262 bytes, HTTP's header block can run to kilobytes.
+     * `NioProxyServer` allocates the buffer with this value, so a connection filling the cap on
+     * SOCKS does not pay for HTTP's buffer.
      */
     val bufferSize: Int
 
     /**
-     * İstemciye yazılacak **kontrol** baytlarının tamponu (ara cevap + ret).
+     * The buffer for **control** bytes to write to the client (intermediate reply + reject).
      *
-     * **Cihazda öğrenildi (Adım 3a).** Bu değer SOCKS5'in en kötü haline göre 16 bayta
-     * sabitlenmişti (yöntem cevabı 2 + REP 10). HTTP'nin ret cevabı durum satırı +
-     * başlık + gövde, yani yüzlerce bayt: ilk düz HTTP isteği `BufferOverflowException`
-     * ile **bütün süreci** öldürdü. Boyut artık protokolün kendi bildiği bir şey.
+     * **Learned on device (Step 3a).** This value was fixed at 16 bytes for SOCKS5's worst case
+     * (method reply 2 + REP 10). HTTP's reject reply is a status line + headers + body, i.e.
+     * hundreds of bytes: the first plain HTTP request killed **the whole process** with a
+     * `BufferOverflowException`. The size is now something the protocol itself knows.
      */
     val controlBufferSize: Int
 
-    /** Reddedilmeyen ama kayda değer bir tuhaflık varsa burada. */
+    /** If there is a quirk that is not rejected but worth noting, it goes here. */
     val lastWarning: String? get() = null
 
-    /** Tampondaki baytları tüketir. Her mesaj ya tamamen okunur ya da hiç. */
+    /** Consumes the bytes in the buffer. Each message is either read completely or not at all. */
     fun feed(buffer: ByteBuffer): Step
 
-    /** [Rep] kodunu protokolün tel biçimine çevirir. */
+    /** Translates a [Rep] code to the protocol's wire format. */
     fun reply(rep: Int): ByteArray
 
     /**
-     * Tünel kurulduğunda **istemciye** yazılacak cevap.
+     * The reply to write to the **client** once the tunnel is established.
      *
-     * SOCKS5'te `REP 0x00`, HTTP CONNECT'te `200 Connection Established`. Düz HTTP'de
-     * **boş**: cevabı biz değil, hedef sunucu yazıyor.
+     * `REP 0x00` in SOCKS5, `200 Connection Established` in HTTP CONNECT. **Empty** in plain
+     * HTTP: the reply is written not by us but by the destination server.
      */
     fun replySuccess(): ByteArray
 
     /**
-     * Tünel kurulduğunda **upstream'e**, istemciden artan baytlardan önce yazılacak veri.
+     * The data to write to **upstream**, before the bytes left over from the client, once the tunnel is established.
      *
-     * Yalnız düz HTTP'de dolu: absolute-form istek satırı origin-form'a çevrilip
-     * başlıklar yeniden yazılıyor ve sonuç buradan çıkıyor. SOCKS5 ve CONNECT'te boş —
-     * ikisi de kör röle.
+     * Filled only in plain HTTP: the absolute-form request line is converted to origin-form and
+     * the headers are rewritten, and the result comes out of here. Empty in SOCKS5 and CONNECT -
+     * both are blind relays.
      */
     fun upstreamPrefix(): ByteArray = EMPTY
 

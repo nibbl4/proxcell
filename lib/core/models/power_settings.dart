@@ -1,11 +1,11 @@
-/// Boşta kapanma süresi ve pil eşikleri + ekranın ihtiyaç duyduğu sınırlar.
+/// Idle shutdown time and battery thresholds, plus the limits the screen needs.
 ///
-/// Alan isimleri Kotlin tarafındaki `PowerSettings.toMap()` ile birebir eşleşmeli.
+/// Field names must match `PowerSettings.toMap()` on the Kotlin side one to one.
 ///
-/// **Sınırlar niçin Kotlin'den geliyor.** `GroupSettings` ile aynı gerekçe: kuralı
-/// dayatan taraf bilginin kaynağıdır. Burada kural bir standart değil bir tasarım
-/// kararı ([idleChoices] kümesi, eşiklerin aralığı), ama ayrışma riski aynı — ekranda
-/// ikinci bir kopya tutmak iki yerin zamanla farklılaşması demek.
+/// **Why the limits come from Kotlin.** Same reasoning as `GroupSettings`: the side that
+/// enforces the rule is the source of truth. Here the rule is a design decision rather
+/// than a standard (the [idleChoices] set, the range of the thresholds), but the drift
+/// risk is the same: a second copy on screen means the two places diverge over time.
 library;
 
 class PowerSettings {
@@ -35,24 +35,24 @@ class PowerSettings {
     stopMax: (map['stopMax'] as int?) ?? 30,
   );
 
-  /// Köprüden cevap gelene kadar geçerli olan varsayım — Kotlin'in varsayılanları.
+  /// Assumption that holds until the bridge replies — Kotlin's defaults.
   static const PowerSettings fallback = PowerSettings(
     idleShutdownMinutes: 15,
     batteryWarnPercent: 20,
     batteryStopPercent: 10,
   );
 
-  /// Kaç dakika trafiksizlikten sonra tünel kapanıyor; **0 = kapalı**.
+  /// After how many minutes without traffic the tunnel shuts down; **0 = off**.
   final int idleShutdownMinutes;
 
-  /// Hangi pil yüzdesinde uyarı veriliyor; **0 = kapalı**.
+  /// At which battery percentage a warning is given; **0 = off**.
   final int batteryWarnPercent;
 
-  /// Hangi pil yüzdesinde tünel kendiliğinden kapanıyor; **0 = kapalı**.
+  /// At which battery percentage the tunnel shuts itself down; **0 = off**.
   final int batteryStopPercent;
 
-  /// Seçilebilir boşta süreleri. Serbest sayı kabul edilmiyor — metin alanı yerine
-  /// `SegmentedButton` kullanılmasının sebebi bu.
+  /// Selectable idle durations. Free-form numbers are not accepted — that is why a
+  /// `SegmentedButton` is used instead of a text field.
   final List<int> idleChoices;
 
   final int warnMin;
@@ -64,9 +64,9 @@ class PowerSettings {
   bool get warnEnabled => batteryWarnPercent > 0;
   bool get stopEnabled => batteryStopPercent > 0;
 
-  /// Ayar sayfasını açmadan politikayı görünür kılan tek satır.
+  /// The single line that makes the policy visible without opening the settings sheet.
   String get summary {
-    final idle = idleEnabled ? '$idleShutdownMinutes dk' : 'boşta kapanma yok';
+    final idle = idleEnabled ? '$idleShutdownMinutes min' : 'no idle shutdown';
     final warn = warnEnabled ? '%$batteryWarnPercent' : '—';
     final stop = stopEnabled ? '%$batteryStopPercent' : '—';
     return '$idle · $warn / $stop';

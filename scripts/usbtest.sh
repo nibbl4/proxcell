@@ -1,21 +1,21 @@
 #!/bin/bash
-# Proxcell — proxy duman testi, **Mac ağdan düşmeden.**
+# Proxcell — proxy smoke test, **without the Mac dropping off the network.**
 #
-# NEDEN: Mac Wi-Fi grubuna katıldığı anda bu makineden çıkan her şey kesiliyor (grupta
-# upstream yok) — the coding assistant oturumu dahil. Oysa fonksiyonel testlerin gruba katılmaya
-# ihtiyacı yok: `adb forward` ile Mac'in 127.0.0.1:1080'i USB üzerinden telefonun
-# dinleyicisine bağlanıyor. Mac kendi ağında kalıyor, `networksetup`'a hiç dokunulmuyor.
+# WHY: the moment the Mac joins the Wi-Fi group, everything leaving this machine is cut off
+# (the group has no upstream) — including any interactive session on it. But functional
+# tests do not need to join the group: with `adb forward`, the Mac's 127.0.0.1:1080 connects
+# to the phone's listener over USB. The Mac stays on its own network and `networksetup` is never touched.
 #
-# ÖLÇMEDİĞİ TEK ŞEY: Wi-Fi Direct L2/L3 yolu. Onun için scripts/mactest.sh var (kısa,
-# tek çağrı). SOCKS el sıkışması, hücresel mühürleme, röle, tavan, zaman aşımı — hepsi
-# aynı kod yolu.
+# THE ONE THING IT DOES NOT MEASURE: the Wi-Fi Direct L2/L3 path. For that there is
+# scripts/mactest.sh (short, a single call). SOCKS handshake, cellular binding, relay,
+# ceiling, timeouts — all of it is the same code path.
 #
-# Ön koşul: telefonda uygulama açık + Başlat'a basılmış, ve APK `debuggable` olmalı:
-# eş filtresi loopback'e yalnızca debuggable derlemede geçit veriyor.
+# Prerequisite: the app is open on the phone + Start has been pressed, and the APK must be `debuggable`:
+# the peer filter lets loopback through only in a debuggable build.
 #
-# Kullanım:
-#   scripts/usbtest.sh                   # duman testi + paralel tur
-#   scripts/usbtest.sh 'komut; komut'    # kendi komutların ($P, $PROXY kullanılabilir)
+# Usage:
+#   scripts/usbtest.sh                   # smoke test + parallel round
+#   scripts/usbtest.sh 'cmd; cmd'        # your own commands ($P, $PROXY available)
 set -u
 
 PORT="${PORT:-1080}"
@@ -24,19 +24,19 @@ P="socks5h://$PROXY"
 ADB="${ADB:-$HOME/Library/Android/sdk/platform-tools/adb}"
 CMD="${1:-}"
 
-[ -x "$ADB" ] || { echo "adb bulunamadı: $ADB" >&2; exit 1; }
-"$ADB" get-state >/dev/null 2>&1 || { echo "telefon adb'de değil: '$ADB devices'" >&2; exit 1; }
+[ -x "$ADB" ] || { echo "adb not found: $ADB" >&2; exit 1; }
+"$ADB" get-state >/dev/null 2>&1 || { echo "phone is not on adb: '$ADB devices'" >&2; exit 1; }
 
-# Dinleyici ayakta mı — port 1080 = hex 0438, st 0A = LISTEN. `adb shell ss` bu cihazda
-# netlink soketini açamıyor, /proc/net/tcp6 okunabiliyor.
+# Is the listener up — port 1080 = hex 0438, st 0A = LISTEN. `adb shell ss` cannot open the
+# netlink socket on this device, /proc/net/tcp6 is readable.
 PORT_HEX=$(printf '%04X' "$PORT")
 listening() {
   "$ADB" shell cat /proc/net/tcp6 /proc/net/tcp 2>/dev/null |
     awk -v p="$PORT_HEX" '{split($2,a,":"); if (a[2]==p && $4=="0A") n++} END {print n+0}'
 }
 if [ "$(listening)" -lt 1 ]; then
-  echo "telefonda :$PORT dinlenmiyor — uygulamada Başlat'a basıldı mı?" >&2
-  echo "(Wi-Fi radyosu kapalıysa P2P grubu hiç kurulmuyor; durumu scripts/precheck.sh söyler)" >&2
+  echo "nothing is listening on :$PORT on the phone — was Start pressed in the app?" >&2
+  echo "(If the Wi-Fi radio is off the P2P group is never formed; scripts/precheck.sh reports the state)" >&2
   exit 1
 fi
 
@@ -47,44 +47,45 @@ cleanup() {
 }
 trap cleanup EXIT
 
-# Eskiden burada 15 saniyede bir KEYCODE_WAKEUP basan bir döngü vardı: ekran kapanınca
-# sistem uygulamayı donduruyor ve accept() duruyordu. **Aşama 4 / Adım 0 ile gerek kalmadı** —
-# ön plan servisi dondurmayı tamamen kaldırdı (05.10'da ölçüldü: DOZE'da 140 sn sonra proxy
-# hâlâ 200 veriyor). Dahası döngü artık zararlıydı: ekran kapalı ölçümünü imkânsız kılıyordu.
+# There used to be a loop here that pressed KEYCODE_WAKEUP every 15 seconds: when the screen
+# turned off the system froze the app and accept() stopped. **No longer needed since
+# Stage 4 / Step 0** — the foreground service removed the freezing entirely (measured:
+# after 140 s in DOZE the proxy still returned 200). Worse, the loop became harmful:
+# it made screen-off measurement impossible.
 #
-# Geri açmak için: KEEP_AWAKE=1 scripts/usbtest.sh
+# To turn it back on: KEEP_AWAKE=1 scripts/usbtest.sh
 if [ "${KEEP_AWAKE:-0}" = "1" ]; then
   "$ADB" shell input keyevent KEYCODE_WAKEUP
   ( while :; do sleep 15; "$ADB" shell input keyevent KEYCODE_WAKEUP >/dev/null 2>&1; done ) &
   AWAKE_PID=$!
 fi
-"$ADB" forward "tcp:$PORT" "tcp:$PORT" >/dev/null || { echo "adb forward kurulamadı" >&2; exit 1; }
-echo "usbtest: adb forward $PROXY → telefon:$PORT (Mac kendi ağında kaldı)"
+"$ADB" forward "tcp:$PORT" "tcp:$PORT" >/dev/null || { echo "adb forward could not be set up" >&2; exit 1; }
+echo "usbtest: adb forward $PROXY → phone:$PORT (the Mac stayed on its own network)"
 
 if [ -n "$CMD" ]; then
   eval "$CMD"
-  echo "### bitti"
+  echo "### done"
   exit 0
 fi
 
-echo; echo "### düz HTTP"
+echo; echo "### plain HTTP"
 curl -s -x "$P" http://example.com --max-time 30 -o /dev/null \
-  -w 'http=%{http_code} boyut=%{size_download}\n'
+  -w 'http=%{http_code} size=%{size_download}\n'
 
-echo "### HTTPS (kör röle)"
+echo "### HTTPS (blind relay)"
 curl -s -x "$P" https://example.com --max-time 30 -o /dev/null \
   -w 'http=%{http_code} tls=%{ssl_verify_result}\n'
 
-echo "### çıkış IP'si (telefonun hücresel IP'si olmalı)"
+echo "### exit IP (should be the phone's cellular IP)"
 curl -s -x "$P" https://api.ipify.org --max-time 30; echo
 
-# Paralel tur: tek bağlantıda görünmeyen yarışlar (sayaç, kayıt/düşürme) burada çıkar.
-echo "### 12 paralel bağlantı"
+# Parallel round: races invisible on a single connection (counter, register/drop) show up here.
+echo "### 12 parallel connections"
 PAR=/tmp/proxcell-usb-par.txt
 : > "$PAR"
-# Çıplak `wait` KULLANILMIYOR: ayık tutma döngüsü de bir arka plan işi ve hiç bitmiyor,
-# yani `wait` betiği sonsuza kadar kilitliyor (ölçüldü — 01.10, iki dakika yedi).
-# Yalnızca curl'lerin pid'leri bekleniyor.
+# Bare `wait` is NOT used: the keep-awake loop is also a background job and never finishes,
+# so `wait` would hang the script forever (measured — it cost two minutes).
+# Only the curl pids are waited on.
 PIDS=""
 for i in $(seq 1 12); do
   curl -s -x "$P" https://example.com --max-time 30 -o /dev/null -w '%{http_code}\n' >> "$PAR" &
@@ -93,8 +94,8 @@ done
 for pid in $PIDS; do wait "$pid"; done
 OK=$(grep -c '^200$' "$PAR" || true)
 FAIL=$(grep -vc '^200$' "$PAR" || true)
-echo "200=$OK diğer=$FAIL"
+echo "200=$OK other=$FAIL"
 
-echo "### telefon tarafı son durum"
+echo "### phone-side final state"
 "$ADB" logcat -d -s Proxcell:V 2>/dev/null | grep '\[stats\]' | tail -2
-echo "### bitti"
+echo "### done"

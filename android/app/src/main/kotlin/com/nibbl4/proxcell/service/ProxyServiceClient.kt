@@ -7,33 +7,33 @@ import com.nibbl4.proxcell.bridge.GroupController
 import com.nibbl4.proxcell.engine.EngineHolder
 
 /**
- * Köprünün yeni muhatabı: komutları servise, sorguları motora götürüyor.
+ * The bridge's new counterpart: carries commands to the service and queries to the engine.
  *
- * `ControlChannelHandler` [GroupController] arayüzüne karşı yazılmıştı ve arkasında kimin
- * durduğunu bilmiyor — Aşama 1'de `FakeGroupController`, Aşama 2-3'te doğrudan
- * `ProxcellEngine`, şimdi bu sınıf. **Dart tarafı değişmedi.**
+ * `ControlChannelHandler` was written against the [GroupController] interface and does not know
+ * who stands behind it - `FakeGroupController` in Stage 1, `ProxcellEngine` directly in Stages
+ * 2-3, now this class. **The Dart side did not change.**
  *
- * **Ayrım niçin böyle:**
+ * **Why the split is like this:**
  *
- * | Çağrı | Nereye | Niçin |
+ * | Call | Where to | Why |
  * | --- | --- | --- |
- * | [start] | Servise Intent | Motor ancak süreç ön plana alındıktan **sonra** başlamalı; bu garantiyi yalnız servis verebiliyor |
- * | [stop] | Motora doğrudan + servisi durdur | Durdurma Intent teslimine bağımlı olmasın: servis ölü/dondurulmuş olsa bile grup kalkmalı |
- * | [currentState] ve diğer sorgular | Motora doğrudan, senkron | `MethodChannel` cevap bekliyor; `bindService` yolu ilk karede cevapsız kalırdı |
+ * | [start] | Intent to the service | The engine must start only **after** the process has been taken to the foreground; only the service can give that guarantee |
+ * | [stop] | Directly to the engine + stop the service | So that stopping does not depend on Intent delivery: the group must come down even if the service is dead/frozen |
+ * | [currentState] and other queries | Directly to the engine, synchronous | `MethodChannel` waits for the answer; the `bindService` path would have stayed unanswered in the first frame |
  */
 class ProxyServiceClient(private val context: Context) : GroupController {
 
     override fun start() {
-        // startForegroundService: servis `startForeground`'ı kendi onStartCommand'ında
-        // hemen çağırıyor. Kullanıcı görünür bir ekrandan bastığı için arka plandan
-        // başlatma kısıtlamasına girmiyoruz.
+        // startForegroundService: the service calls `startForeground` at once in its own
+        // onStartCommand. Since the user pressed from a visible screen we do not fall under the
+        // background start restriction.
         ContextCompat.startForegroundService(context, ProxyForegroundService.startIntent(context))
     }
 
     override fun stop() {
-        // Sıra bilinçli: motor önce durur (grup kalkar, son fark diske yazılır, Idle
-        // yayınlanır), sonra servis kapanır. Tersi olursa durdurma, servisin Intent'i
-        // işlemesine bağımlı hale gelirdi.
+        // The order is deliberate: the engine stops first (the group comes down, the last
+        // difference is written to disk, Idle is published), then the service closes. In the
+        // reverse case stopping would depend on the service processing the Intent.
         EngineHolder.peek()?.stop()
         context.stopService(Intent(context, ProxyForegroundService::class.java))
     }
@@ -53,12 +53,12 @@ class ProxyServiceClient(private val context: Context) : GroupController {
     override fun resetUsage() = EngineHolder.of(context).resetUsage()
 
     /**
-     * **Bilerek boş — bu adımın özü bu satır.**
+     * **Deliberately empty - this line is the essence of this step.**
      *
-     * Eskiden `MainActivity.onDestroy` buradan motoru yıkıyordu, yani ekran kapanınca
-     * grup da proxy de gidiyordu. Artık motorun ömrü servise ait: Activity'nin ölmesi
-     * tünele dokunmuyor. Activity'ye ait olan tek şey durum aboneliği ve onu `MainActivity`
-     * kendisi `StateRelay`'den düşürüyor.
+     * `MainActivity.onDestroy` used to tear the engine down from here, so the group and the proxy
+     * went when the screen closed. The engine's lifetime now belongs to the service: the Activity
+     * dying does not touch the tunnel. The only thing that belongs to the Activity is the state
+     * subscription and `MainActivity` drops that from `StateRelay` itself.
      */
     override fun dispose() = Unit
 }

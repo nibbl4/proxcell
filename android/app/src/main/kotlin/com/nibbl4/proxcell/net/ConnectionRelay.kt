@@ -9,80 +9,79 @@ import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
 
 /**
- * Sunucu ömrü boyunca yaşayan sayaçlar.
+ * Counters that live for the server's lifetime.
  *
- * `getState` ile **çekiliyor**, basılmıyor: bir sayfa yüklemede binlerce kez değişiyorlar,
- * olay başına yayın ARCHITECTURE.md §7'nin "seyrek arayüz güncellemesi" maddesini doğrudan
- * ihlal ederdi.
+ * They are **pulled** with `getState`, not pushed: they change thousands of times during a page
+ * load and publishing per event would directly violate ARCHITECTURE.md section 7's
+ * "infrequent UI updates" item.
  *
- * Selector'a geçtikten sonra (Aşama 3 / Adım 1) hepsi tek thread'den yazılıyor ama
- * `Atomic*` kalıyorlar: `getState` köprünün thread'inden okuyor ve Adım 4b/Adım 0
- * ölçümleri bu sayaçların anlamına dayanıyor.
+ * After moving to the selector (Stage 3 / Step 1) they are all written from a single thread but
+ * they stay `Atomic*`: `getState` reads from the bridge's thread and the measurements of Step
+ * 4b/Step 0 depend on the meaning of these counters.
  *
- * §8'in dosya listesinde ayrı bir ad yok; [ConnectionRelay]'in tek işbirlikçisi olduğu
- * için aynı dosyada duruyor.
+ * There is no separate name in section 8's file list; since [ConnectionRelay] is its only
+ * collaborator it lives in the same file.
  */
 class TrafficCounters {
     val bytesUp = AtomicLong(0)
     val bytesDown = AtomicLong(0)
 
     /**
-     * **Kabul**ten kapanışa kadar canlı bağlantı — bağlantı tavanının saydığı şey.
+     * Connections alive from **accept** to close - what the connection cap counts.
      *
-     * [relaying] bu işe yetmez: röle *başlamadan* önceki el sıkışma penceresini saymazsa
-     * eşzamanlı yüzlerce el sıkışma tavandan sızar.
+     * [relaying] is not enough for this: if it does not count the handshake window *before* the
+     * relay starts, hundreds of concurrent handshakes leak past the cap.
      */
     val live = AtomicInteger(0)
 
-    /** [live]'ın gördüğü en yüksek değer. Tavan (128) bu ölçümden türedi. */
+    /** The highest value [live] has seen. The cap (128) was derived from this measurement. */
     val peakLive = AtomicInteger(0)
 
     /**
-     * Şu an röle fazında olan bağlantı.
+     * Connections currently in the relay phase.
      *
-     * `live - relaying` = el sıkışmada / çözümlemede / bağlanmada bekleyen. Tarayıcıların
-     * açıp konuşmadığı preconnect soketlerinin kaç slot yediğini bu fark söylüyor.
+     * `live - relaying` = waiting in the handshake / resolution / connecting. This difference
+     * tells how many slots the preconnect sockets that browsers open and never talk on are eating.
      */
     val relaying = AtomicInteger(0)
 
     val total = AtomicLong(0)
 
-    /** Tavan dolu olduğu için `REP 0x01` ile reddedilen. */
+    /** Rejected with `REP 0x01` because the cap was full. */
     val rejectedCap = AtomicLong(0)
 
-    /** Grup alt ağı dışından geldiği için hizmet almadan kapatılan. */
+    /** Closed without service because it came from outside the group subnet. */
     val rejectedForeign = AtomicLong(0)
 
     /**
-     * Boşta kaldığı için süpürücünün kapattığı tünel — Aşama 3 / Adım 0'ın ölçüm kalemi.
+     * Tunnels the sweeper closed because they were idle - the measurement item of Stage 3 / Step 0.
      *
-     * Ölçüldü: trafik bittikten 60 sn sonra 20 tünel hâlâ açıktı, yani tavanın bir kısmı
-     * oturum boyunca doluydu. Bu sayaç o birikmenin toplandığının kanıtı.
+     * Measured: 60 s after traffic ended 20 tunnels were still open, i.e. part of the cap was
+     * occupied for the whole session. This counter is the proof that the accumulation is being collected.
      */
     val closedIdle = AtomicLong(0)
 }
 
 /**
- * İki kanal arasında çift yönlü bayt taşır. **Kör röle** — ARCHITECTURE.md §2.
+ * Carries bytes in both directions between two channels. **A blind relay** - ARCHITECTURE.md section 2.
  *
- * Protokol bilmez, TLS'i sonlandırmaz, baytlara bakmaz. Şifreleme laptop ile hedef site
- * arasında kuruluyor; buradaki kodun elinde anlamsız baytlar var ve öyle kalacak.
+ * It knows no protocol, does not terminate TLS, does not look at bytes. Encryption is set up
+ * between the laptop and the destination site; the code here holds meaningless bytes and will keep doing so.
  *
- * **Thread yok (Aşama 3 / Adım 1).** Aşama 2'de bağlantı başına iki thread vardı: 51
- * tünelde 91 thread ölçüldü, tavan 128 olduğu için tepe 256+ thread demekti (ARCHITECTURE.md
- * §4.1 küçük RAM ayak izini açıkça hedef koyuyor). Artık bütün bağlantılar
- * [NioProxyServer]'ın tek selector thread'inde yaşıyor; bu sınıf **bir bağlantının röle
- * fazının durumu**: iki tampon, iki EOF bayrağı, sayaçlar.
+ * **No threads (Stage 3 / Step 1).** In Stage 2 there were two threads per connection: 91 threads
+ * were measured at 51 tunnels, and with a cap of 128 that meant a peak of 256+ threads (ARCHITECTURE.md
+ * section 4.1 explicitly makes a small RAM footprint a goal). Now all connections live on
+ * [NioProxyServer]'s single selector thread; this class is **the state of one connection's relay
+ * phase**: two buffers, two EOF flags, counters.
  *
- * **Geri baskı (backpressure) bu sınıfın asıl işi.** Bloklayan rölede yavaş taraf
- * doğal olarak frenliyordu (`write` bloklar). Selector'da yazma kısmi tamamlanıyor:
- * hedefe yazılamayan baytlar tamponda kalır ve **kaynak tarafın `OP_READ`'i kapatılır**
- * ([updateInterest]). Bu yapılmazsa tampon sınırsız büyür ya da baytlar sessizce
- * kaybolur.
+ * **Backpressure is this class's real job.** In a blocking relay the slow side braked naturally
+ * (`write` blocks). In a selector a write completes partially: bytes that could not be written to
+ * the target stay in the buffer and **the source side's `OP_READ` is turned off**
+ * ([updateInterest]). Without this the buffer grows unbounded or bytes are silently lost.
  */
 class ConnectionRelay(
     private val id: Long,
-    /** "example.com:443" — sadece log için. */
+    /** "example.com:443" - for the log only. */
     val label: String,
     private val client: SocketChannel,
     private val clientKey: SelectionKey,
@@ -90,36 +89,36 @@ class ConnectionRelay(
     private val upstreamKey: SelectionKey,
     private val counters: TrafficCounters,
     /**
-     * El sıkışma tamponunda artan baytlar: istemci isteğin hemen ardından (sıklıkla aynı
-     * TCP segmentinde) TLS ClientHello'yu gönderiyor. Bloklayan sürümde aynı `InputStream`
-     * nesnesinin röleye geçirilmesiyle çözülüyordu; burada aynı kuralın karşılığı bu.
-     * Atlanırsa baytlar sessizce kaybolur ve el sıkışma "çalışıyor" görünür.
+     * Bytes left over in the handshake buffer: the client sends the TLS ClientHello right after the
+     * request (often in the same TCP segment). In the blocking version this was solved by passing
+     * the same `InputStream` object to the relay; this is the counterpart of the same rule.
+     * If skipped the bytes are silently lost and the handshake looks "working".
      */
     pending: ByteBuffer?,
     /**
-     * **Upstream'e** yazılacak ilk baytlar — [pending]'den önce.
+     * The first bytes to write to **upstream** - before [pending].
      *
-     * Yalnız düz HTTP'de dolu (Adım 3b): absolute-form istek başlığı origin-form'a
-     * çevrilip buradan gidiyor, istemciden artan gövde baytları onun ardına diziliyor.
-     * SOCKS5 ve CONNECT'te boş, ikisi de kör röle.
+     * Filled only in plain HTTP (Step 3b): the absolute-form request header is converted to
+     * origin-form and goes from here, and the body bytes left over from the client are lined up after it.
+     * Empty in SOCKS5 and CONNECT, both are blind relays.
      *
-     * Taşma riski yok: başlık da [pending] de **aynı** el sıkışma tamponundan çıkıyor
-     * (en çok 8 KiB), yeniden yazma onu birkaç on bayt büyütüyor; röle tamponu 16 KiB.
+     * No overflow risk: the header and [pending] both come out of the **same** handshake buffer
+     * (at most 8 KiB), the rewrite grows it by a few tens of bytes; the relay buffer is 16 KiB.
      */
     upstreamPrefix: ByteArray,
     /**
-     * İstemciye yazılacak ilk baytlar: varsa el sıkışmadan kalan kontrol cevabı, ardından
-     * `REP 0x00`. Röle tamponuna konuyor ki istemciye giden tek bir yazma yolu olsun —
-     * ikinci bir kuyruk REP'in röle verisinden sonra yazılması gibi bir sıra hatasına
-     * açık kapı bırakırdı.
+     * The first bytes to write to the client: the control reply left over from the handshake if
+     * any, then `REP 0x00`. Put into the relay buffer so that there is a single write path to the
+     * client - a second queue would leave the door open to an ordering bug such as the REP being
+     * written after relay data.
      */
     prefix: ByteArray,
 ) {
 
-    /** client → upstream. Doldurma modunda tutuluyor: `position` = veri, `remaining` = yer. */
+    /** client -> upstream. Kept in fill mode: `position` = data, `remaining` = room. */
     private val up: ByteBuffer = ByteBuffer.allocate(BUFFER_SIZE)
 
-    /** upstream → client. Aynı sözleşme. */
+    /** upstream -> client. Same contract. */
     private val down: ByteBuffer = ByteBuffer.allocate(BUFFER_SIZE)
 
     private var clientEof = false
@@ -132,10 +131,10 @@ class ConnectionRelay(
 
     private val startedAt = System.currentTimeMillis()
 
-    /** Son baytın taşındığı an — boşta süpürücüsünün tek girdisi. */
+    /** The moment the last byte was carried - the idle sweeper's only input. */
     private var lastActivity = startedAt
 
-    /** İki yön de bitti: artık kapatılabilir. [NioProxyServer] her turda buna bakıyor. */
+    /** Both directions are finished: can be closed now. [NioProxyServer] checks this every round. */
     var finished = false
         private set
 
@@ -152,10 +151,10 @@ class ConnectionRelay(
     fun idleMs(now: Long): Long = now - lastActivity
 
     /**
-     * Hazır olan yönü işler. [key] iki kanaldan birinin anahtarı.
+     * Handles the ready direction. [key] is the key of one of the two channels.
      *
-     * Okuduktan sonra **hemen** karşı tarafa yazmayı deniyor: bir sonraki `select` turunu
-     * beklemek her parçaya bir tur gecikme eklerdi.
+     * After reading it tries to write to the other side **immediately**: waiting for the next
+     * `select` round would add a round of delay to every chunk.
      */
     @Throws(IOException::class)
     fun pump(key: SelectionKey) {
@@ -177,10 +176,10 @@ class ConnectionRelay(
     }
 
     /**
-     * Hangi yönler için uyandırılmak istiyoruz.
+     * Which directions we want to be woken up for.
      *
-     * Tek kural: **yer varsa oku, veri varsa yaz.** Tampon dolduğunda kaynak tarafın
-     * `OP_READ`'i düşüyor — geri baskı tam olarak bu satır.
+     * A single rule: **read if there is room, write if there is data.** When the buffer fills the
+     * source side's `OP_READ` is dropped - backpressure is exactly this line.
      */
     fun updateInterest() {
         var clientOps = 0
@@ -196,29 +195,29 @@ class ConnectionRelay(
     }
 
     /**
-     * İki kanalı kapatır ve kapanış satırını basar.
+     * Closes both channels and prints the closing line.
      *
-     * @param reason boşta süpürücüsü, `stop()` ya da hücresel kayıp kapattıysa sebebi;
-     *   normal kapanışta null. Satırda görünüyor — "kapandı" ile "kapattık" ayrı şeyler.
-     * @param idle sayaca boşta kapatma olarak yazılsın mı.
+     * @param reason the reason if the idle sweeper, `stop()` or a cellular loss closed it; null on
+     *   a normal close. It appears in the line - "it closed" and "we closed it" are different things.
+     * @param idle whether to count it in the counter as an idle close.
      */
     fun close(reason: String?, idle: Boolean) {
         if (closed) return
         closed = true
         if (idle) counters.closedIdle.incrementAndGet()
-        if (reason != null) Log.i(TAG, "[c$id] $label $reason — kapatılıyor")
-        // Kanalı kapatmak anahtarı da iptal ediyor; ayrıca cancel çağırmak gerekmiyor.
+        if (reason != null) Log.i(TAG, "[c$id] $label $reason - closing")
+        // Closing the channel cancels the key too; there is no need to call cancel separately.
         runCatching { client.close() }
         runCatching { upstream.close() }
         counters.relaying.decrementAndGet()
         val ms = System.currentTimeMillis() - startedAt
-        // Bağlantı başına iki log satırı: açılış ve kapanış. Parça başına loglamak
-        // 5 GHz hızlarında kendisi darboğaz olur ve ölçtüğün her şeyi bozar.
+        // Two log lines per connection: open and close. Logging per chunk would itself become a
+        // bottleneck at 5 GHz speeds and corrupt everything you measure.
         val why = reason?.let { " ($it)" } ?: ""
-        Log.i(TAG, "[c$id] $label kapandı up=$upBytes down=$downBytes ms=$ms$why")
+        Log.i(TAG, "[c$id] $label closed up=$upBytes down=$downBytes ms=$ms$why")
     }
 
-    /** Tek yön okuma. EOF yalnızca bayrak kaldırıyor — yarı kapanma [settle]'ın işi. */
+    /** Reading in one direction. EOF only raises a flag - half close is [settle]'s job. */
     @Throws(IOException::class)
     private fun read(from: SocketChannel, into: ByteBuffer, clientSide: Boolean) {
         if (!into.hasRemaining()) return
@@ -230,7 +229,7 @@ class ConnectionRelay(
         if (n > 0) lastActivity = System.currentTimeMillis()
     }
 
-    /** Tek yön yazma. Kısmi yazma normaldir: kalan tamponda bekler, geri baskı devreye girer. */
+    /** Writing in one direction. A partial write is normal: the rest waits in the buffer, backpressure kicks in. */
     @Throws(IOException::class)
     private fun write(from: ByteBuffer, to: SocketChannel, global: AtomicLong) {
         if (from.position() == 0) return
@@ -238,7 +237,7 @@ class ConnectionRelay(
         val n = try {
             to.write(from)
         } finally {
-            // compact() kalanı başa alıp tamponu yine doldurma moduna getiriyor.
+            // compact() moves the remainder to the start and returns the buffer to fill mode.
             from.compact()
         }
         if (n > 0) {
@@ -249,12 +248,12 @@ class ConnectionRelay(
     }
 
     /**
-     * Yarı kapanma ve bitiş.
+     * Half close and finish.
      *
-     * Bir yön EOF verdiğinde **sadece o yön** durur: HTTP/1.1 `Connection: close`
-     * cevapları gövde sonunu FIN ile işaretliyor, `shutdownOutput` olmadan istemci hiç
-     * gelmeyecek bir gövde sonunu sonsuza kadar bekler ("sayfalar yarı yükleniyor").
-     * FIN ancak tampon boşaldıktan sonra iletiliyor, yoksa son parça kaybolur.
+     * When one direction gives EOF **only that direction** stops: HTTP/1.1 `Connection: close`
+     * replies mark the end of the body with a FIN, and without `shutdownOutput` the client would
+     * wait forever for a body end that will never come ("pages load halfway"). The FIN is
+     * passed on only after the buffer has drained, otherwise the last chunk is lost.
      */
     private fun settle() {
         if (clientEof && up.position() == 0 && !upstreamOutputShut) {
@@ -265,22 +264,22 @@ class ConnectionRelay(
             clientOutputShut = true
             runCatching { client.shutdownOutput() }
         }
-        // İki yön de kapandı. Karşı taraf hiç kapatmazsa (yarı açık tünel) burası hiç
-        // tetiklenmiyor; onları boşta süpürücüsü topluyor — Adım 0'ın yan kazancı.
+        // Both directions closed. If the other side never closes (a half-open tunnel) this is
+        // never triggered; the idle sweeper collects those - a side gain of Step 0.
         if (upstreamOutputShut && clientOutputShut) finished = true
     }
 
     companion object {
         /**
-         * Yön başına 16 KiB: ~11 tam MSS segmenti, tipik başlangıç congestion window'unun
-         * rahat üstünde. Bloklayan sürümden beri değişmedi.
+         * 16 KiB per direction: ~11 full MSS segments, comfortably above a typical initial
+         * congestion window. Unchanged since the blocking version.
          *
-         * **Havuzlanmıyorlar ve bu bir karar (Adım 2, ölçümle).** `BufferPool` yazıldı,
-         * cihazda ölçüldü ve çıkarıldı: tahsisten tetiklenen tek bir GC yok (iki
-         * derlemede de 6 GC, hepsi Flutter'ın `Explicit` çağrısı), tepe Dalvik tahsisi
-         * fark etmedi (8308k → 8209k) ve havuz dinlenmede ~1.5 MB tutuyordu. Sebep iş
-         * yükünün şeklinde: tampon churn'ü **veri hızına değil bağlantı açılma hızına**
-         * bağlı ve tarayıcı gezinmesi saniyede ~1 bağlantı açıyor. Ayrıntı PROGRESS.md.
+         * **They are not pooled and that is a decision (Step 2, by measurement).** `BufferPool`
+         * was written, measured on device and removed: not a single GC was triggered by allocation
+         * (6 GCs in both builds, all Flutter's `Explicit` calls), the peak Dalvik allocation did
+         * not differ (8308k -> 8209k) and the pool held ~1.5 MB at rest. The reason is the shape of
+         * the workload: buffer churn depends **not on the data rate but on the connection open
+         * rate** and browser navigation opens ~1 connection per second. Detail in PROGRESS.md.
          */
         const val BUFFER_SIZE = 16 * 1024
         private const val TAG = "Proxcell"

@@ -3,47 +3,46 @@ package com.nibbl4.proxcell.engine
 import java.util.concurrent.CopyOnWriteArrayList
 
 /**
- * Motorun tek sink'i, birden çok dinleyici.
+ * The engine's single sink, many listeners.
  *
- * **Niçin var (Aşama 4 / Adım 0).** [ProxcellEngine] tek bir `(Map) -> Unit` sink'e
- * yazıyor ve Aşama 3'e kadar o sink Activity'nin `StateEventStreamer`'ıydı. Motor artık
- * Activity'den uzun yaşıyor, yani durumu iki yerin birden dinlemesi gerekiyor:
+ * **Why it exists (Stage 4 / Step 0).** [ProxcellEngine] writes to a single `(Map) -> Unit`
+ * sink and until Stage 3 that sink was the Activity's `StateEventStreamer`. The engine now
+ * outlives the Activity, so two places have to listen to the state at once:
  *
- * | Dinleyici | Ömrü |
+ * | Listener | Lifetime |
  * | --- | --- |
- * | Servis — bildirim metni | Servis ayakta olduğu sürece |
- * | `StateEventStreamer` — Flutter ekranı | Activity ayakta olduğu sürece |
+ * | Service - notification text | As long as the service is up |
+ * | `StateEventStreamer` - Flutter screen | As long as the Activity is up |
  *
- * **Son durumu tutuyor ve yeni dinleyiciye anında basıyor.** Activity yeniden kurulduğunda
- * (arka plandan dönüş, hot restart) dinleyici sıfırdan başlar; son durum saklanmazsa ekran
- * grup ayaktayken "kapalı" gösterir. `StateEventStreamer` aynı sorunu kendi katmanında
- * zaten çözüyordu — aynı kural bir katman aşağıda da gerekiyor, çünkü artık motor
- * Activity'den önce ayağa kalkıyor.
+ * **It keeps the last state and pushes it to a new listener immediately.** When the Activity is
+ * recreated (return from the background, hot restart) the listener starts from scratch; if the
+ * last state is not stored the screen shows "off" while the group is up. `StateEventStreamer`
+ * already solved the same problem in its own layer - the same rule is needed one layer down
+ * too, because the engine now comes up before the Activity.
  *
- * `io.flutter`'dan hiçbir şey import etmiyor: ARCHITECTURE.md §8'in `engine/` ve `net/`
- * paketleri için koyduğu kural.
+ * It imports nothing from `io.flutter`: the rule ARCHITECTURE.md section 8 sets for the
+ * `engine/` and `net/` packages.
  */
 class StateRelay {
 
     /**
-     * `CopyOnWriteArrayList`: yayın her thread'den geliyor (selector, ConnectivityService,
-     * ana looper), abonelik değişimi ise Activity/servis yaşam döngüsünden. İki listeden
-     * biri okunurken diğeri değişebilir; kilit almaya değmeyecek kadar küçük bir liste.
+     * `CopyOnWriteArrayList`: publishing comes from any thread (selector, ConnectivityService,
+     * main looper), while subscription changes come from the Activity/service lifecycle. One
+     * of the two lists can change while the other is being read; the list is too small to be worth a lock.
      */
     private val listeners = CopyOnWriteArrayList<StateListener>()
 
-    /** En son yayınlanan durum; yeni dinleyicinin başlangıç değeri. */
+    /** The most recently published state; the initial value of a new listener. */
     @Volatile
     var last: Map<String, Any?>? = null
         private set
 
     /**
-     * Dinleyici ekler ve **son durumu hemen** ona basar.
+     * Adds a listener and pushes the **last state to it immediately**.
      *
-     * **Tuzak:** [remove] eşitlik üzerinden çalışıyor ve `nesne::metot` her yazıldığında
-     * yeni bir referans üretiyor. Çağıran, verdiği referansı bir alanda tutmalı — satır
-     * içinde yazılırsa abonelik hiç düşmez ve ölü bir Activity'ye durum basılmaya devam
-     * eder.
+     * **Trap:** [remove] works by equality and `object::method` produces a new reference
+     * every time it is written. The caller must keep the reference it passes in a field - if
+     * written inline the subscription is never dropped and state keeps being pushed to a dead Activity.
      */
     fun add(listener: StateListener) {
         listeners += listener
@@ -54,14 +53,14 @@ class StateRelay {
         listeners -= listener
     }
 
-    /** Motorun sink'i. Her thread'den çağrılabilir. */
+    /** The engine's sink. Can be called from any thread. */
     fun emit(state: Map<String, Any?>) {
         last = state
-        // Bir dinleyicinin patlaması diğerini sessizce susturmasın: durum akışı bu
-        // uygulamanın tek teşhis yüzeyi (§7).
+        // One listener blowing up must not silently silence the other: the state stream is
+        // this app's only diagnostic surface (section 7).
         listeners.forEach { runCatching { it(state) } }
     }
 }
 
-/** Okunabilirlik için: imza üç yerde birden geçiyor (relay, servis, Activity). */
+/** For readability: the signature appears in three places (relay, service, Activity). */
 typealias StateListener = (Map<String, Any?>) -> Unit

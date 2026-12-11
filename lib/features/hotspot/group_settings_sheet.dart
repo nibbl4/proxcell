@@ -4,27 +4,27 @@ import '../../core/bridge/native_bridge.dart';
 import '../../core/models/group_settings.dart';
 import '../../shared/theme/app_theme.dart';
 
-/// Ağ adı ve parolayı düzenleme formu.
+/// Form for editing the network name and password.
 ///
-/// **Doğrulama burada yapılmıyor.** Kuralları dayatan taraf `WifiP2pConfig` (SSID'nin
-/// `DIRECT-` öneki, 32 baytlık sınır, WPA2'nin 8-63 karakteri); kuralın kopyasını ekranda
-/// tutmak iki yerin zamanla ayrışması demek. Form yalnız uzunluk sınırını alana veriyor,
-/// kararı native taraf veriyor ve mesajı buraya dönüyor.
+/// **Validation is not done here.** The side that enforces the rules is `WifiP2pConfig`
+/// (the `DIRECT-` SSID prefix, the 32-byte limit, WPA2's 8-63 characters); keeping a copy
+/// of the rule on screen means the two places drift apart over time. The form only gives
+/// the field the length limit, the native side makes the decision and the message comes back here.
 ///
-/// Kaydetmek grubu **yeniden kuruyor** (yayındaki bir grubun SSID'si ya da parolası
-/// değiştirilemiyor), yani bağlı dizüstü düşüyor. Kullanıcı bunu basmadan önce okumalı.
-/// Sayfanın nasıl kapandığı.
+/// Saving **re-forms the group** (the SSID or password of a live group cannot be
+/// changed), so the connected laptop drops. The user must read this before pressing.
+/// How the sheet was closed.
 ///
-/// `bool` yetmiyordu: sayfanın artık üçüncü bir çıkışı var (güç ayarlarına geçiş) ve
-/// onu "kaydedildi" ile aynı değere katlamak, çağırana yanlış snackbar bastırırdı.
+/// `bool` was not enough: the sheet now has a third exit (switching to power settings) and
+/// folding it into the same value as "saved" would make the caller show the wrong snackbar.
 enum GroupSheetResult {
-  /// Ad/parola kaydedildi; grup ayaktaysa yeniden kuruluyor.
+  /// Name/password saved; if the group is up, it is being re-formed.
   saved,
 
-  /// Vazgeçildi ya da sayfa kaydırılarak kapatıldı.
+  /// Dismissed, or the sheet was swiped away.
   dismissed,
 
-  /// Kullanıcı pil/boşta ayarlarına geçmek istedi.
+  /// The user wants to go to the battery/idle settings.
   openPower,
 }
 
@@ -40,14 +40,14 @@ class GroupSettingsSheet extends StatefulWidget {
   final GroupSettings settings;
   final NativeBridge bridge;
 
-  /// Grup şu an ayakta mı — uyarı metni buna göre.
+  /// Whether the group is up right now — the warning text depends on it.
   final bool groupLive;
 
-  /// Güç politikasının tek satırlık özeti (`PowerSettings.summary`).
+  /// One-line summary of the power policy (`PowerSettings.summary`).
   ///
-  /// Dipteki satırda gösteriliyor: kullanıcı boşta kapanma süresini ve pil eşiklerini
-  /// **hiçbir şey açmadan** görüyor. Ayarların keşfedilebilir olması ile "yazı duvarı
-  /// yok" tercihi arasındaki denge bu.
+  /// Shown in the bottom row: the user sees the idle shutdown time and the battery thresholds
+  /// **without opening anything**. This is the balance between making the settings discoverable
+  /// and the "no wall of text" preference.
   final String powerSummary;
 
   @override
@@ -65,8 +65,8 @@ class _GroupSettingsSheetState extends State<GroupSettingsSheet> {
   String? _error;
   bool _saving = false;
 
-  /// Kullanıcı yazmaya başlayınca reddedilme mesajı kalkıyor: düzeltilmiş bir alanın
-  /// altında eski hatanın durması "hâlâ geçersiz" diye okunur.
+  /// When the user starts typing the rejection message goes away: an old error left
+  /// under a corrected field reads as "still invalid".
   void _clearError() {
     if (_error != null) setState(() => _error = null);
   }
@@ -96,7 +96,7 @@ class _GroupSettingsSheetState extends State<GroupSettingsSheet> {
       });
     } catch (e) {
       setState(() {
-        _error = 'Kaydedilemedi: $e';
+        _error = 'Could not save: $e';
         _saving = false;
       });
     }
@@ -106,20 +106,20 @@ class _GroupSettingsSheetState extends State<GroupSettingsSheet> {
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
     return Padding(
-      // Klavye açılınca form kaymasın.
+      // So the form does not shift when the keyboard opens.
       padding: EdgeInsets.fromLTRB(
         20,
         20,
         20,
         20 + MediaQuery.viewInsetsOf(context).bottom,
       ),
-      // Klavye açıkken ekran yetmiyor: içerik kayabilmeli, yoksa alt satır taşıyor.
+      // With the keyboard open the screen is not enough: the content must be able to scroll, otherwise the bottom row overflows.
       child: SingleChildScrollView(
         child: Column(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            Text('Ağ ayarları', style: Theme.of(context).textTheme.titleLarge),
+            Text('Network settings', style: Theme.of(context).textTheme.titleLarge),
             const SizedBox(height: 20),
             TextField(
               controller: _name,
@@ -128,12 +128,12 @@ class _GroupSettingsSheetState extends State<GroupSettingsSheet> {
               textCapitalization: TextCapitalization.none,
               autocorrect: false,
               decoration: InputDecoration(
-                labelText: 'Ağ adı',
-                // Önek değiştirilemiyor ve alanın solunda duruyor: kullanıcı
-                // kaydedilemeyecek bir SSID yazamıyor, hata yolu hiç oluşmuyor.
+                labelText: 'Network name',
+                // The prefix cannot be changed and sits to the left of the field: the user
+                // cannot type an SSID that cannot be saved, so the error path never arises.
                 prefixText: widget.settings.prefix,
                 border: const OutlineInputBorder(),
-                helperText: 'Dizüstünde görünecek ağ adı',
+                helperText: 'The network name your laptop will see',
               ),
             ),
             const SizedBox(height: 12),
@@ -147,10 +147,10 @@ class _GroupSettingsSheetState extends State<GroupSettingsSheet> {
                 letterSpacing: 1.2,
               ),
               decoration: InputDecoration(
-                labelText: 'Parola',
+                labelText: 'Password',
                 border: const OutlineInputBorder(),
                 helperText:
-                    'En az ${widget.settings.minPassphraseLength} karakter',
+                    'At least ${widget.settings.minPassphraseLength} characters',
               ),
             ),
             if (_error != null) ...[
@@ -160,9 +160,9 @@ class _GroupSettingsSheetState extends State<GroupSettingsSheet> {
             const SizedBox(height: 16),
             Text(
               widget.groupLive
-                  ? 'Kaydedince grup yeni ad ve parolayla yeniden kurulur: '
-                        'bağlı dizüstü düşer ve yeniden bağlanman gerekir.'
-                  : 'Yeni değerler bir sonraki başlatmada geçerli olur.',
+                  ? 'Saving re-forms the group with the new name and password: '
+                        'the connected laptop drops and you have to reconnect.'
+                  : 'The new values take effect on the next start.',
               style: Theme.of(context).textTheme.bodySmall,
             ),
             const SizedBox(height: 20),
@@ -175,21 +175,21 @@ class _GroupSettingsSheetState extends State<GroupSettingsSheet> {
                         : () => Navigator.of(
                             context,
                           ).pop(GroupSheetResult.dismissed),
-                    child: const Text('Vazgeç'),
+                    child: const Text('Cancel'),
                   ),
                 ),
                 const SizedBox(width: 12),
                 Expanded(
                   child: FilledButton(
                     onPressed: _saving ? null : _save,
-                    child: Text(_saving ? 'Kaydediliyor…' : 'Kaydet'),
+                    child: Text(_saving ? 'Saving…' : 'Save'),
                   ),
                 ),
               ],
             ),
             const Divider(height: 32),
-            // Güç ayarları ayrı sayfada: buradaki Kaydet grubu yeniden kuruyor, oradaki
-            // kurmuyor. İkisini tek düğmeye katlamak kullanıcıya açıklanamazdı.
+            // Power settings are on a separate sheet: Save here re-forms the group, there it
+            // does not. Folding the two into one button could not be explained to the user.
             InkWell(
               onTap: _saving
                   ? null
@@ -212,7 +212,7 @@ class _GroupSettingsSheetState extends State<GroupSettingsSheet> {
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
-                          const Text('Pil ve boşta kapanma'),
+                          const Text('Battery and idle shutdown'),
                           Text(
                             widget.powerSummary,
                             style: Theme.of(context).textTheme.bodySmall,

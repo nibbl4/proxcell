@@ -3,29 +3,29 @@ package com.nibbl4.proxcell.net
 import com.nibbl4.proxcell.bridge.Channels
 
 /**
- * Proxy'nin kendi durumu — `P2pState` kalıbında, [toMap] ile köprüye serileşir.
+ * The proxy's own state - in the `P2pState` pattern, serialized to the bridge with [toMap].
  *
- * `net/` paketi `io.flutter`'dan hiçbir şey import etmiyor; `Channels` Flutter'dan
- * bağımsız bir sabit sözlüğü, o yüzden Aşama 4'ün servise taşıma işini bozmuyor
- * (`P2pState` de aynı şeyi yapıyor).
+ * The `net/` package imports nothing from `io.flutter`; `Channels` is a Flutter-independent
+ * constant vocabulary, so it does not break Stage 4's move into the service
+ * (`P2pState` does the same thing).
  */
 sealed interface ProxyState {
 
     fun toMap(): Map<String, Any?>
 
-    /** Dinleyici yok. Başlangıç hali ve `stop()` sonrası. */
+    /** No listener. The initial state and the state after `stop()`. */
     data object Stopped : ProxyState {
-        // Anahtarı atlamak, bir önceki yayının "listening"ini haritada bırakırdı:
-        // durum haritası yama değil, tam durum. Proxy durduğunda ekran durdu demeli.
+        // Skipping the key would leave the previous publish's "listening" in the map:
+        // the state map is a full state, not a patch. When the proxy stops the screen must say stopped.
         override fun toMap(): Map<String, Any?> = mapOf(
             Channels.StateKey.PROXY_STATUS to Channels.ProxyStatus.STOPPED,
         )
     }
 
     /**
-     * @param httpPort null ise HTTP portu açılamadı (örn. başka bir uygulama tutuyor) ve
-     *   proxy yalnız SOCKS5 ile çalışıyor. Yarım çalışmayı gizlememek için ayrı bir alan:
-     *   §7, sessiz başarısızlığı bu uygulamanın baş düşmanı sayıyor.
+     * @param httpPort if null the HTTP port could not be opened (e.g. another app holds it) and
+     *   the proxy works over SOCKS5 only. A separate field so as not to hide a half-working
+     *   state: section 7 counts silent failure as this app's chief enemy.
      */
     data class Listening(
         val address: String,
@@ -40,7 +40,7 @@ sealed interface ProxyState {
 
         override fun toString() =
             "$address:$socksPort (SOCKS5)" + (httpPort?.let { " + $address:$it (HTTP)" } ?: "") +
-                " dinleniyor"
+                " listening"
     }
 
     data class Failed(val reason: String) : ProxyState {

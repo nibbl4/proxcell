@@ -1,28 +1,28 @@
 package com.nibbl4.proxcell.bridge
 
 /**
- * Köprünün izin katmanından beklediği tek şey.
+ * The only thing the bridge expects from the permission layer.
  *
- * İzin *isteme* Activity'ye bağlı bir iş, ama izin *akışı* Flutter'da
- * (ARCHITECTURE.md §8, `features/setup/`). Arayüz burada duruyor ki
- * [ControlChannelHandler] Android API'lerini hiç görmesin.
+ * *Requesting* a permission is tied to the Activity, but the permission *flow* lives in
+ * Flutter (ARCHITECTURE.md section 8, `features/setup/`). The interface sits here so that
+ * [ControlChannelHandler] never sees Android APIs.
  */
 interface PermissionGateway {
 
-    /** [Status] değerlerinden biri. */
+    /** One of the [Status] values. */
     fun status(): String
 
-    /** Sistem diyaloğunu açar; sonuç [onResult]'a [Status] olarak gelir. */
+    /** Opens the system dialog; the result arrives at [onResult] as a [Status]. */
     fun request(onResult: (String) -> Unit)
 
-    /** Kalıcı ret durumunda tek çıkış yolu. */
+    /** The only way out in the permanently denied case. */
     fun openAppSettings()
 
     object Status {
         const val GRANTED = "granted"
         const val DENIED = "denied"
 
-        /** Kullanıcı "bir daha sorma" dedi — sadece ayarlardan açılabilir. */
+        /** The user said "don't ask again" - can only be enabled from settings. */
         const val PERMANENTLY_DENIED = "permanentlyDenied"
     }
 }

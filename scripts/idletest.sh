@@ -1,23 +1,24 @@
 #!/bin/bash
-# Proxcell — boşta zaman aşımının ölçüm enstrümanı (Aşama 3 / Adım 0).
+# Proxcell — the measurement instrument for the idle timeout (Stage 3 / Step 0).
 #
-# NE ÖLÇÜYOR: sessiz bir tünel kaç saniyede toplanıyor. Ölçülen borç şuydu — trafik
-# bittikten 60 sn sonra 20 tünel hâlâ açıktı (tarayıcı keep-alive'ı, rölede soTimeout=0),
-# yani bağlantı tavanının bir kısmı oturum boyunca doluydu.
+# WHAT IT MEASURES: how many seconds it takes for a silent tunnel to be collected. The measured
+# debt was this — 60 s after traffic ended, 20 tunnels were still open (browser keep-alive,
+# soTimeout=0 in the relay), i.e. part of the connection ceiling was occupied for the whole session.
 #
-# NEDEN USB ÜZERİNDEN: `adb forward` ile Mac kendi ağında kalıyor, yani pencere dakikalarca
-# sürebilir ve bu oturum kopmaz. Tarayıcıyla ölçmek Mac'i grupta tutmayı gerektirirdi.
+# WHY OVER USB: with `adb forward` the Mac stays on its own network, so the window can last
+# minutes and this session does not drop. Measuring with a browser would require keeping the Mac in the group.
 #
-# NASIL: python3 SOCKS5 el sıkışması yapıp tünelleri açıyor, her birinde gerçek bir TLS +
-# GET turu koşuyor (tarayıcı keep-alive'ının taklidi), sonra susuyor; her tünelin kapanma
-# anını saniyesiyle basıyor. Isıtma şart: ölçüldü ki hiç bayt taşımamış tünel bu operatörde
-# hedef ne olursa olsun ~15 sn'de kopuyor, yani süpürücüyü hiç test etmiyor. Telefon tarafı logcat'ten doğrulanıyor: kapatma bizim süpürücümüzden mi geldi
-# (`boşta kapatıldı` + closedIdle sayacı) yoksa karşı uçtan mı.
+# HOW: python3 does a SOCKS5 handshake and opens the tunnels, runs a real TLS + GET round on
+# each (imitating browser keep-alive), then goes quiet; it prints the moment each tunnel closes,
+# to the second. Warm-up is required: it was measured that a tunnel that never carried a byte is cut
+# at ~15 s on this carrier whatever the target is, so it does not test the sweeper at all.
+# The phone side is verified from logcat: did the close come from our sweeper
+# (`(idle` + the closedIdle counter) or from the far end.
 #
-# Kullanım: scripts/idletest.sh <bekleme_saniye> [tünel=5] [hedef=example.com:443]
+# Usage: scripts/idletest.sh <wait_seconds> [tunnels=5] [target=example.com:443]
 set -u
 
-WAIT="${1:?bekleme saniyesi gerekli}"
+WAIT="${1:?wait seconds required}"
 TUNNELS="${2:-5}"
 TARGET="${3:-example.com:443}"
 PORT="${PORT:-1080}"
@@ -25,7 +26,7 @@ ADB="${ADB:-$HOME/Library/Android/sdk/platform-tools/adb}"
 LOG=/tmp/proxcell-idle.log
 SAMPLES=/tmp/proxcell-idle.samples
 
-[ -x "$ADB" ] || { echo "adb bulunamadı: $ADB" >&2; exit 1; }
+[ -x "$ADB" ] || { echo "adb not found: $ADB" >&2; exit 1; }
 PORT_HEX=$(printf '%04X' "$PORT")
 est_count() {
   "$ADB" shell cat /proc/net/tcp6 /proc/net/tcp 2>/dev/null |
@@ -41,21 +42,21 @@ cleanup() {
 }
 trap cleanup EXIT
 
-# Ekran kapanırsa sistem uygulamayı donduruyor: accept() duruyor, süpürücünün 5 sn'lik tiki
-# duruyor, ölçüm çöpe gidiyor (belirti: logcat tamamen sessiz, hiçbir bağlantı ulaşmıyor).
-# Ön plan servisi Aşama 4'ün konusu; o gelene kadar pencere boyunca cihaz ayık tutuluyor.
-# KEYCODE_WAKEUP kullanıcı etkinliği sayılıyor, yani zaman aşımı sayacı sıfırlanıyor —
-# **hiçbir sistem ayarı değiştirilmiyor**, ne screen_off_timeout ne 'stay awake'.
+# If the screen turns off the system freezes the app: accept() stops, the sweeper's 5 s tick
+# stops, and the measurement is wasted (symptom: logcat completely silent, no connection arrives).
+# The foreground service of Stage 4 removed this; the device is kept awake for the window anyway.
+# KEYCODE_WAKEUP counts as user activity, so the timeout counter is reset —
+# **no system setting is changed**, neither screen_off_timeout nor 'stay awake'.
 "$ADB" shell input keyevent KEYCODE_WAKEUP
 ( while :; do sleep 15; "$ADB" shell input keyevent KEYCODE_WAKEUP >/dev/null 2>&1; done ) &
 AWAKE_PID=$!
 
-"$ADB" forward "tcp:$PORT" "tcp:$PORT" >/dev/null || { echo "adb forward kurulamadı" >&2; exit 1; }
+"$ADB" forward "tcp:$PORT" "tcp:$PORT" >/dev/null || { echo "adb forward could not be set up" >&2; exit 1; }
 TOP=$("$ADB" shell dumpsys activity activities 2>/dev/null |
   sed -n 's/.*topResumedActivity=ActivityRecord{[^ ]* [^ ]* \([^ ]*\).*/\1/p' | head -1)
 case "$TOP" in
   com.nibbl4.proxcell/*) : ;;
-  *) echo "UYARI ön planda Proxcell yok ($TOP) — ölçüm geçersiz olur, accept() donuyor" >&2 ;;
+  *) echo "WARNING Proxcell is not in the foreground ($TOP) — the measurement will be invalid, accept() freezes" >&2 ;;
 esac
 "$ADB" logcat -c
 "$ADB" logcat -s Proxcell:V > "$LOG" 2>&1 &
@@ -64,7 +65,7 @@ LOGCAT_PID=$!
 ( while :; do echo "$(date +%H:%M:%S) est=$(est_count)" >> "$SAMPLES"; sleep 5; done ) &
 SAMPLER_PID=$!
 
-echo "idletest: $TUNNELS sessiz tünel → $TARGET, ${WAIT}s bekleme (Mac çevrimiçi kalıyor)"
+echo "idletest: $TUNNELS silent tunnels → $TARGET, ${WAIT}s wait (the Mac stays online)"
 python3 - "$TUNNELS" "$TARGET" "$WAIT" "$PORT" <<'PYSRC'
 import select, socket, ssl, struct, sys, time
 
@@ -74,42 +75,42 @@ dport = int(dport)
 ctx = ssl.create_default_context()
 
 def open_tunnel():
-    """SOCKS5 el sikis -> TLS -> bir GET -> govdeyi bosalt. Donuste tunel BOSTA."""
+    """SOCKS5 handshake -> TLS -> one GET -> drain the body. On return the tunnel is IDLE."""
     s = socket.create_connection(("127.0.0.1", port), timeout=20)
     s.sendall(b"\x05\x01\x00")                       # VER | NMETHODS | no-auth
     if s.recv(2) != b"\x05\x00":
-        raise RuntimeError("no-auth reddedildi")
+        raise RuntimeError("no-auth was rejected")
     name = host.encode()
     s.sendall(b"\x05\x01\x00\x03" + bytes([len(name)]) + name + struct.pack("!H", dport))
     reply = s.recv(10)
     if len(reply) < 2 or reply[1] != 0:
         raise RuntimeError("REP 0x%02X" % (reply[1] if len(reply) > 1 else 255))
 
-    # NEDEN TLS + GET: olculdu (01.10) ki bu operatorde **hic bayt tasimamis** tunel hedef
-    # ne olursa olsun ~15 sn'de kopuyor (example.com 15.7s, Cloudflare 15.0s, tcpbin 15.3s),
-    # yani ham bir tunel bizim supurucumuzu hic test etmiyor. Toplanmasi gereken gercek borc
-    # zaten veri tasimis tarayici keep-alive baglantisi; bu yuzden tunel gercek bir istekle
-    # isitiliyor, sonra susuyor.
+    # WHY TLS + GET: it was measured that on this carrier a tunnel that **never carried a byte** is cut at
+    # ~15 s whatever the target is (example.com 15.7s, Cloudflare 15.0s, tcpbin 15.3s),
+    # so a raw tunnel does not test our sweeper at all. The real debt to be collected is
+    # a browser keep-alive connection that has already carried data; that is why the tunnel
+    # is warmed up with a real request and then goes quiet.
     if dport == 443:
         s = ctx.wrap_socket(s, server_hostname=host)
     s.sendall(
         b"GET / HTTP/1.1\r\nHost: " + name + b"\r\nConnection: keep-alive\r\n"
         b"User-Agent: proxcell-idletest\r\nAccept: */*\r\n\r\n"
     )
-    # Govdeyi bosalt: okunmamis bayt birakmak bosta olcumunu bozar (select hemen uyanir).
+    # Drain the body: leaving unread bytes would spoil the idle measurement (select wakes immediately).
     s.settimeout(3.0)
     got = 0
     try:
         while True:
             chunk = s.recv(65536)
             if not chunk:
-                raise RuntimeError("cevap ortasinda kapandi")
+                raise RuntimeError("closed mid-response")
             got += len(chunk)
     except (socket.timeout, TimeoutError):
         pass
     s.settimeout(None)
     if got == 0:
-        raise RuntimeError("cevap gelmedi")
+        raise RuntimeError("no response")
     return s, got
 
 live = {}
@@ -117,12 +118,12 @@ for i in range(count):
     try:
         s, got = open_tunnel()
         live[s] = i
-        print("  acildi #%d (cevap %d bayt, simdi bosta)" % (i, got), flush=True)
+        print("  opened #%d (response %d bytes, now idle)" % (i, got), flush=True)
     except Exception as e:
-        print("  ACILAMADI #%d: %s" % (i, e), flush=True)
+        print("  COULD NOT OPEN #%d: %s" % (i, e), flush=True)
 
-# Bosta saati tuneller isindiktan SONRA basliyor: telefondaki lastActivity de son baytta
-# duruyor, yani iki saat ayni ani gosteriyor.
+# The idle clock starts AFTER the tunnels have warmed up: lastActivity on the phone also
+# stops at the last byte, so the two clocks show the same moment.
 started = time.time()
 deadline = started + wait + 45
 closed = []
@@ -136,35 +137,35 @@ while live and time.time() < deadline:
         if not data:
             elapsed = time.time() - started
             closed.append((live[s], elapsed))
-            print("  KAPANDI #%d t=%.1fs" % (live[s], elapsed), flush=True)
+            print("  CLOSED #%d t=%.1fs" % (live[s], elapsed), flush=True)
             del live[s]
             s.close()
         else:
-            print("  veri geldi #%d (%d bayt) - bosta saati sifirlandi" % (live[s], len(data)), flush=True)
+            print("  data arrived #%d (%d bytes) - idle clock reset" % (live[s], len(data)), flush=True)
 
 print()
 if closed:
     times = [t for _, t in closed]
-    print("kapanan: %d/%d   ilk=%.1fs  son=%.1fs" % (len(closed), count, min(times), max(times)))
+    print("closed: %d/%d   first=%.1fs  last=%.1fs" % (len(closed), count, min(times), max(times)))
 else:
-    print("kapanan: 0/%d - hicbir tunel toplanmadi" % count)
+    print("closed: 0/%d - no tunnel was collected" % count)
 if live:
-    print("hala acik: %d (bekleme penceresi %ds + 45s pay doldu)" % (len(live), wait))
+    print("still open: %d (wait window %ds + 45s margin elapsed)" % (len(live), wait))
 for s in live:
     s.close()
 PYSRC
 
 sleep 2
 echo
-echo "### telefon tarafı doğrulaması"
-echo "-- boşta kapatma satırları (bizim süpürücümüz):"
-grep 'boşta' "$LOG" | tail -10
-echo "-- bizim süpürücümüz DIŞINDAKİ kapanışlar (karşı uç / operatör kapattıysa burada):"
-grep 'kapandı' "$LOG" | grep -v '(boşta' | tail -10
+echo "### phone-side verification"
+echo "-- idle-close lines (our sweeper):"
+grep '(idle' "$LOG" | tail -10
+echo "-- closes OTHER than our sweeper (if the far end / carrier closed, it shows here):"
+grep ' closed ' "$LOG" | grep -v '(idle' | tail -10
 echo "-- son [stats]:"
 grep '\[stats\]' "$LOG" | tail -2
-echo "-- OS tarafı soket sayımı (ilk ve son örnek):"
+echo "-- OS-side socket count (first and last sample):"
 head -1 "$SAMPLES"; tail -1 "$SAMPLES"
 echo
-echo "logcat: $LOG   örnekler: $SAMPLES"
-echo "### bitti"
+echo "logcat: $LOG   samples: $SAMPLES"
+echo "### done"

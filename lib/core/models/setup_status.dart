@@ -1,7 +1,7 @@
-/// Pil muafiyetinin hali — §7 savunma katmanı 2.
+/// State of the battery exemption — §7 defense layer 2.
 ///
-/// Elle yazıldı, `freezed` yok (`engine_state.dart` ile aynı gerekçe).
-/// Alan isimleri Kotlin tarafındaki `SetupGateway.Key` ile birebir.
+/// Hand-written, no `freezed` (same reasoning as `engine_state.dart`).
+/// Field names match `SetupGateway.Key` on the Kotlin side one to one.
 class SetupStatus {
   const SetupStatus({
     this.batteryExempt = false,
@@ -9,11 +9,11 @@ class SetupStatus {
     this.sleepScreenAvailable = false,
   });
 
-  /// Köprüden cevap gelene kadar geçerli olan varsayım.
+  /// Assumption that holds until the bridge replies.
   ///
-  /// `batteryPromptShown` burada **true**: bilinmezken alt sayfayı açmak, cevap geç
-  /// geldiği için kullanıcının önüne gereksiz bir sayfa atmak olurdu. Bir sonraki
-  /// başlatmada gerçek değerle açılır.
+  /// `batteryPromptShown` is **true** here: opening the sheet while the value is unknown
+  /// would throw an unnecessary sheet at the user because the reply arrived late. It opens
+  /// with the real value on the next start.
   static const SetupStatus unknown = SetupStatus(batteryPromptShown: true);
 
   factory SetupStatus.fromMap(Map<Object?, Object?> map) => SetupStatus(
@@ -22,15 +22,15 @@ class SetupStatus {
     sleepScreenAvailable: (map['sleepScreenAvailable'] as bool?) ?? false,
   );
 
-  /// `PowerManager.isIgnoringBatteryOptimizations` — **okunan** durum.
+  /// `PowerManager.isIgnoringBatteryOptimizations` — the **read** state.
   final bool batteryExempt;
 
-  /// Alt sayfa daha önce gösterildi mi (ikinci kez rahatsız etmemek için).
+  /// Whether the sheet was shown before (so the user is not bothered a second time).
   final bool batteryPromptShown;
 
-  /// Samsung'un bakım ekranı bu cihazda açılabiliyor mu.
+  /// Whether Samsung's device-care screen can be opened on this device.
   final bool sleepScreenAvailable;
 
-  /// Alt sayfa kendiliğinden açılmalı mı: muafiyet yok **ve** daha önce sorulmadı.
+  /// Whether the sheet should open by itself: no exemption **and** not asked before.
   bool get shouldPrompt => !batteryExempt && !batteryPromptShown;
 }

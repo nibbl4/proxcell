@@ -2,7 +2,7 @@ import 'package:flutter/material.dart';
 
 import 'app_colors.dart';
 
-/// Sıcak, minimal tema: kum/kömür zemin, tek terrakota vurgu, gölgesiz yüzeyler.
+/// Warm, minimal theme: sand/charcoal background, a single terracotta accent, flat surfaces.
 class AppTheme {
   const AppTheme._();
 

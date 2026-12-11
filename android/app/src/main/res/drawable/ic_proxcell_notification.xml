@@ -1,12 +1,12 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!--
-    Kalıcı bildirimin küçük simgesi.
+    Small icon of the persistent notification.
 
-    Sistem bu simgeyi maskeleyip tek renge boyuyor: yalnız şekil görünüyor, renk ve
-    gradyan yok sayılıyor. Bu yüzden launcher ikonu (bir bitmap) burada beyaz bir leke
-    olarak çıkardı — ayrı ve düz bir vektör gerekiyordu.
+    The system masks this icon and tints it a single color: only the shape shows, color and
+    gradient are ignored. That is why the launcher icon (a bitmap) would come out as a white
+    blob here — a separate, flat vector was needed.
 
-    Şekil: yayın halkası + merkez nokta. İki alt yol "evenOdd" ile halkayı veriyor.
+    Shape: a broadcast ring + a center dot. The two sub-paths give the ring through "evenOdd".
 -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     android:width="24dp"
