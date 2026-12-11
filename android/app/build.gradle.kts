@@ -27,6 +27,13 @@ android {
         versionName = flutter.versionName
     }
 
+    testOptions {
+        // JVM unit tests (src/test) cover the pure code: parsers, power rules, usage buckets.
+        // The few android.* calls on those paths (e.g. InetAddresses) return defaults instead
+        // of throwing, so tests stick to inputs that do not depend on them.
+        unitTests.isReturnDefaultValues = true
+    }
+
     buildTypes {
         release {
             // TODO: Add your own signing config for the release build.
@@ -44,4 +51,8 @@ kotlin {
 
 flutter {
     source = "../.."
+}
+
+dependencies {
+    testImplementation("junit:junit:4.13.2")
 }

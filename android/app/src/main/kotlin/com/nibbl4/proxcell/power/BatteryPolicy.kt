@@ -25,7 +25,7 @@ import android.os.BatteryManager
  *    the battery **drops** while `isCharging == true`. A pure "suspend if charging" removes the
  *    rule entirely in that state and the phone goes down to zero.
  *
- * The solution is the minute samples we already have: the last [WINDOW] samples are kept, and if
+ * The solution is the minute samples we already have: the last [BatteryRule.WINDOW] samples are kept, and if
  * "charging **and** has not dropped across the window" the rules are suspended. If it is
  * dropping they work normally and the message says so.
  */
@@ -36,85 +36,22 @@ class BatteryPolicy(context: Context) {
     private val manager =
         appContext.getSystemService(Context.BATTERY_SERVICE) as? BatteryManager
 
-    /** The last read percent; **-1 = could not be read**. */
-    var level: Int = UNKNOWN
-        private set
-
-    var charging: Boolean = false
-        private set
-
-    /** Whether the rules are suspended (charging and the battery is not dropping) - the `[health]` line writes this. */
-    var suspended: Boolean = false
-        private set
-
     /**
-     * The last [WINDOW] samples. The whole trend check is this: the start is compared with the end.
+     * The decision itself - pure, so it is unit tested without a device (DESIGN-DECISIONS
+     * section 12). This class only reads the battery and hands the reading over.
      */
-    private val samples = ArrayDeque<Int>()
+    private val rule = BatteryRule()
 
-    /** Whether the warning was given - for hysteresis (see [HYSTERESIS]). */
-    private var warned = false
+    val level: Int get() = rule.level
 
-    fun reset() {
-        samples.clear()
-        warned = false
-        suspended = false
-    }
+    val charging: Boolean get() = rule.charging
 
-    /**
-     * Reads the battery and makes the decision.
-     *
-     * @param warnPercent the warning threshold; **0 means off**.
-     * @param stopPercent the shutdown threshold; **0 means off**.
-     */
-    fun sample(warnPercent: Int, stopPercent: Int): BatteryDecision {
-        val read = readLevel()
-        val plugged = readCharging()
-        charging = plugged
-        if (read == UNKNOWN) {
-            // If the level cannot be read no decision is made: closing the tunnel on a guess
-            // would be an even worse form of the silent failure we are trying to solve.
-            level = UNKNOWN
-            suspended = false
-            return BatteryDecision.None
-        }
-        level = read
+    val suspended: Boolean get() = rule.suspended
 
-        samples.addLast(read)
-        while (samples.size > WINDOW) samples.removeFirst()
+    fun reset() = rule.reset()
 
-        // **The charger is not doubted until the window fills.** The first draft did the
-        // opposite (`samples.size < WINDOW` -> counted as "dropping") and that turned out to be a
-        // time-limited form of the very mistake we wanted to avoid: with the phone plugged in at
-        // 9% the rule would fire for the first ten minutes, i.e. the tunnel would close on a
-        // device the user just plugged in. By plugging in the user states their intent clearly;
-        // the right thing is to apply the rule only when there is **evidence of a drop**.
-        val draining = samples.size >= WINDOW && read < samples.first()
-        suspended = plugged && !draining
-        if (suspended) {
-            val hadWarned = warned
-            warned = false
-            return if (hadWarned) BatteryDecision.Cleared else BatteryDecision.None
-        }
-
-        if (stopPercent > 0 && read <= stopPercent) {
-            return BatteryDecision.Shutdown(read, plugged)
-        }
-
-        if (warnPercent > 0 && read <= warnPercent) {
-            if (warned) return BatteryDecision.None
-            warned = true
-            return BatteryDecision.Warn(read, plugged)
-        }
-
-        // Hysteresis: the warning resets only once the level rises clearly above the threshold.
-        // Resetting exactly at the threshold would hammer the notification on a 20% <-> 21% oscillation.
-        if (warned && warnPercent > 0 && read >= warnPercent + HYSTERESIS) {
-            warned = false
-            return BatteryDecision.Cleared
-        }
-        return BatteryDecision.None
-    }
+    fun sample(warnPercent: Int, stopPercent: Int): BatteryDecision =
+        rule.decide(readLevel(), readCharging(), warnPercent, stopPercent)
 
     /**
      * The line to add to the notification - **only when below the threshold**.
@@ -124,7 +61,7 @@ class BatteryPolicy(context: Context) {
      * side that knows the threshold and the suspend rule.
      */
     fun note(warnPercent: Int): String? {
-        if (level == UNKNOWN || warnPercent <= 0 || level > warnPercent) return null
+        if (level == BatteryRule.UNKNOWN || warnPercent <= 0 || level > warnPercent) return null
         return when {
             suspended -> "Battery %$level - charging, rule suspended"
             charging -> "Battery %$level - charging but dropping"
@@ -134,7 +71,7 @@ class BatteryPolicy(context: Context) {
 
     /** The `batt=` field of the `[health]` line. */
     fun describe(): String {
-        if (level == UNKNOWN) return "?"
+        if (level == BatteryRule.UNKNOWN) return "?"
         val suffix = when {
             suspended -> "/charging"
             charging -> "/charging-draining"
@@ -150,10 +87,10 @@ class BatteryPolicy(context: Context) {
         // synchronous call, no callback, so section 7's wake discipline is not broken.
         val sticky = runCatching {
             appContext.registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
-        }.getOrNull() ?: return UNKNOWN
+        }.getOrNull() ?: return BatteryRule.UNKNOWN
         val raw = sticky.getIntExtra(BatteryManager.EXTRA_LEVEL, -1)
         val scale = sticky.getIntExtra(BatteryManager.EXTRA_SCALE, -1)
-        if (raw < 0 || scale <= 0) return UNKNOWN
+        if (raw < 0 || scale <= 0) return BatteryRule.UNKNOWN
         return raw * 100 / scale
     }
 
@@ -163,22 +100,6 @@ class BatteryPolicy(context: Context) {
             appContext.registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
         }.getOrNull() ?: return false
         return sticky.getIntExtra(BatteryManager.EXTRA_PLUGGED, 0) != 0
-    }
-
-    private companion object {
-        const val UNKNOWN = -1
-
-        /**
-         * The trend window - the number of samples, i.e. minutes (tick is 60 s).
-         *
-         * Ten minutes: under the 5G + AP load the battery spends ~4-5 minutes per percent, so the
-         * window is long enough to catch a real drop and short enough not to delay the decision.
-         * **Whether the window is the right size has not been measured** - Step 4's round will show that too.
-         */
-        const val WINDOW = 10
-
-        /** How many points above the threshold the level must rise for the warning to re-arm. */
-        const val HYSTERESIS = 3
     }
 }
 
