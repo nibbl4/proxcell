@@ -1,4 +1,8 @@
-# Proxcell
+<p align="center">
+  <img src="docs/images/logo.png" alt="Proxcell logo" width="160">
+</p>
+
+<h1 align="center">Proxcell</h1>
 
 [![Platform](https://img.shields.io/badge/platform-Android%2013%2B-3ddc84?logo=android&logoColor=white)](#build)
 [![Engine](https://img.shields.io/badge/engine-Kotlin%20·%20java.nio-7f52ff?logo=kotlin&logoColor=white)](docs/ARCHITECTURE.md)
