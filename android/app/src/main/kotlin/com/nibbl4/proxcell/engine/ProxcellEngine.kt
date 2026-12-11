@@ -79,6 +79,8 @@ class ProxcellEngine(
      */
     private val peers = PeerTable(onDevicesChanged = ::publishCurrent)
 
+    private val clientNames = ClientNames(context)
+
     /**
      * Loopback permission for the measurement path - only in `debuggable` builds.
      *
@@ -268,7 +270,35 @@ class ProxcellEngine(
         put(Channels.StateKey.BATTERY_LEVEL, battery.level)
         put(Channels.StateKey.BATTERY_CHARGING, battery.charging)
         put(Channels.StateKey.BATTERY_WARNING, battery.note(power.batteryWarnPercent))
+
+        // The Devices tab rides on the same heartbeat - no second timer. Only while running:
+        // after Stop the list would describe a session that no longer exists.
+        put(Channels.StateKey.CLIENTS, if (running) clientList() else emptyList<Any>())
     }
+
+    private fun clientList(): List<Map<String, Any?>> = peers.snapshot().map { peer ->
+        val ip = peer[PeerTable.KEY_IP] as String
+        peer + (Channels.StateKey.CLIENT_NAME to clientNames.nameOf(ip))
+    }
+
+    /**
+     * Turns a device away for the rest of the session: new connections are refused at accept
+     * time and its open tunnels are closed now (see [PeerTable] for why it is per session).
+     */
+    override fun blockClient(ip: String) {
+        if (!peers.block(ip)) return
+        Log.i(TAG, "client blocked: $ip")
+        proxy?.disconnect(ip)
+        publishCurrent()
+    }
+
+    override fun unblockClient(ip: String) {
+        if (!peers.unblock(ip)) return
+        Log.i(TAG, "client unblocked: $ip")
+        publishCurrent()
+    }
+
+    override fun renameClient(ip: String, name: String) = clientNames.rename(ip, name)
 
     /**
      * The Wi-Fi wait timed out - close the engine, **leave the explanation on screen.**

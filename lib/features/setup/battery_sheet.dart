@@ -97,7 +97,9 @@ class _BatterySheet extends StatelessWidget {
       await action();
     } on PlatformException catch (e) {
       messenger.showSnackBar(
-        SnackBar(content: Text('Could not open the settings screen: ${e.message}')),
+        SnackBar(
+          content: Text('Could not open the settings screen: ${e.message}'),
+        ),
       );
     }
   }

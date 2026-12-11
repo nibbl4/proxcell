@@ -35,6 +35,11 @@ object Channels {
         const val GET_USAGE_HISTORY = "getUsageHistory"
         const val CLEAR_USAGE_HISTORY = "clearUsageHistory"
 
+        // --- Devices tab: argument "ip" (and "name" for rename); each answers with getState ---
+        const val BLOCK_CLIENT = "blockClient"
+        const val UNBLOCK_CLIENT = "unblockClient"
+        const val RENAME_CLIENT = "renameClient"
+
         /**
          * Idle shutdown and battery thresholds.
          *
@@ -144,6 +149,15 @@ object Channels {
          * view, this is what the notification and the tile show.
          */
         const val CLIENT_COUNT = "clientCount"
+
+        /**
+         * getState only: the session's client devices, newest activity first. Each entry carries
+         * the `PeerTable.KEY_*` fields plus [CLIENT_NAME].
+         */
+        const val CLIENTS = "clients"
+
+        /** The name the user gave the device, or null. */
+        const val CLIENT_NAME = "name"
 
         // --- getState only (pull) ---
         const val ACTIVE_CONNECTIONS = "activeConnections"

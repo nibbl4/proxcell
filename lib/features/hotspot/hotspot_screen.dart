@@ -17,7 +17,7 @@ import '../setup/battery_sheet.dart';
 import '../setup/permission_prompt.dart';
 import 'group_settings_sheet.dart';
 
-/// The app's **only** screen: status, start/stop, connection details, data counter.
+/// The control screen (first tab): status, start/stop, connection details, data counter.
 ///
 /// **Rebuilt for a lighter first-run experience.** The previous version greeted the user
 /// with two gates (a permission screen, a setup page) and the main screen itself was a
@@ -42,11 +42,16 @@ class HotspotScreen extends StatefulWidget {
     super.key,
     this.themeMode = ThemeMode.system,
     this.onThemeMode,
+    this.onPoll,
   });
 
   /// Current value of the theme picker and the callback invoked when it changes (owned by `main.dart`).
   final ThemeMode themeMode;
   final ValueChanged<ThemeMode>? onThemeMode;
+
+  /// Every heartbeat result is handed up, so other tabs (Devices) read the same `getState`
+  /// instead of running a second timer.
+  final ValueChanged<EngineState>? onPoll;
 
   @override
   State<HotspotScreen> createState() => _HotspotScreenState();
@@ -121,6 +126,7 @@ class _HotspotScreenState extends State<HotspotScreen>
     try {
       final state = await _bridge.currentState();
       if (!mounted) return;
+      widget.onPoll?.call(state);
       setState(() {
         _usage = state;
         // The window is kept here, not in `build`: reading the clock in `build`
@@ -451,7 +457,8 @@ class _StatusHeroState extends State<_StatusHero>
     final scheme = theme.colorScheme;
     final colors = context.appColors;
     final ready = state.isTunnelReady;
-    final pulsing = state.status == EngineStatus.starting ||
+    final pulsing =
+        state.status == EngineStatus.starting ||
         (state.status == EngineStatus.active && ready);
     if (pulsing && !_breath.isAnimating) {
       _breath.repeat(reverse: true);
@@ -460,7 +467,11 @@ class _StatusHeroState extends State<_StatusHero>
     }
 
     final (label, color, icon) = switch (state.status) {
-      EngineStatus.idle => ('Stopped', scheme.outline, Icons.power_settings_new_rounded),
+      EngineStatus.idle => (
+        'Stopped',
+        scheme.outline,
+        Icons.power_settings_new_rounded,
+      ),
       EngineStatus.starting => (
         'Starting…',
         colors.warning,
@@ -601,7 +612,10 @@ class _StatusHeroState extends State<_StatusHero>
   _Remedy? get _remedy {
     if (state.status == EngineStatus.failed) {
       return switch (state.errorCode) {
-        EngineErrorCode.wifiOff => _Remedy("Turn Wi-Fi on", bridge.openWifiPanel),
+        EngineErrorCode.wifiOff => _Remedy(
+          "Turn Wi-Fi on",
+          bridge.openWifiPanel,
+        ),
         EngineErrorCode.busy => _Remedy(
           'Open Wi-Fi settings',
           bridge.openWifiPanel,
@@ -940,7 +954,8 @@ class _BatteryChip extends StatelessWidget {
   @override
   Widget build(BuildContext context) => _NoticeRow(
     icon: Icons.battery_saver_outlined,
-    message: 'The phone may put the tunnel to sleep — battery permission not granted',
+    message:
+        'The phone may put the tunnel to sleep — battery permission not granted',
     onOpen: onOpen,
   );
 }
@@ -994,7 +1009,10 @@ class _NoticeRow extends StatelessWidget {
               Icon(icon, size: 20, color: warn),
               const SizedBox(width: 12),
               Expanded(child: Text(message, style: theme.textTheme.bodyMedium)),
-              Icon(Icons.chevron_right, color: theme.colorScheme.onSurfaceVariant),
+              Icon(
+                Icons.chevron_right,
+                color: theme.colorScheme.onSurfaceVariant,
+              ),
             ],
           ),
         ),
@@ -1032,7 +1050,10 @@ class _UsageRow extends StatelessWidget {
       padding: const EdgeInsets.only(left: 4),
       child: Row(
         children: [
-          stat('This session', state == null ? '—' : formatBytes(state.sessionBytes)),
+          stat(
+            'This session',
+            state == null ? '—' : formatBytes(state.sessionBytes),
+          ),
           stat('Total', state == null ? '—' : formatBytes(state.totalBytes)),
           IconButton(
             onPressed: onReset,

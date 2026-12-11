@@ -49,6 +49,14 @@ interface GroupController {
 
     fun clearUsageHistory()
 
+    /** Refuses a client device (by IP) for the rest of the session and closes its tunnels. */
+    fun blockClient(ip: String)
+
+    fun unblockClient(ip: String)
+
+    /** Gives a client device a name; a blank name removes it. */
+    fun renameClient(ip: String, name: String)
+
     /**
      * Called when the Activity dies.
      *

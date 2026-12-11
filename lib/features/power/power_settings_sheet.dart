@@ -88,7 +88,10 @@ class _PowerSettingsSheetState extends State<_PowerSettingsSheet> {
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            Text('Battery and idle shutdown', style: theme.textTheme.titleLarge),
+            Text(
+              'Battery and idle shutdown',
+              style: theme.textTheme.titleLarge,
+            ),
             const SizedBox(height: 24),
 
             Text('Idle shutdown', style: theme.textTheme.titleSmall),
@@ -219,7 +222,10 @@ class _PercentSlider extends StatelessWidget {
     final text = off ? 'Off' : '${value.round()}%';
     return Row(
       children: [
-        SizedBox(width: 76, child: Text(label, style: theme.textTheme.bodyMedium)),
+        SizedBox(
+          width: 76,
+          child: Text(label, style: theme.textTheme.bodyMedium),
+        ),
         Expanded(
           child: Slider(
             // The off state sits one point left of min on the slider: two extra switches for two

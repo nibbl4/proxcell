@@ -75,6 +75,23 @@ class ControlChannelHandler(
                 result.success(controller.usageHistory())
             }
 
+            Channels.Method.BLOCK_CLIENT,
+            Channels.Method.UNBLOCK_CLIENT,
+            Channels.Method.RENAME_CLIENT,
+            -> {
+                val ip = call.argument<String>("ip")
+                if (ip.isNullOrBlank()) {
+                    result.error("invalidArgument", "ip is required", null)
+                    return
+                }
+                when (call.method) {
+                    Channels.Method.BLOCK_CLIENT -> controller.blockClient(ip)
+                    Channels.Method.UNBLOCK_CLIENT -> controller.unblockClient(ip)
+                    else -> controller.renameClient(ip, call.argument<String>("name").orEmpty())
+                }
+                result.success(controller.currentState())
+            }
+
             Channels.Method.PERMISSION_STATUS -> result.success(permissions.status())
 
             // No answer is given until the system dialog closes.

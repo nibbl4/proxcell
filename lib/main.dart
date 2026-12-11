@@ -61,8 +61,9 @@ class _ProxcellAppState extends State<ProxcellApp> {
             statusBarColor: Colors.transparent,
             systemNavigationBarColor: Colors.transparent,
             statusBarIconBrightness: dark ? Brightness.light : Brightness.dark,
-            systemNavigationBarIconBrightness:
-                dark ? Brightness.light : Brightness.dark,
+            systemNavigationBarIconBrightness: dark
+                ? Brightness.light
+                : Brightness.dark,
           ),
           child: child!,
         );

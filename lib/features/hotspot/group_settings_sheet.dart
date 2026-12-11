@@ -119,7 +119,10 @@ class _GroupSettingsSheetState extends State<GroupSettingsSheet> {
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            Text('Network settings', style: Theme.of(context).textTheme.titleLarge),
+            Text(
+              'Network settings',
+              style: Theme.of(context).textTheme.titleLarge,
+            ),
             const SizedBox(height: 20),
             TextField(
               controller: _name,

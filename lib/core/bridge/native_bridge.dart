@@ -79,7 +79,9 @@ class NativeBridge {
       return GroupSettings.fromMap(map ?? const {});
     } on PlatformException catch (e) {
       if (e.code == 'invalidSettings') {
-        throw InvalidSettingsException(e.message ?? 'Settings could not be saved');
+        throw InvalidSettingsException(
+          e.message ?? 'Settings could not be saved',
+        );
       }
       rethrow;
     }
@@ -95,9 +97,7 @@ class NativeBridge {
     final map = await _control.invokeMethod<Map<Object?, Object?>>(
       'getPowerSettings',
     );
-    return map == null
-        ? PowerSettings.fallback
-        : PowerSettings.fromMap(map);
+    return map == null ? PowerSettings.fallback : PowerSettings.fromMap(map);
   }
 
   /// Saves; the thresholds take effect on the next service tick, **the group does not drop.**
@@ -110,20 +110,18 @@ class NativeBridge {
     required int batteryStopPercent,
   }) async {
     try {
-      final map = await _control.invokeMethod<Map<Object?, Object?>>(
-        'savePowerSettings',
-        {
-          'idleShutdownMinutes': idleShutdownMinutes,
-          'batteryWarnPercent': batteryWarnPercent,
-          'batteryStopPercent': batteryStopPercent,
-        },
-      );
-      return map == null
-          ? PowerSettings.fallback
-          : PowerSettings.fromMap(map);
+      final map = await _control
+          .invokeMethod<Map<Object?, Object?>>('savePowerSettings', {
+            'idleShutdownMinutes': idleShutdownMinutes,
+            'batteryWarnPercent': batteryWarnPercent,
+            'batteryStopPercent': batteryStopPercent,
+          });
+      return map == null ? PowerSettings.fallback : PowerSettings.fromMap(map);
     } on PlatformException catch (e) {
       if (e.code == 'invalidSettings') {
-        throw InvalidSettingsException(e.message ?? 'Settings could not be saved');
+        throw InvalidSettingsException(
+          e.message ?? 'Settings could not be saved',
+        );
       }
       rethrow;
     }
@@ -145,6 +143,29 @@ class NativeBridge {
   Future<UsageHistory> clearUsageHistory() async => UsageHistory.fromList(
     await _control.invokeMethod<List<Object?>>('clearUsageHistory'),
   );
+
+  // --- Devices tab: each call answers with a fresh `getState` ---
+
+  Future<EngineState> blockClient(String ip) => _clientCall('blockClient', ip);
+
+  Future<EngineState> unblockClient(String ip) =>
+      _clientCall('unblockClient', ip);
+
+  /// A blank [name] removes the name.
+  Future<EngineState> renameClient(String ip, String name) =>
+      _clientCall('renameClient', ip, name: name);
+
+  Future<EngineState> _clientCall(
+    String method,
+    String ip, {
+    String? name,
+  }) async {
+    final map = await _control.invokeMethod<Map<Object?, Object?>>(method, {
+      'ip': ip,
+      'name': ?name,
+    });
+    return map == null ? EngineState.initial : EngineState.fromMap(map);
+  }
 
   // --- permission flow (§4.5: a single permission, NEARBY_WIFI_DEVICES) ---
   //

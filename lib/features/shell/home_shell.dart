@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
 
+import '../../core/models/engine_state.dart';
+import '../clients/clients_screen.dart';
 import '../hotspot/hotspot_screen.dart';
 import '../usage/usage_screen.dart';
 
@@ -21,6 +23,15 @@ class HomeShell extends StatefulWidget {
 class _HomeShellState extends State<HomeShell> {
   int _index = 0;
 
+  /// The latest heartbeat (`getState`), shared with the Devices tab — one timer for the app.
+  final ValueNotifier<EngineState?> _latest = ValueNotifier(null);
+
+  @override
+  void dispose() {
+    _latest.dispose();
+    super.dispose();
+  }
+
   @override
   Widget build(BuildContext context) {
     return Scaffold(
@@ -30,8 +41,10 @@ class _HomeShellState extends State<HomeShell> {
           HotspotScreen(
             themeMode: widget.themeMode,
             onThemeMode: widget.onThemeMode,
+            onPoll: (state) => _latest.value = state,
           ),
-          UsageScreen(visible: _index == 1),
+          ClientsScreen(state: _latest),
+          UsageScreen(visible: _index == 2),
         ],
       ),
       bottomNavigationBar: NavigationBar(
@@ -41,6 +54,10 @@ class _HomeShellState extends State<HomeShell> {
           NavigationDestination(
             icon: Icon(Icons.wifi_tethering_rounded),
             label: 'Hotspot',
+          ),
+          NavigationDestination(
+            icon: Icon(Icons.devices_rounded),
+            label: 'Devices',
           ),
           NavigationDestination(
             icon: Icon(Icons.bar_chart_rounded),

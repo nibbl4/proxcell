@@ -56,6 +56,13 @@ class ProxyServiceClient(private val context: Context) : GroupController {
 
     override fun clearUsageHistory() = EngineHolder.of(context).clearUsageHistory()
 
+    override fun blockClient(ip: String) = EngineHolder.of(context).blockClient(ip)
+
+    override fun unblockClient(ip: String) = EngineHolder.of(context).unblockClient(ip)
+
+    override fun renameClient(ip: String, name: String) =
+        EngineHolder.of(context).renameClient(ip, name)
+
     /**
      * **Deliberately empty - this line is the essence of this step.**
      *

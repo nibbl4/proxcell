@@ -7,6 +7,8 @@
 /// Field names must match `Channels.StateKey` on the Kotlin side one to one.
 library;
 
+import 'client_info.dart';
+
 enum EngineStatus {
   idle,
   starting,
@@ -119,6 +121,8 @@ class EngineState {
     this.batteryLevel = -1,
     this.batteryCharging = false,
     this.batteryWarning,
+    this.clientCount = 0,
+    this.clients = const [],
   });
 
   /// Assumption that holds until the first state arrives from the bridge.
@@ -153,6 +157,8 @@ class EngineState {
     batteryLevel: (map['batteryLevel'] as int?) ?? -1,
     batteryCharging: (map['batteryCharging'] as bool?) ?? false,
     batteryWarning: map['batteryWarning'] as String?,
+    clientCount: (map['clientCount'] as int?) ?? 0,
+    clients: ClientInfo.listFrom(map['clients']),
   );
 
   final EngineStatus status;
@@ -246,6 +252,13 @@ class EngineState {
   /// threshold and the "charging but battery still dropping" rule. Having the screen
   /// fetch the threshold separately and compare would keep a copy of the rule in two places.
   final String? batteryWarning;
+
+  /// Devices using the proxy (open connection or traffic in the last 5 minutes), counted
+  /// by IP at the proxy layer — what the notification shows.
+  final int clientCount;
+
+  /// The session's devices for the Devices tab; **only on `getState`**, empty on the stream.
+  final List<ClientInfo> clients;
 
   int get sessionBytes => sessionUp + sessionDown;
   int get totalBytes => totalUp + totalDown;

@@ -25,9 +25,9 @@ class PowerSettings {
     batteryWarnPercent: (map['batteryWarnPercent'] as int?) ?? 20,
     batteryStopPercent: (map['batteryStopPercent'] as int?) ?? 10,
     idleChoices:
-        (map['idleChoices'] as List<Object?>?)
-            ?.whereType<int>()
-            .toList(growable: false) ??
+        (map['idleChoices'] as List<Object?>?)?.whereType<int>().toList(
+          growable: false,
+        ) ??
         const [0, 10, 15, 30],
     warnMin: (map['warnMin'] as int?) ?? 5,
     warnMax: (map['warnMax'] as int?) ?? 50,

@@ -99,7 +99,10 @@ class _UsageScreenState extends State<UsageScreen> {
             PopupMenuButton<void>(
               tooltip: 'More',
               itemBuilder: (_) => [
-                PopupMenuItem(onTap: _clear, child: const Text('Clear history')),
+                PopupMenuItem(
+                  onTap: _clear,
+                  child: const Text('Clear history'),
+                ),
               ],
             ),
         ],
