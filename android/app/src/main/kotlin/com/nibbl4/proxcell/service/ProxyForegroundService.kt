@@ -170,6 +170,7 @@ class ProxyForegroundService : Service() {
         engine.start()
         ticker.removeCallbacks(tick)
         ticker.postDelayed(tick, TICK_MS)
+        ProxyTileService.refresh(this)
         Log.i(TAG, "foreground service started (connectedDevice)")
     }
 
@@ -190,6 +191,7 @@ class ProxyForegroundService : Service() {
         foregrounded = false
         stopForeground(STOP_FOREGROUND_REMOVE)
         stopSelf()
+        ProxyTileService.refresh(this)
         Log.i(TAG, "foreground service stopped")
     }
 

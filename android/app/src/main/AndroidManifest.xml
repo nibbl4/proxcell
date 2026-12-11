@@ -87,6 +87,21 @@
             android:foregroundServiceType="connectedDevice"
             android:stopWithTask="false"/>
 
+        <!-- Quick Settings tile: start/stop from the shade. BIND_QUICK_SETTINGS_TILE is what the
+             system must hold to bind it - not a permission the app requests (§8 table unchanged).
+             ACTIVE_TILE is not used: the tile is refreshed with requestListeningState when the
+             service starts or stops. -->
+        <service
+            android:name=".service.ProxyTileService"
+            android:exported="true"
+            android:icon="@drawable/ic_proxcell_notification"
+            android:label="Proxcell"
+            android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
+            <intent-filter>
+                <action android:name="android.service.quicksettings.action.QS_TILE"/>
+            </intent-filter>
+        </service>
+
         <!-- The trigger for death detection (Stage 4 / Step 2).
 
              enabled="false" is deliberate: the component is enabled only during the "tunnel is
