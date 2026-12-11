@@ -1,0 +1,69 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1100 540" width="1100" height="540" role="img" aria-labelledby="t d">
+  <title id="t">Proxcell architecture</title>
+  <desc id="d">A laptop connects over Wi-Fi Direct to the phone. On the phone a Flutter UI talks to a Kotlin foreground service over a MethodChannel and an EventChannel. The service runs the Wi-Fi Direct group, a SOCKS5 and HTTP proxy and a cellular binder, and reaches the internet over the cellular network.</desc>
+  <defs>
+    <marker id="a" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M1 1.5 8 5 1 8.5z" fill="#A39889"/></marker>
+    <marker id="g" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M1 1.5 8 5 1 8.5z" fill="#8DB87A"/></marker>
+    <marker id="o" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M1 1.5 8 5 1 8.5z" fill="#E07A52"/></marker>
+    <style>
+      .sans{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Helvetica,Arial,sans-serif}
+      .mono{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace}
+      .h{font-weight:700;fill:#EDE6DC}.d{fill:#A39889}.k{fill:#EDE6DC}
+    </style>
+  </defs>
+  <rect width="1100" height="540" rx="24" fill="#16130D"/>
+
+  <!-- laptop -->
+  <rect x="32" y="262" width="168" height="124" rx="16" fill="#211D18" stroke="#352F28"/>
+  <text x="116" y="316" text-anchor="middle" class="sans h" font-size="20">Laptop</text>
+  <text x="116" y="342" text-anchor="middle" class="sans d" font-size="14">SOCKS5 / HTTP</text>
+  <text x="116" y="362" text-anchor="middle" class="sans d" font-size="14">client</text>
+
+  <!-- wifi direct -->
+  <path d="M200 324 H330" stroke="#A39889" stroke-width="2" fill="none" marker-end="url(#a)"/>
+  <text x="265" y="304" text-anchor="middle" class="sans d" font-size="14">Wi-Fi Direct</text>
+
+  <!-- phone -->
+  <rect x="300" y="28" width="610" height="484" rx="24" fill="none" stroke="#352F28" stroke-width="2" stroke-dasharray="2 8" stroke-linecap="round"/>
+  <text x="332" y="62" class="sans d" font-size="13" letter-spacing="2">PHONE</text>
+
+  <!-- flutter -->
+  <rect x="332" y="82" width="546" height="76" rx="16" fill="#211D18" stroke="#352F28"/>
+  <text x="358" y="114" class="sans h" font-size="20">Flutter</text>
+  <text x="358" y="140" class="sans d" font-size="14">UI only. No socket code.</text>
+
+  <!-- channels -->
+  <path d="M520 158 V218" stroke="#E07A52" stroke-width="2" fill="none" marker-end="url(#o)"/>
+  <text x="534" y="184" class="mono k" font-size="13">MethodChannel</text>
+  <text x="534" y="203" class="sans d" font-size="12">commands</text>
+  <path d="M728 218 V158" stroke="#8DB87A" stroke-width="2" fill="none" marker-end="url(#g)"/>
+  <text x="742" y="184" class="mono k" font-size="13">EventChannel</text>
+  <text x="742" y="203" class="sans d" font-size="12">state stream</text>
+
+  <!-- kotlin engine -->
+  <rect x="332" y="218" width="546" height="270" rx="16" fill="#211D18" stroke="#E07A52" stroke-opacity=".55"/>
+  <text x="358" y="252" class="sans h" font-size="20">Foreground service <tspan class="d" font-weight="400">· Kotlin engine</tspan></text>
+  <line x1="358" y1="268" x2="852" y2="268" stroke="#352F28"/>
+
+  <g class="mono" font-size="15">
+    <circle cx="364" cy="300" r="4" fill="#E07A52"/><text x="380" y="305" class="h">P2pGroupManager</text>
+    <circle cx="364" cy="346" r="4" fill="#E07A52"/><text x="380" y="351" class="h">NioProxyServer</text>
+    <circle cx="364" cy="392" r="4" fill="#E07A52"/><text x="380" y="397" class="h">CellularBinder</text>
+    <circle cx="364" cy="438" r="4" fill="#E07A52"/><text x="380" y="443" class="h">power/ · service/</text>
+  </g>
+  <g class="sans d" font-size="15">
+    <text x="610" y="305">Wi-Fi Direct group</text>
+    <text x="610" y="351">SOCKS5 + HTTP, one thread</text>
+    <text x="610" y="397">pins sockets to cellular</text>
+    <text x="610" y="443">idle &amp; battery policy, death detection</text>
+  </g>
+
+  <!-- cellular -->
+  <path d="M878 392 H982" stroke="#8DB87A" stroke-width="2" fill="none" marker-end="url(#g)"/>
+  <text x="938" y="372" text-anchor="middle" class="sans d" font-size="14">cellular</text>
+
+  <!-- internet -->
+  <rect x="990" y="332" width="90" height="120" rx="16" fill="#211D18" stroke="#352F28"/>
+  <text x="1035" y="384" text-anchor="middle" class="sans h" font-size="18">Internet</text>
+  <circle cx="1035" cy="414" r="5" fill="#8DB87A"/>
+</svg>

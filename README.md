@@ -1,13 +1,13 @@
 <p align="center">
-  <img src="docs/images/logo.png" alt="Proxcell logo" width="160">
+  <img src="docs/images/banner.png" alt="Proxcell — turn an Android phone into a Wi-Fi access point whose traffic leaves through a proxy on the phone." width="100%">
 </p>
 
-<h1 align="center">Proxcell</h1>
-
+<p align="center">
 [![Platform](https://img.shields.io/badge/platform-Android%2013%2B-3ddc84?logo=android&logoColor=white)](#build)
 [![Engine](https://img.shields.io/badge/engine-Kotlin%20·%20java.nio-7f52ff?logo=kotlin&logoColor=white)](docs/ARCHITECTURE.md)
 [![UI](https://img.shields.io/badge/UI-Flutter-02569b?logo=flutter&logoColor=white)](#architecture)
 [![License](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
+</p>
 
 **Turn an Android phone into a Wi-Fi access point whose traffic leaves through a proxy
 running on the phone itself.** Laptops connect to the phone over Wi-Fi Direct and reach the
@@ -26,10 +26,9 @@ In Proxcell the laptop's packet **terminates on the phone**. The phone reads the
 opens a brand-new socket to the destination. What leaves is a packet the kernel has just
 created: TTL 64, never forwarded, the phone's own traffic.
 
-```
-laptop ──TCP──► proxy on the phone ──new socket──► cellular network ──► destination
-          (ends here)          (starts here)
-```
+<p align="center">
+  <img src="docs/images/flow.svg" alt="The laptop's TCP connection ends at the proxy on the phone; the proxy opens a new socket on the cellular network towards the destination." width="100%">
+</p>
 
 **The proxy is a blind relay.** TLS is negotiated between the laptop and the destination;
 the proxy only carries bytes. There is no TLS library, certificate handling or decryption
@@ -61,21 +60,9 @@ anywhere in the codebase — doing otherwise would require a root certificate on
 All networking lives in Kotlin; Flutter is only the UI. A headless Flutter engine would cost
 30–50 MB of RAM and make the process the first one Android kills.
 
-```
-┌───────────────────────────────────────────────┐
-│  Flutter — UI only                            │
-└──────────┬─────────────────────────▲──────────┘
-           │ MethodChannel           │ EventChannel
-           │ (commands)              │ (state stream)
-┌──────────▼─────────────────────────┴──────────┐
-│  Foreground service — Kotlin engine           │
-│   P2pGroupManager   Wi-Fi Direct group        │
-│   NioProxyServer    SOCKS5 + HTTP, 1 thread   │
-│   CellularBinder    pins sockets to cellular  │
-│   power/ · service/ idle & battery policy,    │
-│                     death detection           │
-└───────────────────────────────────────────────┘
-```
+<p align="center">
+  <img src="docs/images/architecture.svg" alt="Architecture: a laptop reaches the phone over Wi-Fi Direct; on the phone a Flutter UI talks to a Kotlin foreground service over a MethodChannel and an EventChannel; the service runs the Wi-Fi Direct group, the SOCKS5/HTTP proxy and the cellular binder and reaches the internet over cellular." width="100%">
+</p>
 
 Deeper reading:
 
