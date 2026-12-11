@@ -2079,3 +2079,10 @@ Hepsi `scripts/` altında. **Varsayılan yol USB'dir**: Mac ağdan düşmez, otu
 | adb | PATH'te değil: `~/Library/Android/sdk/platform-tools/adb` |
 
 Emülatörde Wi-Fi Direct çalışmıyor (§11) — Adım 3'ten itibaren doğrulama test device üzerinde.
+
+## 11.12 — Arayüz teması (sıcak minimal, aydınlık/karanlık)
+
+- `lib/shared/theme/` (renk paleti `ThemeExtension` + `AppTheme.light/dark`); Manrope + JetBrains Mono `assets/fonts/` altında gömülü (OFL).
+- Tema modu (Sistem/Aydınlık/Karanlık) AppBar'daki menüden seçiliyor, native `UiPrefs` ile kalıcı (`getThemeMode`/`setThemeMode`).
+- Açılış/pencere zemini `values{,-night}/colors.xml` (`proxcell_bg`).
+- Cihazda doğrulandı: karanlık + aydınlık "Tünel hazır" ekranı. Doğrulanmadı: kalıcılık (yeniden başlatma canlı tüneli keseceği için denenmedi), Kapalı/Hata durumları aydınlıkta, alt sayfalar.

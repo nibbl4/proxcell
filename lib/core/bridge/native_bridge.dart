@@ -1,3 +1,4 @@
+import 'package:flutter/material.dart' show ThemeMode;
 import 'package:flutter/services.dart';
 
 import '../models/engine_state.dart';
@@ -188,6 +189,21 @@ class NativeBridge {
 
   Future<void> openInternetPanel() =>
       _control.invokeMethod<void>('openInternetPanel');
+
+  /// Tema tercihi: `system` | `light` | `dark`. Kalıcılık native tarafta (`UiPrefs`).
+  Future<ThemeMode> themeMode() async {
+    final raw = await _control.invokeMethod<String>('getThemeMode');
+    return _parseTheme(raw);
+  }
+
+  Future<void> setThemeMode(ThemeMode mode) =>
+      _control.invokeMethod<String>('setThemeMode', {'mode': mode.name});
+
+  static ThemeMode _parseTheme(String? raw) => switch (raw) {
+    'light' => ThemeMode.light,
+    'dark' => ThemeMode.dark,
+    _ => ThemeMode.system,
+  };
 
   /// Akış başlamadan önceki tek seferlik durum sorgusu.
   Future<EngineState> currentState() async {

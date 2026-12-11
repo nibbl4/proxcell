@@ -9,6 +9,8 @@ import '../../core/models/group_settings.dart';
 import '../../core/models/power_settings.dart';
 import '../../core/models/setup_status.dart';
 import '../../shared/format.dart';
+import '../../shared/theme/app_colors.dart';
+import '../../shared/theme/app_theme.dart';
 import '../power/power_settings_sheet.dart';
 import '../setup/battery_sheet.dart';
 import '../setup/permission_prompt.dart';
@@ -32,7 +34,15 @@ import 'group_settings_sheet.dart';
 /// nadir. Bayt sayaçları akışta **yok** — bir sayfa yüklemede binlerce kez değişiyorlar;
 /// onlar [_pollUsage] ile ve yalnız ekran öndeyken çekiliyor.
 class HotspotScreen extends StatefulWidget {
-  const HotspotScreen({super.key});
+  const HotspotScreen({
+    super.key,
+    this.themeMode = ThemeMode.system,
+    this.onThemeMode,
+  });
+
+  /// Tema seçicinin şu anki değeri ve değişince çağrılacak geri çağrı (`main.dart` sahibi).
+  final ThemeMode themeMode;
+  final ValueChanged<ThemeMode>? onThemeMode;
 
   @override
   State<HotspotScreen> createState() => _HotspotScreenState();
@@ -275,6 +285,22 @@ class _HotspotScreenState extends State<HotspotScreen>
       appBar: AppBar(
         title: const Text('Proxcell'),
         actions: [
+          if (widget.onThemeMode != null)
+            PopupMenuButton<ThemeMode>(
+              tooltip: 'Tema',
+              icon: Icon(switch (widget.themeMode) {
+                ThemeMode.light => Icons.light_mode_outlined,
+                ThemeMode.dark => Icons.dark_mode_outlined,
+                ThemeMode.system => Icons.brightness_auto_outlined,
+              }),
+              initialValue: widget.themeMode,
+              onSelected: widget.onThemeMode,
+              itemBuilder: (_) => const [
+                PopupMenuItem(value: ThemeMode.system, child: Text('Sistem')),
+                PopupMenuItem(value: ThemeMode.light, child: Text('Aydınlık')),
+                PopupMenuItem(value: ThemeMode.dark, child: Text('Karanlık')),
+              ],
+            ),
           IconButton(
             onPressed: () => _openSettings(_usage?.isActive ?? false),
             icon: const Icon(Icons.tune_rounded),
@@ -380,7 +406,7 @@ const Duration _pollInterval = Duration(seconds: 2);
 /// Eski ekranda bu bilgi üç ayrı karta (`_StatusBadge`, `_ProxyCard`, `_ErrorCard`)
 /// dağılmıştı ve üçü aynı anda görünebiliyordu. Burada tek bir yüzey var: büyük durum
 /// halkası, tek cümlelik gerekçe, ve varsa çözüm düğmesi.
-class _StatusHero extends StatelessWidget {
+class _StatusHero extends StatefulWidget {
   const _StatusHero({
     required this.state,
     required this.cellularSettled,
@@ -392,22 +418,53 @@ class _StatusHero extends StatelessWidget {
   final NativeBridge bridge;
 
   @override
+  State<_StatusHero> createState() => _StatusHeroState();
+}
+
+class _StatusHeroState extends State<_StatusHero>
+    with SingleTickerProviderStateMixin {
+  /// Dış halkanın "nefesi" — yalnız tünel hazırken ve kuruluyorken dönüyor; kapalıyken
+  /// durağan (§7: boşta arayüz de boşta).
+  late final AnimationController _breath = AnimationController(
+    vsync: this,
+    duration: const Duration(milliseconds: 2400),
+  );
+
+  EngineState get state => widget.state;
+  bool get cellularSettled => widget.cellularSettled;
+  NativeBridge get bridge => widget.bridge;
+
+  @override
+  void dispose() {
+    _breath.dispose();
+    super.dispose();
+  }
+
+  @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
+    final colors = context.appColors;
     final ready = state.isTunnelReady;
+    final pulsing = state.status == EngineStatus.starting ||
+        (state.status == EngineStatus.active && ready);
+    if (pulsing && !_breath.isAnimating) {
+      _breath.repeat(reverse: true);
+    } else if (!pulsing && _breath.isAnimating) {
+      _breath.stop();
+    }
 
     final (label, color, icon) = switch (state.status) {
-      EngineStatus.idle => ('Kapalı', scheme.outline, Icons.wifi_tethering_off),
+      EngineStatus.idle => ('Kapalı', scheme.outline, Icons.power_settings_new_rounded),
       EngineStatus.starting => (
         'Kuruluyor…',
-        scheme.tertiary,
+        colors.warning,
         Icons.wifi_tethering,
       ),
       EngineStatus.active when ready => (
         'Tünel hazır',
-        Colors.green.shade700,
-        Icons.vpn_lock_rounded,
+        colors.success,
+        Icons.lock_outline_rounded,
       ),
       EngineStatus.active => (
         'Tünel hazır değil',
@@ -426,20 +483,47 @@ class _StatusHero extends StatelessWidget {
     return Column(
       children: [
         const SizedBox(height: 12),
-        Container(
-          width: 108,
-          height: 108,
-          decoration: BoxDecoration(
-            shape: BoxShape.circle,
-            color: color.withValues(alpha: 0.12),
-          ),
-          child: Icon(icon, size: 48, color: color),
+        AnimatedBuilder(
+          animation: _breath,
+          builder: (context, _) {
+            final t = pulsing ? Curves.easeInOut.transform(_breath.value) : 0.0;
+            return SizedBox(
+              width: 150,
+              height: 150,
+              child: Stack(
+                alignment: Alignment.center,
+                children: [
+                  Container(
+                    width: 120 + 30 * t,
+                    height: 120 + 30 * t,
+                    decoration: BoxDecoration(
+                      shape: BoxShape.circle,
+                      color: color.withValues(alpha: 0.07 * (1 - t * 0.5)),
+                    ),
+                  ),
+                  Container(
+                    width: 100,
+                    height: 100,
+                    decoration: BoxDecoration(
+                      shape: BoxShape.circle,
+                      color: color.withValues(alpha: 0.14),
+                    ),
+                    child: Icon(icon, size: 40, color: color),
+                  ),
+                ],
+              ),
+            );
+          },
         ),
-        const SizedBox(height: 16),
-        Text(
-          label,
-          textAlign: TextAlign.center,
-          style: theme.textTheme.headlineSmall?.copyWith(color: color),
+        const SizedBox(height: 12),
+        AnimatedSwitcher(
+          duration: const Duration(milliseconds: 220),
+          child: Text(
+            label,
+            key: ValueKey(label),
+            textAlign: TextAlign.center,
+            style: theme.textTheme.headlineMedium?.copyWith(color: color),
+          ),
         ),
         const SizedBox(height: 6),
         Text(
@@ -646,7 +730,7 @@ class _LaptopSetupCardState extends State<_LaptopSetupCard> {
         child: ListTile(
           leading: Icon(
             Icons.check_circle_rounded,
-            color: theme.colorScheme.primary,
+            color: context.appColors.success,
           ),
           title: const Text('Dizüstü telefondan geçiyor'),
           trailing: TextButton(
@@ -733,8 +817,8 @@ class _LaptopSetupCardState extends State<_LaptopSetupCard> {
               width: double.infinity,
               padding: const EdgeInsets.symmetric(vertical: 12, horizontal: 14),
               decoration: BoxDecoration(
-                color: theme.colorScheme.surfaceContainerHighest,
-                borderRadius: BorderRadius.circular(10),
+                color: context.appColors.surface2,
+                borderRadius: BorderRadius.circular(14),
               ),
               // Bölünmüş bir adres yanlış yazılıyor: tek satır, gerekirse küçülerek.
               child: FittedBox(
@@ -743,7 +827,7 @@ class _LaptopSetupCardState extends State<_LaptopSetupCard> {
                   address,
                   maxLines: 1,
                   style: theme.textTheme.titleLarge?.copyWith(
-                    fontFamily: 'monospace',
+                    fontFamily: AppTheme.mono,
                     fontWeight: FontWeight.w600,
                   ),
                 ),
@@ -824,7 +908,7 @@ class _CopyRow extends StatelessWidget {
                 SelectableText(
                   value,
                   style: Theme.of(context).textTheme.titleMedium?.copyWith(
-                    fontFamily: mono ? 'monospace' : null,
+                    fontFamily: mono ? AppTheme.mono : null,
                     letterSpacing: mono ? 1.2 : null,
                   ),
                 ),
@@ -849,53 +933,19 @@ class _BatteryChip extends StatelessWidget {
   final VoidCallback onOpen;
 
   @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    return Card(
-      margin: EdgeInsets.zero,
-      color: theme.colorScheme.secondaryContainer,
-      child: InkWell(
-        onTap: onOpen,
-        borderRadius: BorderRadius.circular(12),
-        child: Padding(
-          padding: const EdgeInsets.fromLTRB(16, 12, 12, 12),
-          child: Row(
-            children: [
-              Icon(
-                Icons.battery_saver_outlined,
-                size: 20,
-                color: theme.colorScheme.onSecondaryContainer,
-              ),
-              const SizedBox(width: 12),
-              Expanded(
-                child: Text(
-                  'Telefon tüneli uyutabilir — pil izni verilmedi',
-                  style: theme.textTheme.bodyMedium?.copyWith(
-                    color: theme.colorScheme.onSecondaryContainer,
-                  ),
-                ),
-              ),
-              Icon(
-                Icons.chevron_right,
-                color: theme.colorScheme.onSecondaryContainer,
-              ),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
+  Widget build(BuildContext context) => _NoticeRow(
+    icon: Icons.battery_saver_outlined,
+    message: 'Telefon tüneli uyutabilir — pil izni verilmedi',
+    onOpen: onOpen,
+  );
 }
 
 /// Pil azaldı — ayar sayfasına götüren satır.
 ///
-/// [_BatteryChip]'in ikizi ve bilerek: aynı `Card` + `InkWell` düzeni, farklı iş. İkisi
-/// aynı anda görünebilir (muafiyet yok **ve** pil düşük) çünkü farklı şey söylüyorlar —
-/// biri "telefon tüneli uyutabilir", diğeri "tünel kendiliğinden kapanacak".
-///
 /// **Metin native taraftan geliyor** (`BatteryPolicy.note`): eşiği ve "şarjda ama pil
 /// düşüyor" kuralını bilen taraf orası. Burada eşik karşılaştırması yapmak kuralın
-/// kopyasını iki yerde tutmak olurdu.
+/// kopyasını iki yerde tutmak olurdu. İkisi aynı anda görünebilir: biri "telefon tüneli
+/// uyutabilir", diğeri "tünel kendiliğinden kapanacak".
 class _BatteryWarnChip extends StatelessWidget {
   const _BatteryWarnChip({required this.message, required this.onOpen});
 
@@ -903,36 +953,43 @@ class _BatteryWarnChip extends StatelessWidget {
   final VoidCallback onOpen;
 
   @override
+  Widget build(BuildContext context) => _NoticeRow(
+    icon: Icons.battery_alert_outlined,
+    message: message,
+    onOpen: onOpen,
+  );
+}
+
+/// Ortak uyarı satırı: amber tonlu, kenarsız, dokunulabilir.
+class _NoticeRow extends StatelessWidget {
+  const _NoticeRow({
+    required this.icon,
+    required this.message,
+    required this.onOpen,
+  });
+
+  final IconData icon;
+  final String message;
+  final VoidCallback onOpen;
+
+  @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    return Card(
-      margin: EdgeInsets.zero,
-      color: theme.colorScheme.tertiaryContainer,
+    final warn = context.appColors.warning;
+    return Material(
+      color: warn.withValues(alpha: 0.12),
+      borderRadius: BorderRadius.circular(16),
+      clipBehavior: Clip.antiAlias,
       child: InkWell(
         onTap: onOpen,
-        borderRadius: BorderRadius.circular(12),
         child: Padding(
           padding: const EdgeInsets.fromLTRB(16, 12, 12, 12),
           child: Row(
             children: [
-              Icon(
-                Icons.battery_alert_outlined,
-                size: 20,
-                color: theme.colorScheme.onTertiaryContainer,
-              ),
+              Icon(icon, size: 20, color: warn),
               const SizedBox(width: 12),
-              Expanded(
-                child: Text(
-                  message,
-                  style: theme.textTheme.bodyMedium?.copyWith(
-                    color: theme.colorScheme.onTertiaryContainer,
-                  ),
-                ),
-              ),
-              Icon(
-                Icons.chevron_right,
-                color: theme.colorScheme.onTertiaryContainer,
-              ),
+              Expanded(child: Text(message, style: theme.textTheme.bodyMedium)),
+              Icon(Icons.chevron_right, color: theme.colorScheme.onSurfaceVariant),
             ],
           ),
         ),
@@ -956,29 +1013,30 @@ class _UsageRow extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final state = usage;
-    return Row(
-      children: [
-        Icon(
-          Icons.swap_vert_rounded,
-          size: 20,
-          color: theme.colorScheme.onSurfaceVariant,
-        ),
-        const SizedBox(width: 10),
-        Expanded(
-          child: Text(
-            state == null
-                ? 'Veri sayacı yükleniyor…'
-                : 'Bu oturum ${formatBytes(state.sessionBytes)} · '
-                      'toplam ${formatBytes(state.totalBytes)}',
-            style: theme.textTheme.bodyMedium,
+    Widget stat(String label, String value) => Expanded(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(label, style: theme.textTheme.labelMedium),
+          const SizedBox(height: 2),
+          Text(value, style: theme.textTheme.titleMedium),
+        ],
+      ),
+    );
+    return Padding(
+      padding: const EdgeInsets.only(left: 4),
+      child: Row(
+        children: [
+          stat('Bu oturum', state == null ? '—' : formatBytes(state.sessionBytes)),
+          stat('Toplam', state == null ? '—' : formatBytes(state.totalBytes)),
+          IconButton(
+            onPressed: onReset,
+            icon: const Icon(Icons.restart_alt_rounded, size: 20),
+            color: theme.colorScheme.onSurfaceVariant,
+            tooltip: 'Toplam sayacı sıfırla',
           ),
-        ),
-        IconButton(
-          onPressed: onReset,
-          icon: const Icon(Icons.restart_alt_rounded, size: 20),
-          tooltip: 'Toplam sayacı sıfırla',
-        ),
-      ],
+        ],
+      ),
     );
   }
 }
@@ -997,22 +1055,19 @@ class _PrimaryAction extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final style = FilledButton.styleFrom(
-      minimumSize: const Size.fromHeight(56),
-      textStyle: Theme.of(context).textTheme.titleMedium,
-    );
-
+    const size = Size.fromHeight(56);
+    // Aktifken vurgu durum göstergesinde; Durdur nötr ve kenar çizgili kalıyor.
     if (state.isActive) {
-      return FilledButton.tonalIcon(
+      return OutlinedButton.icon(
         onPressed: onStop,
-        style: style,
+        style: OutlinedButton.styleFrom(minimumSize: size),
         icon: const Icon(Icons.stop_rounded),
         label: const Text('Durdur'),
       );
     }
     return FilledButton.icon(
       onPressed: state.isBusy ? null : onStart,
-      style: style,
+      style: FilledButton.styleFrom(minimumSize: size),
       icon: const Icon(Icons.play_arrow_rounded),
       label: Text(state.isBusy ? 'Kuruluyor…' : 'Başlat'),
     );

@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../../core/bridge/native_bridge.dart';
 import '../../core/models/group_settings.dart';
+import '../../shared/theme/app_theme.dart';
 
 /// Ağ adı ve parolayı düzenleme formu.
 ///
@@ -112,105 +113,120 @@ class _GroupSettingsSheetState extends State<GroupSettingsSheet> {
         20,
         20 + MediaQuery.viewInsetsOf(context).bottom,
       ),
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Text('Ağ ayarları', style: Theme.of(context).textTheme.titleLarge),
-          const SizedBox(height: 20),
-          TextField(
-            controller: _name,
-            onChanged: (_) => _clearError(),
-            maxLength: widget.settings.maxNameLength,
-            textCapitalization: TextCapitalization.none,
-            autocorrect: false,
-            decoration: InputDecoration(
-              labelText: 'Ağ adı',
-              // Önek değiştirilemiyor ve alanın solunda duruyor: kullanıcı
-              // kaydedilemeyecek bir SSID yazamıyor, hata yolu hiç oluşmuyor.
-              prefixText: widget.settings.prefix,
-              border: const OutlineInputBorder(),
-              helperText: 'Dizüstünde görünecek ağ adı',
+      // Klavye açıkken ekran yetmiyor: içerik kayabilmeli, yoksa alt satır taşıyor.
+      child: SingleChildScrollView(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Text('Ağ ayarları', style: Theme.of(context).textTheme.titleLarge),
+            const SizedBox(height: 20),
+            TextField(
+              controller: _name,
+              onChanged: (_) => _clearError(),
+              maxLength: widget.settings.maxNameLength,
+              textCapitalization: TextCapitalization.none,
+              autocorrect: false,
+              decoration: InputDecoration(
+                labelText: 'Ağ adı',
+                // Önek değiştirilemiyor ve alanın solunda duruyor: kullanıcı
+                // kaydedilemeyecek bir SSID yazamıyor, hata yolu hiç oluşmuyor.
+                prefixText: widget.settings.prefix,
+                border: const OutlineInputBorder(),
+                helperText: 'Dizüstünde görünecek ağ adı',
+              ),
             ),
-          ),
-          const SizedBox(height: 12),
-          TextField(
-            controller: _pass,
-            onChanged: (_) => _clearError(),
-            autocorrect: false,
-            enableSuggestions: false,
-            style: const TextStyle(fontFamily: 'monospace', letterSpacing: 1.2),
-            decoration: InputDecoration(
-              labelText: 'Parola',
-              border: const OutlineInputBorder(),
-              helperText:
-                  'En az ${widget.settings.minPassphraseLength} karakter',
-            ),
-          ),
-          if (_error != null) ...[
             const SizedBox(height: 12),
-            Text(_error!, style: TextStyle(color: scheme.error)),
-          ],
-          const SizedBox(height: 16),
-          Text(
-            widget.groupLive
-                ? 'Kaydedince grup yeni ad ve parolayla yeniden kurulur: '
-                      'bağlı dizüstü düşer ve yeniden bağlanman gerekir.'
-                : 'Yeni değerler bir sonraki başlatmada geçerli olur.',
-            style: Theme.of(context).textTheme.bodySmall,
-          ),
-          const SizedBox(height: 20),
-          Row(
-            children: [
-              Expanded(
-                child: OutlinedButton(
-                  onPressed: _saving
-                      ? null
-                      : () => Navigator.of(context).pop(GroupSheetResult.dismissed),
-                  child: const Text('Vazgeç'),
-                ),
+            TextField(
+              controller: _pass,
+              onChanged: (_) => _clearError(),
+              autocorrect: false,
+              enableSuggestions: false,
+              style: const TextStyle(
+                fontFamily: AppTheme.mono,
+                letterSpacing: 1.2,
               ),
-              const SizedBox(width: 12),
-              Expanded(
-                child: FilledButton(
-                  onPressed: _saving ? null : _save,
-                  child: Text(_saving ? 'Kaydediliyor…' : 'Kaydet'),
-                ),
-              ),
-            ],
-          ),
-          const Divider(height: 32),
-          // Güç ayarları ayrı sayfada: buradaki Kaydet grubu yeniden kuruyor, oradaki
-          // kurmuyor. İkisini tek düğmeye katlamak kullanıcıya açıklanamazdı.
-          InkWell(
-            onTap: _saving
-                ? null
-                : () => Navigator.of(context).pop(GroupSheetResult.openPower),
-            borderRadius: BorderRadius.circular(12),
-            child: Padding(
-              padding: const EdgeInsets.symmetric(vertical: 12, horizontal: 4),
-              child: Row(
-                children: [
-                  Icon(Icons.battery_saver_outlined, size: 20, color: scheme.primary),
-                  const SizedBox(width: 12),
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        const Text('Pil ve boşta kapanma'),
-                        Text(
-                          widget.powerSummary,
-                          style: Theme.of(context).textTheme.bodySmall,
-                        ),
-                      ],
-                    ),
-                  ),
-                  const Icon(Icons.chevron_right),
-                ],
+              decoration: InputDecoration(
+                labelText: 'Parola',
+                border: const OutlineInputBorder(),
+                helperText:
+                    'En az ${widget.settings.minPassphraseLength} karakter',
               ),
             ),
-          ),
-        ],
+            if (_error != null) ...[
+              const SizedBox(height: 12),
+              Text(_error!, style: TextStyle(color: scheme.error)),
+            ],
+            const SizedBox(height: 16),
+            Text(
+              widget.groupLive
+                  ? 'Kaydedince grup yeni ad ve parolayla yeniden kurulur: '
+                        'bağlı dizüstü düşer ve yeniden bağlanman gerekir.'
+                  : 'Yeni değerler bir sonraki başlatmada geçerli olur.',
+              style: Theme.of(context).textTheme.bodySmall,
+            ),
+            const SizedBox(height: 20),
+            Row(
+              children: [
+                Expanded(
+                  child: OutlinedButton(
+                    onPressed: _saving
+                        ? null
+                        : () => Navigator.of(
+                            context,
+                          ).pop(GroupSheetResult.dismissed),
+                    child: const Text('Vazgeç'),
+                  ),
+                ),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: FilledButton(
+                    onPressed: _saving ? null : _save,
+                    child: Text(_saving ? 'Kaydediliyor…' : 'Kaydet'),
+                  ),
+                ),
+              ],
+            ),
+            const Divider(height: 32),
+            // Güç ayarları ayrı sayfada: buradaki Kaydet grubu yeniden kuruyor, oradaki
+            // kurmuyor. İkisini tek düğmeye katlamak kullanıcıya açıklanamazdı.
+            InkWell(
+              onTap: _saving
+                  ? null
+                  : () => Navigator.of(context).pop(GroupSheetResult.openPower),
+              borderRadius: BorderRadius.circular(12),
+              child: Padding(
+                padding: const EdgeInsets.symmetric(
+                  vertical: 12,
+                  horizontal: 4,
+                ),
+                child: Row(
+                  children: [
+                    Icon(
+                      Icons.battery_saver_outlined,
+                      size: 20,
+                      color: scheme.primary,
+                    ),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          const Text('Pil ve boşta kapanma'),
+                          Text(
+                            widget.powerSummary,
+                            style: Theme.of(context).textTheme.bodySmall,
+                          ),
+                        ],
+                      ),
+                    ),
+                    const Icon(Icons.chevron_right),
+                  ],
+                ),
+              ),
+            ),
+          ],
+        ),
       ),
     );
   }

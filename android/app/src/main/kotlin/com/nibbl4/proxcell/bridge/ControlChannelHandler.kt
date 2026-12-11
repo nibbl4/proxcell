@@ -15,6 +15,7 @@ class ControlChannelHandler(
     private val permissions: PermissionGateway,
     private val setup: SetupGateway,
     private val screens: SystemScreenGateway,
+    private val ui: UiPrefs,
 ) : MethodChannel.MethodCallHandler {
 
     override fun onMethodCall(call: MethodCall, result: MethodChannel.Result) {
@@ -97,6 +98,13 @@ class ControlChannelHandler(
             Channels.Method.MARK_BATTERY_PROMPT_SHOWN -> {
                 setup.markBatteryPromptShown()
                 result.success(null)
+            }
+
+            Channels.Method.GET_THEME_MODE -> result.success(ui.themeMode)
+
+            Channels.Method.SET_THEME_MODE -> {
+                ui.themeMode = call.argument<String>("mode").orEmpty()
+                result.success(ui.themeMode)
             }
 
             // --- hata kartlarının çözüm düğmeleri ---

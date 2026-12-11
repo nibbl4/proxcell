@@ -4,6 +4,7 @@ import com.nibbl4.proxcell.bridge.Channels
 import com.nibbl4.proxcell.bridge.ControlChannelHandler
 import com.nibbl4.proxcell.bridge.GroupController
 import com.nibbl4.proxcell.bridge.StateEventStreamer
+import com.nibbl4.proxcell.bridge.UiPrefs
 import com.nibbl4.proxcell.engine.EngineHolder
 import com.nibbl4.proxcell.engine.StateListener
 import com.nibbl4.proxcell.permission.BatteryExemption
@@ -71,7 +72,7 @@ class MainActivity : FlutterActivity() {
 
         MethodChannel(messenger, Channels.CONTROL)
             .setMethodCallHandler(
-                ControlChannelHandler(controller, permissions, setup, screens),
+                ControlChannelHandler(controller, permissions, setup, screens, UiPrefs(applicationContext)),
             )
 
         EventChannel(messenger, Channels.STATE)

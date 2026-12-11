@@ -63,6 +63,10 @@ object Channels {
         /** Alt sayfa gösterildi — bir daha kendiliğinden açılmıyor. */
         const val MARK_BATTERY_PROMPT_SHOWN = "markBatteryPromptShown"
 
+        // --- arayüz tercihi: tema modu (system | light | dark) ---
+        const val GET_THEME_MODE = "getThemeMode"
+        const val SET_THEME_MODE = "setThemeMode"
+
         // --- hata kartlarının çözüm düğmeleri (Adım 1b) ---
 
         const val OPEN_WIFI_PANEL = "openWifiPanel"
