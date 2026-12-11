@@ -6,6 +6,7 @@
   <a href="#build"><img src="https://img.shields.io/badge/platform-Android%2013%2B-3ddc84?logo=android&logoColor=white" alt="Platform"></a>
   <a href="docs/ARCHITECTURE.md"><img src="https://img.shields.io/badge/engine-Kotlin%20·%20java.nio-7f52ff?logo=kotlin&logoColor=white" alt="Engine"></a>
   <a href="#architecture"><img src="https://img.shields.io/badge/UI-Flutter-02569b?logo=flutter&logoColor=white" alt="UI"></a>
+  <a href="https://github.com/nibbl4/proxcell/actions/workflows/ci.yml"><img src="https://github.com/nibbl4/proxcell/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue" alt="License"></a>
 </p>
 
