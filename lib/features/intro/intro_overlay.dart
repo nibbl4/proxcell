@@ -4,6 +4,8 @@ import 'dart:ui' show PathMetric;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import '../../shared/wordmark.dart';
+
 /// Cold-start intro: the logo settles in, a green line leaves its dot, runs one full lap
 /// around the logo and drops into the wordmark, which appears on impact; then the overlay
 /// fades away onto the control screen. Pure Flutter animation: no packages, no native code.
@@ -123,8 +125,15 @@ class _IntroOverlayState extends State<IntroOverlay>
                               opacity: wordIn,
                               child: Transform.scale(
                                 // A short knock from the line's impact.
-                                scale: 0.86 + 0.14 * Curves.easeOutBack.transform(wordIn),
-                                child: const _Wordmark(),
+                                scale:
+                                    0.86 +
+                                    0.14 * Curves.easeOutBack.transform(wordIn),
+                                child: const Wordmark(
+                                  fontSize: 30,
+                                  color: Color(0xFFEDE6DC),
+                                  dotColor: Color(0xFF8DB87A),
+                                  fontFamily: 'Manrope',
+                                ),
                               ),
                             ),
                           ),
@@ -144,31 +153,6 @@ class _IntroOverlayState extends State<IntroOverlay>
 
 double _span(double v, double from, double to, [Curve c = Curves.linear]) =>
     c.transform(((v - from) / (to - from)).clamp(0.0, 1.0));
-
-class _Wordmark extends StatelessWidget {
-  const _Wordmark();
-
-  @override
-  Widget build(BuildContext context) => const Text.rich(
-    TextSpan(
-      children: [
-        TextSpan(text: 'P', style: TextStyle(color: Color(0xFFE07A52))),
-        TextSpan(text: 'roxcell'),
-        TextSpan(text: '.', style: TextStyle(color: Color(0xFF8DB87A))),
-      ],
-    ),
-    textAlign: TextAlign.center,
-    style: TextStyle(
-      color: Color(0xFFEDE6DC),
-      fontFamily: 'Manrope',
-      fontSize: 30,
-      fontWeight: FontWeight.w800,
-      letterSpacing: -1.0,
-      height: 1.2,
-      decoration: TextDecoration.none,
-    ),
-  );
-}
 
 /// Timeline of the line, as fractions of the whole intro.
 abstract final class _Orbit {
@@ -242,11 +226,13 @@ class _OrbitPainter extends CustomPainter {
     final route = _route();
     final len = route.length;
 
-    final head = _span(v, _Orbit.start, _Orbit.impact, Curves.easeInOutCubic) * len;
+    final head =
+        _span(v, _Orbit.start, _Orbit.impact, Curves.easeInOutCubic) * len;
     final trail = len * 0.22;
     final tail = v < _Orbit.impact
         ? math.max(0.0, head - trail)
-        : len - trail * (1 - _span(v, _Orbit.impact, _Orbit.gone, Curves.easeIn));
+        : len -
+              trail * (1 - _span(v, _Orbit.impact, _Orbit.gone, Curves.easeIn));
 
     if (head - tail > 0.5) {
       final seg = route.extractPath(tail, head);

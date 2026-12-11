@@ -11,6 +11,7 @@ import '../../core/models/setup_status.dart';
 import '../../shared/format.dart';
 import '../../shared/theme/app_colors.dart';
 import '../../shared/theme/app_theme.dart';
+import '../../shared/wordmark.dart';
 import '../power/power_settings_sheet.dart';
 import '../setup/battery_sheet.dart';
 import '../setup/permission_prompt.dart';
@@ -286,29 +287,7 @@ class _HotspotScreenState extends State<HotspotScreen>
   Widget build(BuildContext context) {
     return Scaffold(
       appBar: AppBar(
-        // Wordmark: heavy weight, tight tracking, the "P" in the dark theme's terracotta and
-        // the logo's green dot as the full stop.
-        title: Text.rich(
-          TextSpan(
-            children: [
-              const TextSpan(
-                text: 'P',
-                style: TextStyle(color: Color(0xFFE07A52)),
-              ),
-              const TextSpan(text: 'roxcell'),
-              TextSpan(
-                text: '.',
-                style: TextStyle(color: context.appColors.success),
-              ),
-            ],
-          ),
-          style: const TextStyle(
-            fontSize: 26,
-            fontWeight: FontWeight.w800,
-            letterSpacing: -0.9,
-            height: 1.1,
-          ),
-        ),
+        title: Wordmark(fontSize: 26, dotColor: context.appColors.success),
         actions: [
           if (widget.onThemeMode != null)
             PopupMenuButton<ThemeMode>(
