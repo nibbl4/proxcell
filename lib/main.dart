@@ -2,8 +2,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import 'core/bridge/native_bridge.dart';
-import 'features/hotspot/hotspot_screen.dart';
 import 'features/intro/intro_overlay.dart';
+import 'features/shell/home_shell.dart';
 import 'shared/theme/app_theme.dart';
 
 void main() => runApp(const ProxcellApp());
@@ -70,7 +70,7 @@ class _ProxcellAppState extends State<ProxcellApp> {
       // No gate: the control screen is already running underneath the intro.
       home: Stack(
         children: [
-          HotspotScreen(themeMode: mode, onThemeMode: _setMode),
+          HomeShell(themeMode: mode, onThemeMode: _setMode),
           if (_showIntro)
             Positioned.fill(
               child: IntroOverlay(

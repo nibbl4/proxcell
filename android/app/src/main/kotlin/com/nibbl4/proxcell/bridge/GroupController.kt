@@ -44,6 +44,11 @@ interface GroupController {
     /** Resets the persistent data counter. */
     fun resetUsage()
 
+    /** Bytes per day, oldest first: `[{day: "2026-12-12", up, down}]`. */
+    fun usageHistory(): List<Map<String, Any?>>
+
+    fun clearUsageHistory()
+
     /**
      * Called when the Activity dies.
      *

@@ -31,6 +31,10 @@ object Channels {
 
         const val RESET_USAGE = "resetUsage"
 
+        /** Per-day byte history for the Usage tab (pulled when the tab opens). */
+        const val GET_USAGE_HISTORY = "getUsageHistory"
+        const val CLEAR_USAGE_HISTORY = "clearUsageHistory"
+
         /**
          * Idle shutdown and battery thresholds.
          *

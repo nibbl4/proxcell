@@ -2,6 +2,7 @@ package com.nibbl4.proxcell.engine
 
 import android.content.Context
 import android.util.Log
+import java.time.LocalDate
 
 /**
  * The **persistent** total of carried bytes.
@@ -43,6 +44,15 @@ class UsageStore(context: Context) {
     var sessionDown: Long = 0L
         private set
 
+    /**
+     * Per-day history, in its own prefs file: one key per day, so a commit rewrites only the
+     * days that changed instead of a growing blob. Fed the same deltas as the totals.
+     */
+    private val historyPrefs = context.applicationContext
+        .getSharedPreferences(HISTORY_PREFS, Context.MODE_PRIVATE)
+
+    private val history = UsageBuckets.fromStored(historyPrefs.all)
+
     private var baseUp = 0L
     private var baseDown = 0L
     private var lastCommit = 0L
@@ -82,6 +92,9 @@ class UsageStore(context: Context) {
             totalDown += deltaDown
             sessionDown += deltaDown
         }
+        // Attributed to the day it was observed on. Observation runs at least once a minute
+        // while the tunnel is up, so at most a minute of traffic can land on the wrong side of midnight.
+        history.add(LocalDate.now(), deltaUp, deltaDown)
         dirty = true
         val now = System.currentTimeMillis()
         if (now - lastCommit >= COMMIT_INTERVAL_MS) commit(now)
@@ -91,6 +104,21 @@ class UsageStore(context: Context) {
     @Synchronized
     fun flush() {
         if (dirty) commit(System.currentTimeMillis())
+    }
+
+    /** `[{day, up, down}]`, oldest first - the Usage tab. Includes what is not on disk yet. */
+    @Synchronized
+    fun history(): List<Map<String, Any?>> = history.list()
+
+    /**
+     * Deletes the day history. Separate from [reset] on purpose: resetting the running counter
+     * (for example at the start of a billing period) must not erase the past months.
+     */
+    @Synchronized
+    fun clearHistory() {
+        history.clear()
+        historyPrefs.edit().clear().apply()
+        Log.i(TAG, "usage history cleared")
     }
 
     @Synchronized
@@ -110,6 +138,14 @@ class UsageStore(context: Context) {
         lastCommit = now
         dirty = false
         prefs.edit().putLong(KEY_UP, totalUp).putLong(KEY_DOWN, totalDown).apply()
+        val removed = history.prune(LocalDate.now(), HISTORY_DAYS)
+        val changed = history.drainDirty()
+        if (removed.isNotEmpty() || changed.isNotEmpty()) {
+            historyPrefs.edit().apply {
+                removed.forEach { remove(it) }
+                changed.forEach { (day, value) -> putString(day, value) }
+            }.apply()
+        }
     }
 
     private companion object {
@@ -117,6 +153,10 @@ class UsageStore(context: Context) {
         const val KEY_UP = "totalBytesUp"
         const val KEY_DOWN = "totalBytesDown"
         const val COMMIT_INTERVAL_MS = 60_000L
+        const val HISTORY_PREFS = "proxcell_usage_history"
+
+        /** A bit over a year: enough to compare a month with the same month last year. */
+        const val HISTORY_DAYS = 400L
         const val TAG = "Proxcell"
     }
 }

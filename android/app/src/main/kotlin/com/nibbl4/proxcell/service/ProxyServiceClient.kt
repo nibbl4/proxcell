@@ -52,6 +52,10 @@ class ProxyServiceClient(private val context: Context) : GroupController {
 
     override fun resetUsage() = EngineHolder.of(context).resetUsage()
 
+    override fun usageHistory(): List<Map<String, Any?>> = EngineHolder.of(context).usageHistory()
+
+    override fun clearUsageHistory() = EngineHolder.of(context).clearUsageHistory()
+
     /**
      * **Deliberately empty - this line is the essence of this step.**
      *

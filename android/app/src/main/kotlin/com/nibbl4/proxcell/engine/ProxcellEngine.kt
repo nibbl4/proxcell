@@ -537,6 +537,14 @@ class ProxcellEngine(
         publishCurrent()
     }
 
+    override fun usageHistory(): List<Map<String, Any?>> {
+        // Fold in what the proxy carried since the last tick, so today's bar matches the counter.
+        pollUsage()
+        return usage.history()
+    }
+
+    override fun clearUsageHistory() = usage.clearHistory()
+
     override fun dispose() {
         running = false
         ledger.markStopped(RunExit.DISPOSED)

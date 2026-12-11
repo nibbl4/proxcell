@@ -5,6 +5,7 @@ import '../models/engine_state.dart';
 import '../models/group_settings.dart';
 import '../models/power_settings.dart';
 import '../models/setup_status.dart';
+import '../models/usage_history.dart';
 
 /// Counterpart of `PermissionGateway.Status` on the Kotlin side.
 enum PermissionStatus {
@@ -134,6 +135,16 @@ class NativeBridge {
     );
     return map == null ? EngineState.initial : EngineState.fromMap(map);
   }
+
+  /// Bytes per day for the Usage tab. Pulled when the tab is shown, not polled.
+  Future<UsageHistory> usageHistory() async => UsageHistory.fromList(
+    await _control.invokeMethod<List<Object?>>('getUsageHistory'),
+  );
+
+  /// Deletes the day history; the running total counter is not touched.
+  Future<UsageHistory> clearUsageHistory() async => UsageHistory.fromList(
+    await _control.invokeMethod<List<Object?>>('clearUsageHistory'),
+  );
 
   // --- permission flow (§4.5: a single permission, NEARBY_WIFI_DEVICES) ---
   //

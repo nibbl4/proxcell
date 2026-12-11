@@ -68,6 +68,13 @@ class ControlChannelHandler(
                 result.success(controller.currentState())
             }
 
+            Channels.Method.GET_USAGE_HISTORY -> result.success(controller.usageHistory())
+
+            Channels.Method.CLEAR_USAGE_HISTORY -> {
+                controller.clearUsageHistory()
+                result.success(controller.usageHistory())
+            }
+
             Channels.Method.PERMISSION_STATUS -> result.success(permissions.status())
 
             // No answer is given until the system dialog closes.
