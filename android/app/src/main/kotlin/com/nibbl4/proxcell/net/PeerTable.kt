@@ -1,0 +1,119 @@
+package com.nibbl4.proxcell.net
+
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicLong
+
+/**
+ * One client device as the proxy sees it - **keyed by IP** (ARCHITECTURE.md section 4.3: the P2P
+ * layer only knows MAC addresses, the proxy is the real source of "who is using how much").
+ *
+ * The byte counters are written by [ConnectionRelay] on the selector thread and read by the
+ * bridge on another thread, hence atomics.
+ */
+class PeerStats(val ip: String, now: Long) {
+    val bytesUp = AtomicLong(0)
+    val bytesDown = AtomicLong(0)
+
+    /** Connections from this IP that are accepted and not yet closed. */
+    val live = AtomicInteger(0)
+
+    val firstSeen: Long = now
+
+    /** The last moment a connection opened or a byte moved. */
+    @Volatile
+    var lastActive: Long = now
+}
+
+/**
+ * The session's client devices, plus the block list.
+ *
+ * **Owned by the engine, not by [NioProxyServer].** The proxy object is rebuilt whenever the group
+ * address changes or the health check repairs it; a block that vanished with it would let a
+ * blocked laptop straight back in. The table is cleared only when a new session starts.
+ *
+ * **Blocks are per session on purpose.** The group's DHCP does not promise the same address next
+ * time, so a remembered IP could block the wrong device. Removing a device for good is done by
+ * changing the network password - the P2P API has no way to kick a single client.
+ *
+ * @param onDevicesChanged called (from the selector thread) when the number of connected devices
+ *   may have gone up - a new IP, or one coming back after it went quiet. The engine turns it into
+ *   a state publish so the notification and the tile follow without polling.
+ */
+class PeerTable(private val onDevicesChanged: () -> Unit = {}) {
+
+    private val peers = ConcurrentHashMap<String, PeerStats>()
+    private val blocked: MutableSet<String> = ConcurrentHashMap.newKeySet()
+
+    /** A connection from [ip] passed the group filter. */
+    fun opened(ip: String, now: Long = System.currentTimeMillis()): PeerStats {
+        var fresh = false
+        val peer = peers.getOrPut(ip) { fresh = true; PeerStats(ip, now) }
+        val wasConnected = isConnected(peer, now)
+        peer.live.incrementAndGet()
+        peer.lastActive = now
+        if (fresh || !wasConnected) onDevicesChanged()
+        return peer
+    }
+
+    /** The only place [PeerStats.live] goes down - called from `NioProxyServer.closeConn`. */
+    fun closed(peer: PeerStats, now: Long = System.currentTimeMillis()) {
+        peer.live.decrementAndGet()
+        peer.lastActive = now
+    }
+
+    fun isBlocked(ip: String): Boolean = ip in blocked
+
+    /** @return true if the IP was not blocked before. */
+    fun block(ip: String): Boolean = blocked.add(ip)
+
+    fun unblock(ip: String): Boolean = blocked.remove(ip)
+
+    /** A new session: forget every device and every block. */
+    fun clear() {
+        peers.clear()
+        blocked.clear()
+    }
+
+    /**
+     * Devices that count as "connected": an open connection, or traffic in the last
+     * [RECENT_MS]. Browsers drop idle keep-alives, so "has an open socket" alone would make the
+     * number flicker between 1 and 0 while someone is reading a page. Blocked devices do not count.
+     */
+    fun connectedCount(now: Long = System.currentTimeMillis()): Int =
+        peers.values.count { it.ip !in blocked && isConnected(it, now) }
+
+    /** For the bridge - newest activity first. Blocked devices are always listed. */
+    fun snapshot(now: Long = System.currentTimeMillis()): List<Map<String, Any?>> =
+        peers.values
+            .sortedByDescending { it.lastActive }
+            .map { peer ->
+                mapOf(
+                    KEY_IP to peer.ip,
+                    KEY_UP to peer.bytesUp.get(),
+                    KEY_DOWN to peer.bytesDown.get(),
+                    KEY_LIVE to peer.live.get(),
+                    KEY_FIRST_SEEN to peer.firstSeen,
+                    KEY_LAST_ACTIVE to peer.lastActive,
+                    KEY_CONNECTED to isConnected(peer, now),
+                    KEY_BLOCKED to (peer.ip in blocked),
+                )
+            }
+
+    private fun isConnected(peer: PeerStats, now: Long): Boolean =
+        peer.live.get() > 0 || now - peer.lastActive < RECENT_MS
+
+    companion object {
+        /** How long a device with no open connection still counts as connected. */
+        const val RECENT_MS = 5 * 60_000L
+
+        const val KEY_IP = "ip"
+        const val KEY_UP = "bytesUp"
+        const val KEY_DOWN = "bytesDown"
+        const val KEY_LIVE = "connections"
+        const val KEY_FIRST_SEEN = "firstSeen"
+        const val KEY_LAST_ACTIVE = "lastActive"
+        const val KEY_CONNECTED = "connected"
+        const val KEY_BLOCKED = "blocked"
+    }
+}

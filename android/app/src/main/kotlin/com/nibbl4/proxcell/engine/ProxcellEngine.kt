@@ -8,6 +8,7 @@ import com.nibbl4.proxcell.bridge.Channels
 import com.nibbl4.proxcell.bridge.GroupController
 import com.nibbl4.proxcell.net.CellularBinder
 import com.nibbl4.proxcell.net.NioProxyServer
+import com.nibbl4.proxcell.net.PeerTable
 import com.nibbl4.proxcell.net.ProxyState
 import com.nibbl4.proxcell.p2p.GroupSettings
 import com.nibbl4.proxcell.p2p.P2pGroupManager
@@ -69,6 +70,14 @@ class ProxcellEngine(
     private val p2p = P2pGroupManager(context, settings, ::onP2pState, ::abandon)
 
     private val binder = CellularBinder(context)
+
+    /**
+     * The session's client devices and block list (the notification's device count, the Devices
+     * tab). Lives here, not in the proxy: the proxy object is rebuilt on address changes and
+     * repairs, and a block must survive that. A new device triggers a publish so the
+     * notification and the tile update without a timer.
+     */
+    private val peers = PeerTable(onDevicesChanged = ::publishCurrent)
 
     /**
      * Loopback permission for the measurement path - only in `debuggable` builds.
@@ -146,7 +155,10 @@ class ProxcellEngine(
      */
     private fun startInternal(newSession: Boolean) {
         running = true
-        if (newSession) usage.startSession()
+        if (newSession) {
+            usage.startSession()
+            peers.clear()
+        }
         // The flag goes up BEFORE the sockets: even if we are killed in between, the
         // "I was running" record sits on disk and the death can be detected.
         ledger.markRunning()
@@ -469,6 +481,9 @@ class ProxcellEngine(
      */
     fun sessionBytes(): Long = usage.sessionUp + usage.sessionDown
 
+    /** Devices using the proxy right now - see [PeerTable.connectedCount]. */
+    fun connectedDevices(): Int = if (running) peers.connectedCount() else 0
+
     override fun settings(): Map<String, Any?> = settings.toMap()
 
     override fun powerSettings(): Map<String, Any?> = power.toMap()
@@ -566,6 +581,7 @@ class ProxcellEngine(
             maxConnections = NioProxyServer.MAX_CONNECTIONS,
             idleTimeoutMs = NioProxyServer.IDLE_TIMEOUT_MS,
             allowLoopback = allowLoopback,
+            peerTable = peers,
             onState = ::onProxyState,
         )
         proxy = next
@@ -637,6 +653,7 @@ class ProxcellEngine(
         putAll(proxyState.toMap())
         put(Channels.StateKey.CELLULAR_READY, cellularReady)
         put(Channels.StateKey.CELLULAR_IFACE, binder.interfaceName)
+        put(Channels.StateKey.CLIENT_COUNT, if (running) peers.connectedCount() else 0)
     }
 
     private companion object {

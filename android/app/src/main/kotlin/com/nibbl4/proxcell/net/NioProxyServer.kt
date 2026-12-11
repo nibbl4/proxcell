@@ -70,6 +70,11 @@ class NioProxyServer(
      * **If this branch is deleted every measurement script in the repo dies.**
      */
     private val allowLoopback: Boolean,
+    /**
+     * The session's devices and block list - owned by the engine so that it outlives this object
+     * (the proxy is rebuilt on every address change and health-check repair).
+     */
+    private val peerTable: PeerTable,
     private val onState: (ProxyState) -> Unit,
 ) {
 
@@ -104,6 +109,8 @@ class NioProxyServer(
     private class Conn(
         val id: Long,
         val peer: String,
+        /** The device this connection belongs to; its `live` count goes down in [closeConn]. */
+        val device: PeerStats,
         val client: SocketChannel,
         /** Accepted while the cap was full: the handshake will be read and `REP 0x01` written. */
         val overCap: Boolean,
@@ -327,6 +334,20 @@ class NioProxyServer(
         }
     }
 
+    /**
+     * A device was blocked from the Devices tab: its open tunnels are closed now, not when they
+     * next go idle. Same queue as [onCellularLost] - only the selector thread touches channels.
+     * New connections are already turned away in [setup] by [PeerTable.isBlocked].
+     */
+    fun disconnect(ip: String) {
+        post {
+            val doomed = conns.values.filter { it.device.ip == ip }
+            if (doomed.isEmpty()) return@post
+            Log.i(TAG, "${doomed.size} connections of $ip are being closed (blocked)")
+            doomed.forEach { closeConn(it, "blocked") }
+        }
+    }
+
     private fun post(task: () -> Unit) {
         tasks.add(task)
         selector?.wakeup()
@@ -481,6 +502,16 @@ class NioProxyServer(
             return
         }
 
+        val ip = address?.hostAddress ?: "?"
+        // Blocked from the Devices tab: closed without a reply, like a foreign peer. A blocked
+        // laptop sees connections fail at once instead of hanging.
+        if (peerTable.isBlocked(ip)) {
+            Log.i(TAG, "[c$id] $peer is blocked - rejected")
+            runCatching { channel.close() }
+            return
+        }
+        val device = peerTable.opened(ip)
+
         val live = counters.live.incrementAndGet()
         counters.peakLive.updateAndGet { max(it, live) }
         val overCap = live > maxConnections
@@ -489,7 +520,7 @@ class NioProxyServer(
         // A cap-full connection will not open a relay; there is no point holding a slot for a
         // client that does not talk, so the time is a fifth of normal.
         val timeout = if (overCap) REJECT_TIMEOUT_MS else HANDSHAKE_TIMEOUT_MS
-        val conn = Conn(id, peer, channel, overCap, timeout, protocol.newHandshake(pages))
+        val conn = Conn(id, peer, device, channel, overCap, timeout, protocol.newHandshake(pages))
         conn.deadline = System.currentTimeMillis() + timeout
         conns[id] = conn
 
@@ -763,6 +794,7 @@ class NioProxyServer(
             upstream = channel,
             upstreamKey = upstreamKey,
             counters = counters,
+            peer = conn.device,
             pending = conn.inBuf,
             // In plain HTTP the rewritten request header must go to upstream BEFORE the leftover
             // bytes (the body). Empty in SOCKS5 and CONNECT.
@@ -866,6 +898,7 @@ class NioProxyServer(
         // still holds its buffers. For those that entered the relay phase this call is harmless.
         conn.releaseBuffers()
         counters.live.decrementAndGet()
+        peerTable.closed(conn.device)
     }
 
     /**

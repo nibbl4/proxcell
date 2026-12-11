@@ -88,6 +88,8 @@ class ConnectionRelay(
     private val upstream: SocketChannel,
     private val upstreamKey: SelectionKey,
     private val counters: TrafficCounters,
+    /** The client device's own counters (the Devices tab); updated next to [counters]. */
+    private val peer: PeerStats,
     /**
      * Bytes left over in the handshake buffer: the client sends the TLS ClientHello right after the
      * request (often in the same TCP segment). In the blocking version this was solved by passing
@@ -242,8 +244,15 @@ class ConnectionRelay(
         }
         if (n > 0) {
             global.addAndGet(n.toLong())
-            if (to === upstream) upBytes += n else downBytes += n
+            if (to === upstream) {
+                upBytes += n
+                peer.bytesUp.addAndGet(n.toLong())
+            } else {
+                downBytes += n
+                peer.bytesDown.addAndGet(n.toLong())
+            }
             lastActivity = System.currentTimeMillis()
+            peer.lastActive = lastActivity
         }
     }
 

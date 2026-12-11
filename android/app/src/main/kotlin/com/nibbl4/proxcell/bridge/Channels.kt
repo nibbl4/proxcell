@@ -134,6 +134,13 @@ object Channels {
          */
         const val CELLULAR_IFACE = "cellularInterface"
 
+        /**
+         * Devices using the proxy (open connection or traffic in the last 5 minutes) - counted at
+         * the proxy layer, by IP (section 4.3). Unlike [DEVICE_COUNT], which is the P2P layer's
+         * view, this is what the notification and the tile show.
+         */
+        const val CLIENT_COUNT = "clientCount"
+
         // --- getState only (pull) ---
         const val ACTIVE_CONNECTIONS = "activeConnections"
         const val BYTES_UP = "bytesUp"
