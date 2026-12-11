@@ -286,7 +286,29 @@ class _HotspotScreenState extends State<HotspotScreen>
   Widget build(BuildContext context) {
     return Scaffold(
       appBar: AppBar(
-        title: const Text('Proxcell'),
+        // Wordmark: heavy weight, tight tracking, the "P" in the dark theme's terracotta and
+        // the logo's green dot as the full stop.
+        title: Text.rich(
+          TextSpan(
+            children: [
+              const TextSpan(
+                text: 'P',
+                style: TextStyle(color: Color(0xFFE07A52)),
+              ),
+              const TextSpan(text: 'roxcell'),
+              TextSpan(
+                text: '.',
+                style: TextStyle(color: context.appColors.success),
+              ),
+            ],
+          ),
+          style: const TextStyle(
+            fontSize: 26,
+            fontWeight: FontWeight.w800,
+            letterSpacing: -0.9,
+            height: 1.1,
+          ),
+        ),
         actions: [
           if (widget.onThemeMode != null)
             PopupMenuButton<ThemeMode>(

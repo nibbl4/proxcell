@@ -1,4 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <color name="proxcell_bg">#F6F2EC</color>
+    <color name="ic_launcher_background">#16130D</color>
+    <!-- Background of the cold-start intro; the system splash uses it too so the two read as one screen. -->
+    <color name="intro_bg">#16130D</color>
 </resources>

@@ -3,6 +3,7 @@ import 'package:flutter/services.dart';
 
 import 'core/bridge/native_bridge.dart';
 import 'features/hotspot/hotspot_screen.dart';
+import 'features/intro/intro_overlay.dart';
 import 'shared/theme/app_theme.dart';
 
 void main() => runApp(const ProxcellApp());
@@ -17,6 +18,9 @@ class ProxcellApp extends StatefulWidget {
 class _ProxcellAppState extends State<ProxcellApp> {
   final NativeBridge _bridge = NativeBridge();
   final ValueNotifier<ThemeMode> _mode = ValueNotifier(ThemeMode.system);
+
+  /// The intro plays once per process start, on top of the already-running control screen.
+  bool _showIntro = true;
 
   @override
   void initState() {
@@ -63,8 +67,18 @@ class _ProxcellAppState extends State<ProxcellApp> {
           child: child!,
         );
       },
-      // No gate: the app opens straight onto the control screen.
-      home: HotspotScreen(themeMode: mode, onThemeMode: _setMode),
+      // No gate: the control screen is already running underneath the intro.
+      home: Stack(
+        children: [
+          HotspotScreen(themeMode: mode, onThemeMode: _setMode),
+          if (_showIntro)
+            Positioned.fill(
+              child: IntroOverlay(
+                onFinished: () => setState(() => _showIntro = false),
+              ),
+            ),
+        ],
+      ),
     ),
   );
 }
