@@ -6,8 +6,10 @@ import 'package:flutter/services.dart';
 import '../../core/bridge/native_bridge.dart';
 import '../../core/models/engine_state.dart';
 import '../../core/models/group_settings.dart';
+import '../../core/models/power_settings.dart';
 import '../../core/models/setup_status.dart';
 import '../../shared/format.dart';
+import '../power/power_settings_sheet.dart';
 import '../setup/battery_sheet.dart';
 import '../setup/permission_prompt.dart';
 import 'group_settings_sheet.dart';
@@ -49,6 +51,13 @@ class _HotspotScreenState extends State<HotspotScreen>
 
   SetupStatus _setup = SetupStatus.unknown;
 
+  /// Güç ayarlarının son okunan hali — ayar sayfasının başlangıç değerleri ve
+  /// `GroupSettingsSheet`'in dibindeki özet satırı için.
+  ///
+  /// Nabızdan **gelmiyor**: ayar yalnız kullanıcı değiştirdiğinde değişiyor, saniyede
+  /// bir çekmek §7'nin "seyrek arayüz güncellemesi" maddesinin karşılığı olmaz.
+  PowerSettings _power = PowerSettings.fallback;
+
   /// Grup ne zamandan beri aktif — **yalnız hücresel ipucunun bekleme penceresi için.**
   ///
   /// `CellularBinder.start()` bir `requestNetwork` dosyalıyor ve hücresel ağ saniyeler
@@ -62,6 +71,7 @@ class _HotspotScreenState extends State<HotspotScreen>
     WidgetsBinding.instance.addObserver(this);
     _pollUsage();
     _loadSetup();
+    _loadPower();
     _startPolling();
   }
 
@@ -124,6 +134,27 @@ class _HotspotScreenState extends State<HotspotScreen>
     }
   }
 
+  Future<void> _loadPower() async {
+    try {
+      final power = await _bridge.powerSettings();
+      if (mounted) setState(() => _power = power);
+    } on PlatformException {
+      // Köprü henüz bağlanmadıysa sessiz geç; varsayılanlar Kotlin'inkiyle aynı.
+    }
+  }
+
+  /// Pil ve boşta kapanma ayarları.
+  ///
+  /// İki yerden açılıyor ve ikisi de akışın içinde (kullanıcının "kurulum sayfası yok"
+  /// tercihi): ağ ayarları sayfasının dibindeki özet satırı ve pil uyarısı satırı —
+  /// yani kullanıcı sorunu gördüğü yerde ayarı buluyor. Yeni bir AppBar ikonu yok.
+  Future<void> _openPower() async {
+    final saved = await showPowerSettingsSheet(context, _bridge, _power);
+    if (!mounted) return;
+    await _loadPower();
+    if (saved && mounted) _say('Güç ayarları kaydedildi');
+  }
+
   /// Alt sayfa en fazla bir kez. `markBatteryPromptShown` **açılmadan önce** yazılıyor:
   /// sonra yazılsa, kullanıcı sayfayı kapatmadan uygulamayı arka plana atınca bir
   /// sonraki nabız ikinci bir sayfa daha açardı.
@@ -171,17 +202,25 @@ class _HotspotScreenState extends State<HotspotScreen>
       return;
     }
     if (!mounted) return;
-    final saved = await showModalBottomSheet<bool>(
+    final result = await showModalBottomSheet<GroupSheetResult>(
       context: context,
       isScrollControlled: true,
       builder: (_) => GroupSettingsSheet(
         settings: settings,
         bridge: _bridge,
         groupLive: groupLive,
+        powerSummary: _power.summary,
       ),
     );
-    if (saved == true && mounted) {
-      _say(groupLive ? 'Kaydedildi — grup yeniden kuruluyor' : 'Kaydedildi');
+    if (!mounted) return;
+    switch (result) {
+      case GroupSheetResult.saved:
+        _say(groupLive ? 'Kaydedildi — grup yeniden kuruluyor' : 'Kaydedildi');
+      case GroupSheetResult.openPower:
+        await _openPower();
+      case GroupSheetResult.dismissed:
+      case null:
+        break;
     }
   }
 
@@ -279,6 +318,25 @@ class _HotspotScreenState extends State<HotspotScreen>
                               if (state.isActive) ...[
                                 const SizedBox(height: 20),
                                 _ConnectionCard(state: state),
+                              ],
+                              if (state.isActive &&
+                                  state.proxyStatus == ProxyStatus.listening &&
+                                  state.ownerAddress != null &&
+                                  state.proxyHttpPort != null) ...[
+                                const SizedBox(height: 12),
+                                _LaptopSetupCard(
+                                  state: state,
+                                  // Sayaçlar akışta yok, nabızda geliyor.
+                                  flowing: (_usage?.activeConnections ?? 0) > 0,
+                                ),
+                              ],
+                              if (_usage?.batteryWarning
+                                  case final warning?) ...[
+                                const SizedBox(height: 12),
+                                _BatteryWarnChip(
+                                  message: warning,
+                                  onOpen: _openPower,
+                                ),
                               ],
                               if (!_setup.batteryExempt) ...[
                                 const SizedBox(height: 12),
@@ -407,7 +465,10 @@ class _StatusHero extends StatelessWidget {
   String get _detail {
     switch (state.status) {
       case EngineStatus.idle:
-        return 'Erişim noktası kapalı. Dizüstü bağlanamaz.';
+        // Kendiliğinden kapandıysa **niçin** kapandığı burada duruyor. Etiket yine
+        // "Kapalı" (gri): boşta kapanma ve pil eşiği hata değil, uygulanmış politika.
+        return state.closeReason ??
+            'Erişim noktası kapalı. Dizüstü bağlanamaz.';
       case EngineStatus.starting:
         return 'Grup kuruluyor, birkaç saniye sürebilir.';
       case EngineStatus.failed:
@@ -417,7 +478,8 @@ class _StatusHero extends StatelessWidget {
           final devices = state.connectedDeviceCount == 0
               ? 'Bağlı cihaz yok'
               : '${state.connectedDeviceCount} cihaz bağlı';
-          return '$devices · proxy ayarlanmadan internet gelmez.';
+          // Proxy ayarı uyarısı aşağıdaki kurulum kartına geçti (11.12).
+          return devices;
         }
         return _fault;
     }
@@ -509,24 +571,21 @@ class _ConnectionCard extends StatelessWidget {
               const Divider(height: 24),
               _CopyRow(label: 'Parola', value: state.passphrase!, mono: true),
             ],
+            // HTTP portu ayaktaysa dizüstü adımları ayrı kartta ([_LaptopSetupCard]).
+            // Burada yalnız yarım çalışma kalıyor: SOCKS5 var, HTTP (ve PAC) yok.
             if (state.proxyStatus == ProxyStatus.listening &&
-                state.ownerAddress != null) ...[
+                state.ownerAddress != null &&
+                state.proxyHttpPort == null) ...[
               const Divider(height: 24),
-              // Adres ve portlar köprüden geliyor, hardcode değil.
-              _CopyRow(
-                label: 'SOCKS5 proxy',
-                value: '${state.ownerAddress}:${state.proxyPort}',
-                mono: true,
-              ),
-              const Divider(height: 24),
-              if (state.proxyHttpPort != null)
+              ...[
                 _CopyRow(
-                  label: 'HTTP proxy (Windows, Firefox)',
-                  value: '${state.ownerAddress}:${state.proxyHttpPort}',
+                  label: 'SOCKS5 proxy',
+                  value: '${state.ownerAddress}:${state.proxyPort}',
                   mono: true,
-                )
-              else
-                // Yarım çalışmayı gizlemiyoruz: SOCKS5 ayakta ama HTTP portu yok.
+                ),
+                const SizedBox(height: 8),
+                // Yarım çalışmayı gizlemiyoruz: SOCKS5 ayakta ama HTTP portu (ve onunla
+                // kurulum sayfası) yok.
                 Text(
                   'HTTP portu açılamadı — başka bir uygulama tutuyor olabilir. '
                   'SOCKS5 çalışmaya devam ediyor.',
@@ -534,11 +593,198 @@ class _ConnectionCard extends StatelessWidget {
                     color: theme.colorScheme.error,
                   ),
                 ),
+              ],
             ],
             if (state.band != null) ...[
               const SizedBox(height: 12),
               Text('Band: ${state.band}', style: theme.textTheme.bodySmall),
             ],
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// Dizüstüne ne yapılacağı — **uygulamanın içinde**, bir web sitesine yollamadan.
+///
+/// 11.12'de kullanıcı isteğiyle eklendi: önceki hali "tarayıcıda şu adresi aç" diyip
+/// adımları telefonun sunduğu sayfaya bırakıyordu; kullanıcı bir sayfanın adresini bilmek
+/// zorunda kalıyordu. Artık adımlar burada ve yazılacak tek şey `http://IP:PORT` — kök,
+/// tarayıcı olmayan isteğe PAC veriyor (`SetupPages.respond`).
+///
+/// Dizüstü proxy'den geçmeye başlayınca (nabızdaki `activeConnections` > 0) tek satıra
+/// iniyor: kurulum bir kez yapılır, sonra yer kaplamamalı.
+class _LaptopSetupCard extends StatefulWidget {
+  const _LaptopSetupCard({required this.state, required this.flowing});
+
+  final EngineState state;
+
+  /// Dizüstü proxy'den geçiyor mu — [_HotspotScreenState._usage] nabzından.
+  final bool flowing;
+
+  @override
+  State<_LaptopSetupCard> createState() => _LaptopSetupCardState();
+}
+
+enum _Os { mac, windows, linux }
+
+class _LaptopSetupCardState extends State<_LaptopSetupCard> {
+  _Os _os = _Os.mac;
+  bool _expanded = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final state = widget.state;
+    final address = 'http://${state.ownerAddress}:${state.proxyHttpPort}';
+    final flowing = widget.flowing;
+
+    if (flowing && !_expanded) {
+      return Card(
+        margin: EdgeInsets.zero,
+        child: ListTile(
+          leading: Icon(
+            Icons.check_circle_rounded,
+            color: theme.colorScheme.primary,
+          ),
+          title: const Text('Dizüstü telefondan geçiyor'),
+          trailing: TextButton(
+            onPressed: () => setState(() => _expanded = true),
+            child: const Text('Kurulum'),
+          ),
+        ),
+      );
+    }
+
+    final steps = switch (_os) {
+      _Os.mac => const [
+        'Sistem Ayarları › Wi-Fi › bu ağın yanındaki Ayrıntılar',
+        "Proxy'ler › Otomatik proxy yapılandırması'nı aç",
+        'URL kutusuna aşağıdaki adresi yaz, Tamam',
+      ],
+      _Os.windows => const [
+        'Ayarlar › Ağ ve İnternet › Proxy',
+        'Kurulum betiği kullan › Ayarla',
+        'Betik adresine aşağıdaki adresi yaz, Kaydet',
+      ],
+      _Os.linux => const [
+        'Ayarlar › Ağ › Ağ Vekil Sunucusu',
+        'Otomatik seç',
+        'Yapılandırma URL’sine aşağıdaki adresi yaz',
+      ],
+    };
+
+    return Card(
+      margin: EdgeInsets.zero,
+      child: Padding(
+        padding: const EdgeInsets.all(16),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text('Dizüstünü ayarla', style: theme.textTheme.titleMedium),
+            const SizedBox(height: 2),
+            Text(
+              state.connectedDeviceCount > 0
+                  ? 'Bir kez yapılır. Ev ağına dönünce kapatman gerekmez.'
+                  : 'Önce dizüstünü yukarıdaki ağa bağla. Bir kez yapılır.',
+              style: theme.textTheme.bodySmall,
+            ),
+            const SizedBox(height: 12),
+            SizedBox(
+              width: double.infinity,
+              child: SegmentedButton<_Os>(
+                showSelectedIcon: false,
+                segments: const [
+                  ButtonSegment(value: _Os.mac, label: Text('Mac')),
+                  ButtonSegment(value: _Os.windows, label: Text('Windows')),
+                  ButtonSegment(value: _Os.linux, label: Text('Linux')),
+                ],
+                selected: {_os},
+                onSelectionChanged: (s) => setState(() => _os = s.first),
+              ),
+            ),
+            const SizedBox(height: 12),
+            for (final (i, step) in steps.indexed)
+              Padding(
+                padding: const EdgeInsets.only(bottom: 6),
+                child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    SizedBox(
+                      width: 22,
+                      child: Text(
+                        '${i + 1}.',
+                        style: theme.textTheme.bodyMedium?.copyWith(
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                    ),
+                    Expanded(
+                      child: Text(step, style: theme.textTheme.bodyMedium),
+                    ),
+                  ],
+                ),
+              ),
+            const SizedBox(height: 6),
+            Text('Kolay kurulum adresi', style: theme.textTheme.labelMedium),
+            const SizedBox(height: 6),
+            Container(
+              width: double.infinity,
+              padding: const EdgeInsets.symmetric(vertical: 12, horizontal: 14),
+              decoration: BoxDecoration(
+                color: theme.colorScheme.surfaceContainerHighest,
+                borderRadius: BorderRadius.circular(10),
+              ),
+              // Bölünmüş bir adres yanlış yazılıyor: tek satır, gerekirse küçülerek.
+              child: FittedBox(
+                fit: BoxFit.scaleDown,
+                child: Text(
+                  address,
+                  maxLines: 1,
+                  style: theme.textTheme.titleLarge?.copyWith(
+                    fontFamily: 'monospace',
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+              ),
+            ),
+            const SizedBox(height: 10),
+            const SizedBox(height: 4),
+            Theme(
+              data: theme.copyWith(dividerColor: Colors.transparent),
+              child: ExpansionTile(
+                tilePadding: EdgeInsets.zero,
+                childrenPadding: const EdgeInsets.only(bottom: 4),
+                title: Text('Elle kurulum', style: theme.textTheme.titleSmall),
+                subtitle: Text(
+                  'Otomatik adres çalışmazsa ya da uygulaman sistem ayarını '
+                  'okumuyorsa',
+                  style: theme.textTheme.bodySmall,
+                ),
+                children: [
+                  _CopyRow(
+                    label: 'HTTP proxy',
+                    value: '${state.ownerAddress}:${state.proxyHttpPort}',
+                    mono: true,
+                  ),
+                  const Divider(height: 20),
+                  _CopyRow(
+                    label: 'SOCKS5 proxy',
+                    value: '${state.ownerAddress}:${state.proxyPort}',
+                    mono: true,
+                  ),
+                ],
+              ),
+            ),
+            if (flowing)
+              Align(
+                alignment: Alignment.centerRight,
+                child: TextButton(
+                  onPressed: () => setState(() => _expanded = false),
+                  child: const Text('Gizle'),
+                ),
+              ),
           ],
         ),
       ),
@@ -632,6 +878,60 @@ class _BatteryChip extends StatelessWidget {
               Icon(
                 Icons.chevron_right,
                 color: theme.colorScheme.onSecondaryContainer,
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Pil azaldı — ayar sayfasına götüren satır.
+///
+/// [_BatteryChip]'in ikizi ve bilerek: aynı `Card` + `InkWell` düzeni, farklı iş. İkisi
+/// aynı anda görünebilir (muafiyet yok **ve** pil düşük) çünkü farklı şey söylüyorlar —
+/// biri "telefon tüneli uyutabilir", diğeri "tünel kendiliğinden kapanacak".
+///
+/// **Metin native taraftan geliyor** (`BatteryPolicy.note`): eşiği ve "şarjda ama pil
+/// düşüyor" kuralını bilen taraf orası. Burada eşik karşılaştırması yapmak kuralın
+/// kopyasını iki yerde tutmak olurdu.
+class _BatteryWarnChip extends StatelessWidget {
+  const _BatteryWarnChip({required this.message, required this.onOpen});
+
+  final String message;
+  final VoidCallback onOpen;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return Card(
+      margin: EdgeInsets.zero,
+      color: theme.colorScheme.tertiaryContainer,
+      child: InkWell(
+        onTap: onOpen,
+        borderRadius: BorderRadius.circular(12),
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(16, 12, 12, 12),
+          child: Row(
+            children: [
+              Icon(
+                Icons.battery_alert_outlined,
+                size: 20,
+                color: theme.colorScheme.onTertiaryContainer,
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Text(
+                  message,
+                  style: theme.textTheme.bodyMedium?.copyWith(
+                    color: theme.colorScheme.onTertiaryContainer,
+                  ),
+                ),
+              ),
+              Icon(
+                Icons.chevron_right,
+                color: theme.colorScheme.onTertiaryContainer,
               ),
             ],
           ),

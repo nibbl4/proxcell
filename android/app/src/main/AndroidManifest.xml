@@ -35,6 +35,15 @@
          uygulama sideload dağıtıldığı için bağlayıcı değil (PROGRESS, sapma tablosu). -->
     <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS"/>
 
+    <!-- Aşama 4 / Adım 2: ölüm tespiti (§7 savunma katmanı 3). Süreç öldürüldüğünde
+         ön plan bildirimi de gidiyor, yani uygulamanın tek teşhis yüzeyi kayboluyor;
+         bu izin "telefon yeniden başladı" yayınını alıp durumu söyleyebilmek için.
+
+         Çalışma zamanı izni DEĞİL ve konumla ilgisi yok — §4.5'in tek izin yolu
+         bozulmuyor. Receiver manifestte enabled="false": yalnız tünel ayakta olması
+         gerektiği sürece açılıyor (DeathWatch.setReceiverEnabled). -->
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED"/>
+
     <!-- Wi-Fi Direct olmayan cihazda uygulamanın anlamı yok -->
     <uses-feature android:name="android.hardware.wifi.direct" android:required="true"/>
 
@@ -76,6 +85,26 @@
             android:exported="false"
             android:foregroundServiceType="connectedDevice"
             android:stopWithTask="false"/>
+
+        <!-- Ölüm tespitinin tetikleyicisi (Aşama 4 / Adım 2).
+
+             enabled="false" bilinçli: bileşen yalnız "tünel ayakta olmalı" dönemi
+             boyunca açılıyor (DeathWatch.setReceiverEnabled) ve bildirimi attıktan sonra
+             kendini kapatıyor. Sürekli açık bırakmak, uygulama kapalıyken her şarj
+             takmada ve her yeniden başlatmada süreci ayağa kaldırmak olurdu — §7'nin
+             pil disiplinine aykırı.
+
+             Bileşen durumu süreç ölümünden ve reboot'tan sağ çıkıyor, yani tam ihtiyaç
+             duyulan anda açık kalıyor. Yalnız sistem yayınları dinleniyor: exported="false". -->
+        <receiver
+            android:name=".service.DeathWatchReceiver"
+            android:enabled="false"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED"/>
+                <action android:name="android.intent.action.ACTION_POWER_CONNECTED"/>
+            </intent-filter>
+        </receiver>
 
         <!-- Don't delete the meta-data below.
              This is used by the Flutter tool to generate GeneratedPluginRegistrant.java -->

@@ -73,6 +73,9 @@ class NioProxyServer(
     private val onState: (ProxyState) -> Unit,
 ) {
 
+    /** 8080'in kendi sunduğu PAC ve kurulum sayfası; bir kez üretiliyor. */
+    private val pages = SetupPages(boundAddress, httpPort, socksPort)
+
     /** Bir bağlantının ömrü. Faz değişimi her zaman selector thread'inde oluyor. */
     private enum class Phase { HANDSHAKE, RESOLVING, CONNECTING, RELAY, FLUSHING }
 
@@ -88,8 +91,8 @@ class NioProxyServer(
         HTTP("HTTP"),
         ;
 
-        fun newHandshake(): ProxyHandshake =
-            if (this == SOCKS5) Socks5Handshake() else HttpProxyHandshake()
+        fun newHandshake(pages: SetupPages): ProxyHandshake =
+            if (this == SOCKS5) Socks5Handshake() else HttpProxyHandshake(pages)
     }
 
     /**
@@ -146,6 +149,15 @@ class NioProxyServer(
          * İki kez çağrılması zararsız: referanslar null'lanıyor. Bırakıldıktan sonra
          * [inBuf]/[outBuf]'a erişmek sessizce bozulmak yerine bağırıyor.
          */
+        /**
+         * Kontrol tamponunu hazır bir cevapla değiştirir ([ProxyHandshake.Step.Serve]).
+         * Kurulum sayfası HTTP'nin 1 KiB kontrol tamponuna sığmıyor; büyütmek her
+         * bağlantıya bedel yükler, bu yüzden yalnız bu bağlantı cevabın kendi baytını taşıyor.
+         */
+        fun replaceOut(bytes: ByteArray) {
+            outBufRef = ByteBuffer.wrap(bytes).apply { position(limit()) }
+        }
+
         fun releaseBuffers() {
             inBufRef = null
             outBufRef = null
@@ -243,6 +255,23 @@ class NioProxyServer(
 
     /** `getState` ile çekiliyor; `[stats]` satırını da besliyor. */
     val counters = TrafficCounters()
+
+    /**
+     * Dinleyici gerçekten açık mı — **sağlık kontrolünün üçüncü ayağı**
+     * (ARCHITECTURE.md §7 savunma katmanı 4).
+     *
+     * `ProxyState.Listening` yayını "açıldı" diyor, "hâlâ açık" demiyor: yayın bir olay,
+     * bu ise o anki gerçek. İkisinin ayrılabildiği somut bir hal var —
+     * `ProxcellEngine.onProxyState` `Failed`'de `proxy` alanını null'lıyor ve yeniden
+     * kurulum yalnız bir sonraki P2P olayına bağlı kalıyor; istemci girip çıkmazsa
+     * dinleyici kalıcı olarak ölü, grup ayakta ve kendi kendine düzelmiyor. Sağlık
+     * kontrolü bu soruyu dakikada bir sorup onarıyor.
+     *
+     * Yalnız SOCKS portuna bakıyor: HTTP portu tanım gereği opsiyonel (açılamazsa proxy
+     * SOCKS5 ile çalışmaya devam ediyor), yani onun yokluğu bir arıza değil.
+     * `ServerSocketChannel.isOpen` alan okuması, ücretsiz.
+     */
+    val isListening: Boolean get() = running && socksListener?.isOpen == true
 
     // ------------------------------------------------------------------ yaşam döngüsü
 
@@ -461,7 +490,7 @@ class NioProxyServer(
         // Tavan dolu bağlantı röle açmayacak; konuşmayan bir istemci için slot tutmanın
         // anlamı yok, o yüzden süre normalin beşte biri.
         val timeout = if (overCap) REJECT_TIMEOUT_MS else HANDSHAKE_TIMEOUT_MS
-        val conn = Conn(id, peer, channel, overCap, timeout, protocol.newHandshake())
+        val conn = Conn(id, peer, channel, overCap, timeout, protocol.newHandshake(pages))
         conn.deadline = System.currentTimeMillis() + timeout
         conns[id] = conn
 
@@ -553,6 +582,13 @@ class NioProxyServer(
                             Log.w(TAG, "[c${conn.id}] cevapsız kapatıldı: ${step.message}")
                         }
                         reject(conn, step.rep, step.preface)
+                        break@loop
+                    }
+
+                    is ProxyHandshake.Step.Serve -> {
+                        Log.i(TAG, "[c${conn.id}] ${step.message}")
+                        conn.replaceOut(step.bytes)
+                        flushThenClose(conn)
                         break@loop
                     }
 
@@ -790,6 +826,10 @@ class NioProxyServer(
     private fun reject(conn: Conn, rep: Int, preface: ByteArray?) {
         preface?.let { queue(conn, it) }
         if (rep >= 0) queue(conn, conn.handshake.reply(rep))
+        flushThenClose(conn)
+    }
+
+    private fun flushThenClose(conn: Conn) {
         conn.phase = Phase.FLUSHING
         conn.deadline = System.currentTimeMillis() + FLUSH_TIMEOUT_MS
         val drained = runCatching { flush(conn) }.getOrDefault(true)

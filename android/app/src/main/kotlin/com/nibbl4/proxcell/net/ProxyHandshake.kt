@@ -81,6 +81,12 @@ interface ProxyHandshake {
          * @param preface REP'ten önce yazılacak ham bayt (SOCKS5'te yöntem reddi `05 FF`).
          */
         class Reject(val rep: Int, val message: String, val preface: ByteArray? = null) : Step
+
+        /**
+         * İstek proxy'nin kendisine: hazır cevabı yaz ve kapat. Upstream açılmıyor.
+         * Yalnız HTTP portunda, [SetupPages]'in iki yolu için.
+         */
+        class Serve(val bytes: ByteArray, val message: String) : Step
     }
 
     /**

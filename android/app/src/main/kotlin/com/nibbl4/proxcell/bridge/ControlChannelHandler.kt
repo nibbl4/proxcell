@@ -46,6 +46,22 @@ class ControlChannelHandler(
                 }
             }
 
+            Channels.Method.GET_POWER_SETTINGS -> result.success(controller.powerSettings())
+
+            // Doğrulama `PowerSettings.update` içinde; `IllegalArgumentException` dalı
+            // SAVE_SETTINGS ile paylaşılıyor, yeni bir hata kodu gerekmiyor.
+            Channels.Method.SAVE_POWER_SETTINGS -> {
+                val idle = call.argument<Int>("idleShutdownMinutes") ?: 0
+                val warn = call.argument<Int>("batteryWarnPercent") ?: 0
+                val stop = call.argument<Int>("batteryStopPercent") ?: 0
+                try {
+                    controller.savePowerSettings(idle, warn, stop)
+                    result.success(controller.powerSettings())
+                } catch (e: IllegalArgumentException) {
+                    result.error("invalidSettings", e.message, null)
+                }
+            }
+
             Channels.Method.RESET_USAGE -> {
                 controller.resetUsage()
                 result.success(controller.currentState())

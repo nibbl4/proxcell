@@ -7,9 +7,12 @@ import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 import android.graphics.drawable.Icon
+import android.text.format.DateFormat
 import com.nibbl4.proxcell.MainActivity
 import com.nibbl4.proxcell.R
 import com.nibbl4.proxcell.bridge.Channels
+import com.nibbl4.proxcell.engine.RunLedger
+import java.util.Date
 
 /**
  * Kalıcı bildirim — uygulama kapalıyken **tek teşhis yüzeyi.**
@@ -28,22 +31,52 @@ class NotificationFactory(private val context: Context) {
         context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
 
     /**
-     * Kanalı kurar. Tekrar çağrılması zararsız — aynı id ile `createNotificationChannel`
-     * mevcut kanalı günceller.
+     * Üç kanalı kurar. Tekrar çağrılması zararsız — aynı id ile
+     * `createNotificationChannel` mevcut kanalı günceller.
      *
-     * `IMPORTANCE_LOW`: ses ve titreşim yok. Bildirim bir uyarı değil, bir gösterge;
-     * saatler boyu ekranda duracak.
+     * **Niçin üç kanal.** Üç farklı iş var ve kullanıcının üçünü ayrı ayrı kısabilmesi
+     * gerekiyor — ama en çok, **ölüm uyarısını kısmaması** gerekiyor. Tek kanalda
+     * `IMPORTANCE_LOW` kalıcı bildirime doğru, "tünel koptu"ya yanlış: sessiz ve
+     * heads-up'sız bir ölüm uyarısı §7'nin sessiz başarısızlığının başka kılığı olurdu.
+     * Ters yön de geçerli: saatlerce duran bir göstergeyi `HIGH` yapmak kullanıcıyı
+     * kanalı tamamen kapatmaya iter ve uyarıyı da beraberinde götürür.
      */
-    fun ensureChannel() {
-        val channel = NotificationChannel(
-            CHANNEL_ID,
-            "Proxy servisi",
-            NotificationManager.IMPORTANCE_LOW,
-        ).apply {
-            description = "Tünel ayakta olduğu sürece görünen kalıcı bildirim"
-            setShowBadge(false)
-        }
-        manager.createNotificationChannel(channel)
+    fun ensureChannels() {
+        manager.createNotificationChannel(
+            NotificationChannel(
+                CHANNEL_SERVICE,
+                "Proxy servisi",
+                // Ses ve titreşim yok: bu bir uyarı değil, gösterge; saatler boyu duracak.
+                NotificationManager.IMPORTANCE_LOW,
+            ).apply {
+                description = "Tünel ayakta olduğu sürece görünen kalıcı bildirim"
+                setShowBadge(false)
+            },
+        )
+        manager.createNotificationChannel(
+            NotificationChannel(
+                CHANNEL_ALERT,
+                "Tünel koptu",
+                // Sesli ve heads-up: kullanıcı bunu kaçırırsa dizüstü sessizce
+                // internetsiz kalıyor ve §7'nin önlemek istediği hal geri geliyor.
+                NotificationManager.IMPORTANCE_HIGH,
+            ).apply {
+                description =
+                    "Tünel beklenmedik şekilde kapandığında verilen uyarı. " +
+                        "Kapatılırsa tünelin koptuğunu söyleyen hiçbir şey kalmaz."
+            },
+        )
+        manager.createNotificationChannel(
+            NotificationChannel(
+                CHANNEL_NOTICE,
+                "Otomatik kapanma",
+                NotificationManager.IMPORTANCE_DEFAULT,
+            ).apply {
+                description =
+                    "Boşta kalma ve pil eşiği haberleri. Kapatılırsa tünelin niçin " +
+                        "kapandığı yalnız uygulama ekranında görünür."
+            },
+        )
     }
 
     /** Bildirimi yeniden çizer. Servis `startForeground`'dan sonra bunu kullanıyor. */
@@ -52,18 +85,31 @@ class NotificationFactory(private val context: Context) {
     /**
      * @param state `StateRelay`'in son durumu; servis daha hiç yayın görmediyse null.
      * @param sessionBytes bu oturumda taşınan toplam bayt; null ise satır yazılmıyor.
+     * @param notes politika katmanlarının eklediği satırlar (pil seviyesi, yaklaşan
+     *   boşta kapanma). Metni **politika üretiyor**, bu sınıf değil: eşiği ve histerezisi
+     *   bilen taraf `BatteryPolicy`/`IdleShutdownWatcher`, burada onların kopyasını
+     *   tutmak iki yerin zamanla ayrışması olurdu. Boş liste normal hal — bildirim
+     *   dar kalıyor.
      */
-    fun build(state: Map<String, Any?>?, sessionBytes: Long?): Notification {
+    fun build(
+        state: Map<String, Any?>?,
+        sessionBytes: Long?,
+        notes: List<String> = emptyList(),
+    ): Notification {
         val ready = isTunnelReady(state)
         val detail = if (ready) readyLine(state) else fault(state)
         val usage = sessionBytes?.takeIf { it > 0 }?.let { " · ${formatBytes(it)}" } ?: ""
+        // Notlar ikinci satıra: ilk satır "nerede ne çalışıyor", notlar "neyin
+        // değişmek üzere olduğu". Tek satıra katlamak ikisini de okunmaz yapıyordu.
+        val extra = if (notes.isEmpty()) "" else "\n" + notes.joinToString("\n")
 
-        return Notification.Builder(context, CHANNEL_ID)
+        return Notification.Builder(context, CHANNEL_SERVICE)
             .setSmallIcon(R.drawable.ic_proxcell_notification)
             .setContentTitle(if (ready) "Proxcell — tünel hazır" else "Proxcell — tünel hazır değil")
-            .setContentText(detail + usage)
+            // Katlanmış halde notların ilki görünüyor; tamamı açılınca okunuyor.
+            .setContentText(notes.firstOrNull() ?: (detail + usage))
             // Uzun teşhis metni tek satıra sığmıyor; açılınca tamamı okunabilsin.
-            .setStyle(Notification.BigTextStyle().bigText(detail + usage))
+            .setStyle(Notification.BigTextStyle().bigText(detail + usage + extra))
             .setContentIntent(openApp())
             .addAction(stopAction())
             // Kullanıcı kaydırarak atamasın: servis ayakta olduğu sürece bildirim de
@@ -79,6 +125,75 @@ class NotificationFactory(private val context: Context) {
             .setShowWhen(false)
             .build()
     }
+
+    /**
+     * "Tünel koptu" — ölüm tespitinin tek görünür çıktısı (§7 savunma katmanı 3).
+     *
+     * **Olay bildirimi, gösterge değil.** Üç bayrak kalıcı bildirimin tersi:
+     * `setOngoing(false)` (kullanıcı atabilir — bu bir haber, silinmesi bilgi kaybı
+     * değil), `setAutoCancel(true)` (dokununca gidiyor), `setShowWhen(true)` (zaman
+     * damgası burada **anlamlı**; 4601'de bilerek kapalı).
+     *
+     * **Eylem düğmesi bilerek yok.** Bildirimden Başlat koymak, reddedilen "otomatik
+     * dirilme" kararının tek dokunuşluk hali olurdu: kullanıcı o an telefonun yanında
+     * olmayabilir ve grubu kurmak radyoyu açmak demek. Gövdeye dokunmak uygulamayı
+     * açıyor, karar orada veriliyor.
+     */
+    fun deathAlert(death: RunLedger.Death) {
+        val clock = DateFormat.getTimeFormat(context)
+        val at = death.lastAliveWall.takeIf { it > 0 }?.let { clock.format(Date(it)) }
+        val text = when {
+            death.rebooted ->
+                "Telefon yeniden başladığı için tünel kapandı. Dizüstü internetsiz kaldı."
+            at != null ->
+                "Erişim noktası $at civarında kapandı — dizüstü internetsiz kaldı. " +
+                    "Yeniden açmak için dokun."
+            // Nabız hiç yazılmamış: tünel bir dakika dolmadan öldü.
+            else ->
+                "Erişim noktası beklenmedik şekilde kapandı — dizüstü internetsiz kaldı. " +
+                    "Yeniden açmak için dokun."
+        }
+        val notification = Notification.Builder(context, CHANNEL_ALERT)
+            .setSmallIcon(R.drawable.ic_proxcell_notification)
+            .setContentTitle("Proxcell — tünel koptu")
+            .setContentText(text)
+            .setStyle(Notification.BigTextStyle().bigText(text))
+            .setContentIntent(openApp())
+            .setOngoing(false)
+            .setAutoCancel(true)
+            .setShowWhen(true)
+            .build()
+        manager.notify(ALERT_ID, notification)
+    }
+
+    /**
+     * Boşta/pil haberi — hata değil, haber.
+     *
+     * **Tek id bilerek:** "2 dakika içinde kapanacak" ile "boşta kaldığı için kapandı"
+     * aynı bildirimi **değiştiriyor**, iki satır birikmiyor. Kullanıcı bildirim
+     * gölgesinde bir olayın geçmişini değil, son halini okumak istiyor.
+     */
+    fun notice(title: String, text: String) {
+        val notification = Notification.Builder(context, CHANNEL_NOTICE)
+            .setSmallIcon(R.drawable.ic_proxcell_notification)
+            .setContentTitle(title)
+            .setContentText(text)
+            .setStyle(Notification.BigTextStyle().bigText(text))
+            .setContentIntent(openApp())
+            .setOngoing(false)
+            .setAutoCancel(true)
+            .setShowWhen(true)
+            .build()
+        manager.notify(NOTICE_ID, notification)
+    }
+
+    /**
+     * Bekleyen haberi kaldırır — trafik geri geldiğinde ya da yeni bir oturum açılırken.
+     *
+     * Olmazsa "2 dakika içinde kapanacak" uyarısı, kapanma iptal edildikten sonra da
+     * bildirim gölgesinde asılı kalırdı: yanlış bilgi, yani teşhisin tersi.
+     */
+    fun cancelNotice() = manager.cancel(NOTICE_ID)
 
     /** Ekrandaki `isTunnelReady` ile aynı üç koşul: grup + dinleyici + hücresel. */
     private fun isTunnelReady(state: Map<String, Any?>?): Boolean {
@@ -207,7 +322,16 @@ class NotificationFactory(private val context: Context) {
         /** Servis `startForeground`'da aynı id'yi kullanıyor. */
         const val NOTIFICATION_ID = 4601
 
-        private const val CHANNEL_ID = "proxcell.service"
+        /** "Tünel koptu" — ön plan bildirimini kirletmiyor (o anda 4601 zaten yok). */
+        private const val ALERT_ID = 4602
+
+        /** Boşta/pil haberleri — **tek id**, son hal eskisini değiştiriyor. */
+        private const val NOTICE_ID = 4603
+
+        private const val CHANNEL_SERVICE = "proxcell.service"
+        private const val CHANNEL_ALERT = "proxcell.alert"
+        private const val CHANNEL_NOTICE = "proxcell.notice"
+
         private const val REQUEST_OPEN = 1
         private const val REQUEST_STOP = 2
         private const val REQUEST_DISMISS = 3

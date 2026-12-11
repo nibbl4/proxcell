@@ -31,6 +31,18 @@ object Channels {
 
         const val RESET_USAGE = "resetUsage"
 
+        /**
+         * Boşta kapanma ve pil eşikleri.
+         *
+         * **[GET_SETTINGS]/[SAVE_SETTINGS] genişletilmedi, bilerek.** O yolun yan etkisi
+         * **grubu yeniden kurmak**: yayındaki bir grubun SSID'si ya da parolası
+         * değiştirilemiyor, yani kaydetmek bağlı dizüstünü düşürüyor. Pil eşiğini
+         * değiştirmenin böyle bir bedeli olmamalı. Tek metoda katlamak "hangi alan
+         * değiştiyse ona göre davran" diff mantığı demek olurdu.
+         */
+        const val GET_POWER_SETTINGS = "getPowerSettings"
+        const val SAVE_POWER_SETTINGS = "savePowerSettings"
+
         // İzin akışı Flutter'da, isteme işi Activity'de (§8).
         const val PERMISSION_STATUS = "permissionStatus"
         const val REQUEST_PERMISSION = "requestPermission"
@@ -84,6 +96,19 @@ object Channels {
          */
         const val ERROR_CODE = "errorCode"
 
+        /**
+         * Tünel niçin kapandı — otomatik kapanmalarda dolu, kullanıcı durdurduğunda null.
+         *
+         * **[ERROR]'dan ayrı olmasının sebebi anlamsal.** Boşta kapanma ve pil eşiği bir
+         * hata değil, uygulanmış bir politika: ekran bunları "Hata" diye kırmızı
+         * göstermemeli, "Kapalı" diye gri gösterip altına gerekçeyi yazmalı. Aynı alanı
+         * paylaşmak iki farklı anlamı tek yerde taşımak olurdu.
+         */
+        const val CLOSE_REASON = "closeReason"
+
+        /** [CloseCode] değerlerinden biri; makine okunur kimlik. */
+        const val CLOSE_CODE = "closeCode"
+
         const val PROXY_STATUS = "proxyStatus"
         const val PROXY_PORT = "proxyPort"
 
@@ -120,6 +145,27 @@ object Channels {
         const val SESSION_DOWN = "sessionDown"
         const val TOTAL_UP = "totalUp"
         const val TOTAL_DOWN = "totalDown"
+
+        /**
+         * Pil seviyesi ve şarj durumu — **çekilen** tarafta (Aşama 4 / Adım 3).
+         *
+         * Basılan tarafa koymak her yüzde değişiminde bütün snapshot'ı yayınlamak ve
+         * Flutter'ı uyandırmak olurdu; oysa bu bilgiyi yalnız **ekran öndeyken** biri
+         * okuyor ve orada zaten 2 saniyelik `getState` nabzı var. Arka plandaki tüketici
+         * (bildirim) durum haritasından değil, `NotificationFactory.build`'in `notes`
+         * parametresinden besleniyor.
+         */
+        const val BATTERY_LEVEL = "batteryLevel"
+        const val BATTERY_CHARGING = "batteryCharging"
+
+        /**
+         * Pil uyarı cümlesi; **null ise uyarı yok** ve ekranda satır çıkmıyor.
+         *
+         * Metni politika üretiyor ([power.BatteryPolicy.note]): eşiği ve askıya alma
+         * kuralını bilen taraf orası. Ekranın eşiği ayrıca çekip karşılaştırması, kuralın
+         * kopyasını iki yerde tutmak olurdu.
+         */
+        const val BATTERY_WARNING = "batteryWarning"
     }
 
     /** [StateKey.STATUS] değerleri. */
@@ -155,6 +201,22 @@ object Channels {
         const val CHANNEL_LOST = "channelLost"
 
         const val UNKNOWN = "unknown"
+    }
+
+    /**
+     * [StateKey.CLOSE_CODE] değerleri — tünelin kendiliğinden kapanma sebepleri.
+     *
+     * **[ErrorCode]'un "her kod bir çözüm düğmesi üstlenir" kuralı burada bilinçli olarak
+     * geçerli değil.** Çözüm zaten ekranın birincil düğmesi (Başlat); ikinci bir düğme
+     * koymak gürültü olurdu. Kod yine de gerekiyor: ekranın ve ileride ölçüm betiklerinin
+     * cümleyi ayrıştırmadan hangi politikanın ateşlediğini bilmesi için.
+     */
+    object CloseCode {
+        /** Trafiksizlik eşiği doldu (§7'nin en etkili optimizasyon kalemi). */
+        const val IDLE_SHUTDOWN = "idleShutdown"
+
+        /** Pil kapanma eşiğinin altına düştü. */
+        const val BATTERY_LOW = "batteryLow"
     }
 
     /** [StateKey.PROXY_STATUS] değerleri — `ProxyState` alt tiplerinin karşılığı. */

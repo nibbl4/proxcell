@@ -33,7 +33,10 @@ import java.nio.ByteBuffer
  * `Socks5Handshake` ile aynı sözleşme: bloklamıyor, soket görmüyor, eksik baytta
  * [ProxyHandshake.Step.NeedMore] dönüp tamponu olduğu gibi bırakıyor.
  */
-class HttpProxyHandshake : ProxyHandshake {
+class HttpProxyHandshake(
+    /** İstek proxy'nin kendisine geldiğinde sunulacak PAC ve kurulum sayfası. */
+    private val pages: SetupPages? = null,
+) : ProxyHandshake {
 
     private var done = false
 
@@ -119,8 +122,11 @@ class HttpProxyHandshake : ProxyHandshake {
         lines: List<String>,
     ): ProxyHandshake.Step {
         if (!uri.startsWith(SCHEME, ignoreCase = true)) {
-            // Origin-form (`GET /yol`) ya da `OPTIONS *`: istemci bizi proxy değil hedef
-            // sanıyor. Mesaj tarayıcıda görünecek.
+            // Origin-form (`GET /yol`): istek proxy'nin kendisine. PAC ve kurulum sayfası
+            // buradan çıkıyor — işletim sistemi PAC'i doğrudan, proxy'siz çekiyor.
+            serveSelf(method, uri, lines)?.let { return it }
+            // Başka bir yol ya da `OPTIONS *`: istemci bizi proxy değil hedef sanıyor.
+            // Mesaj tarayıcıda görünecek.
             return ProxyHandshake.Step.Reject(
                 Rep.COMMAND_NOT_SUPPORTED,
                 "proxy isteği değil ($method ${uri.take(60)})",
@@ -142,6 +148,12 @@ class HttpProxyHandshake : ProxyHandshake {
         val realPort = port ?: DEFAULT_HTTP_PORT
         if (realPort !in 1..65535) {
             return ProxyHandshake.Step.Reject(Rep.ADDRESS_NOT_SUPPORTED, "geçersiz port: $realPort")
+        }
+
+        // Proxy'si elle ayarlı bir tarayıcı kurulum sayfasını açarsa istek bize
+        // absolute-form geliyor. Hücresel ağdan kendimize bağlanmaya çalışmak yerine sun.
+        if (pages != null && host == pages.host && realPort == pages.httpPort) {
+            serveSelf(method, path, lines)?.let { return it }
         }
 
         rewritten = rewriteHead("$method $path $version", lines.drop(1))
@@ -167,6 +179,25 @@ class HttpProxyHandshake : ProxyHandshake {
         // Bu bağlantı tek istek taşıyacak — keep-alive belirsizliğinin tamamı burada bitiyor.
         out.append("Connection: close").append(CRLF).append(CRLF)
         return out.toString().toByteArray(Charsets.ISO_8859_1)
+    }
+
+    /**
+     * [SetupPages]'in yollarından biriyse hazır cevap; değilse null.
+     *
+     * `Accept`'te `text/html` olup olmadığı kökte (`/`) sayfa ile PAC arasında seçiyor:
+     * tarayıcı gezinmesi her zaman `text/html` ister, sistemin PAC çekicisi (macOS
+     * CFNetwork, Windows WinHTTP) istemez. Böylece ayar kutusuna `192.168.49.1:8080`
+     * yazmak yetiyor.
+     */
+    private fun serveSelf(method: String, path: String, lines: List<String>): ProxyHandshake.Step? {
+        if (pages == null) return null
+        val head = method.equals("HEAD", ignoreCase = true)
+        if (!head && !method.equals("GET", ignoreCase = true)) return null
+        val wantsHtml = lines.any {
+            it.startsWith("accept:", ignoreCase = true) && it.contains("text/html", ignoreCase = true)
+        }
+        val bytes = pages.respond(path, head, wantsHtml) ?: return null
+        return ProxyHandshake.Step.Serve(bytes, "sunuldu: $method ${path.take(60)}")
     }
 
     /** `CONNECT host:port HTTP/1.1` — authority-form, port zorunlu. */

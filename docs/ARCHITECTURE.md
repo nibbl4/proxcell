@@ -236,6 +236,8 @@ Sadece macOS ve Windows dizüstü hedefleniyor.
 | macOS sistem proxy | SOCKS5 ayrı satır, sağlam |
 | **Firefox** | Sistem **SOCKS** ayarını devralmıyor — `network.proxy.type=5` varsayılanıyla hiçbir sayfa açmıyor. Sistem **HTTP/HTTPS** alanlarını (`:8080`) ya da kendi elle ayarını devralıyor; ikisiyle de çalışıyor (05.10'da cihazda doğrulandı) |
 | Windows sistem proxy | SOCKS desteği zayıf; PAC daha güvenilir |
+| **PAC** (telefon sunuyor: `http://192.168.49.1:8080` — kök tarayıcıya sayfayı, sisteme PAC'i veriyor; `/proxy.pac` da geçerli) | Sistem ayarını okuyan her şey. Ayar bir kez girilir; ev ağında PAC'e erişilemeyince sistem doğrudan bağlantıya düşüyor. Dizüstüne program kurulmuyor |
+| Node / the coding assistant, terminal araçları | Sistem ayarını ve PAC'i okumuyor — `HTTPS_PROXY` satırı (kurulum sayfasında; adımların kendisi uygulamada). İstemciye TUN aracı kurmak (sing-box) 11.12'de denendi, son kullanıcıya uygun olmadığı için reddedildi |
 | .NET / Java uygulamaları | Sistem ayarını sıklıkla okumuyor |
 | VPN istemcileri | Proxy üzerinden çalışmaz |
 | Bazı Electron uygulamaları | Proxy ayarını yok sayabiliyor |
@@ -293,8 +295,21 @@ internetini kaybeder ama kullanıcı anında anlamaz. Sessiz başarısızlık.
    adımı o sayfada ikincil bir bağlantı — durumu okunamadığı için (public API yok)
    onay kutusu tutulmuyor.
 3. **Ölüm tespiti.** Servis öldürülüp yeniden başlatıldığında P2P grubu ve soketler
-   gitmiş olur. "Yeniden doğdum ama durumum kayıp" hali fark edilip bildirim
-   atılmalı.
+   gitmiş olur. "Yeniden doğdum ama durumum kayıp" hali fark edilip bildirim atılmalı.
+
+   **Kabul edilen sınır (Adım 2'de yazıldı): tespit anında değil.** Süreç ölürken
+   telefonda hiçbir şey kalmıyor — ön plan bildirimi sistem tarafından siliniyor, hiçbir
+   alarm kurulmuyor, `START_NOT_STICKY` olduğu için hiçbir servis geri gelmiyor. Kalıcı
+   bir "çalışıyordum" bayrağı (`RunLedger`) diskte duruyor ve uyarı ancak süreç bir
+   sebeple yeniden ayağa kalktığında veriliyor: kullanıcı uygulamayı açtığında, telefon
+   **şarja takıldığında** ya da yeniden başlatıldığında (`DeathWatchReceiver`). Arada
+   geçen sürede dizüstü internetsiz ve telefonda bunu söyleyen hiçbir şey yok.
+
+   Kapatmanın iki yolu vardı ve ikisi de reddedildi: periyodik alarm (pil maliyeti, §7'nin
+   kendi disiplinine aykırı) ve otomatik dirilme (grup yok ama servis ayakta — sessiz
+   başarısızlığın ta kendisi). Şarj yayınının seçilme sebebi bu bölümün son cümlesi:
+   bu, şarjda kullanılacak bir uygulama, yani şarja takmak gecikmeyi saatlerden
+   dakikalara indiren tek bedelsiz yol.
 4. **Kendini izleme.** Periyodik sağlık kontrolü: P2P grubu ayakta mı, hücresel
    referans geçerli mi, dinleyici soket açık mı.
 
@@ -330,6 +345,17 @@ internetini kaybeder ama kullanıcı anında anlamaz. Sessiz başarısızlık.
 - **Otomatik kapanma en etkili madde.** 10–15 dakika trafiksizlikte grubu kapatmak,
   diğer bütün optimizasyonların toplamından fazla kazandırır.
 
+  **Adım 3'te yazıldı ve ayarlanabilir oldu** (kullanıcı kararı): kapalı / 10 / 15 / 30
+  dakika, varsayılan 15. Ölçü **bayt**, bağlantı değil — trafik bittikten 60 saniye sonra
+  20 tünelin hâlâ açık olduğu ölçüldü (Aşama 3 / Adım 0), yani bağlantı sayısına bakan bir
+  eşik hiç ateşlemezdi. Kapanmadan 2 dakika önce bildirim veriliyor; eylemsiz bir kapanma
+  kullanıcı açısından tünelin kendi kendine ölmesinden ayırt edilemez.
+
+  Pil eşikleri de aynı sayfada ve aynı gerekçeyle ayarlanabilir. Tek incelik: "şarjda
+  askıya al" **ayar değil**, ölçüm — telefon dizüstünü beslerken `isCharging` true olduğu
+  halde pil düşebiliyor, o yüzden kural "şarjda **ve** son 10 dakikada düşmemiş" ise
+  askıya alınıyor.
+
 ### Gerçekçi beklenti
 
 Saatte %15–25'ten saatte %11–17'ye iner. 4–6 saat yerine 6–8 saat.
@@ -341,48 +367,79 @@ Saatte %15–25'ten saatte %11–17'ye iner. 4–6 saat yerine 6–8 saat.
 
 ## 8. Proje yapısı
 
+> **Aşağıdaki ağaç gerçek durumdur** (Aşama 4 / Adım 3 sonu), ilk taslaktaki plan değil.
+> Yoldan sapan üç şey: `BufferPool.kt` ölçümle çürüdüğü için hiç kalmadı (Aşama 3 / Adım 2),
+> `HttpConnectHandshake` düz HTTP'yi de taşıdığı için `HttpProxyHandshake` oldu, ve
+> plandaki `engine/` + `permission/` paketleri yolda doğdu.
+
 ```
 proxcell/
 ├── android/app/src/main/
 │   ├── AndroidManifest.xml
 │   └── kotlin/com/nibbl4/proxcell/
-│       ├── MainActivity.kt
-│       ├── bridge/
-│       │   ├── Channels.kt                (kanal isimleri, sabitler)
+│       ├── MainActivity.kt                (yalnız kablolama)
+│       ├── bridge/                        (Flutter sınırı — buradan içeri io.flutter girmez)
+│       │   ├── Channels.kt                (kanal isimleri, durum anahtarları, hata/kapanma kodları)
 │       │   ├── ControlChannelHandler.kt   (MethodChannel — komut)
-│       │   └── StateEventStreamer.kt      (EventChannel — durum akışı)
+│       │   ├── GroupController.kt         (köprünün motordan beklediği arayüz)
+│       │   ├── StateEventStreamer.kt      (EventChannel — durum akışı)
+│       │   ├── PermissionGateway.kt       (port: izin)
+│       │   ├── SetupGateway.kt            (port: muafiyet durumu)
+│       │   └── SystemScreenGateway.kt     (port: çözüm düğmelerinin açtığı ekranlar)
+│       ├── engine/                        (motorun ömrü ve durumun birleştiği yer)
+│       │   ├── ProxcellEngine.kt          (tek sahip; start/stop/tick/healthCheck)
+│       │   ├── EngineHolder.kt            (süreçteki tek motorun adresi)
+│       │   ├── StateRelay.kt              (tek sink, çok dinleyici; son durumu tutar)
+│       │   ├── UsageStore.kt              (kalıcı bayt sayacı)
+│       │   └── RunLedger.kt               (ölüm tespitinin bayrağı + nabzı — §7 katman 3)
 │       ├── p2p/
 │       │   ├── P2pGroupManager.kt
 │       │   ├── P2pBroadcastReceiver.kt
-│       │   └── P2pState.kt
+│       │   ├── P2pState.kt                (+ ShutdownNotice: tünel niçin kapandı)
+│       │   └── GroupSettings.kt           (kalıcı ağ adı/parola)
 │       ├── net/
 │       │   ├── CellularBinder.kt          (hücresel ağa mühürleme)
-│       │   ├── NioProxyServer.kt          (selector döngüsü)
+│       │   ├── NioProxyServer.kt          (selector döngüsü, tek thread)
+│       │   ├── ProxyHandshake.kt          (iki protokolün ortak arayüzü)
 │       │   ├── Socks5Handshake.kt
-│       │   ├── HttpConnectHandshake.kt
-│       │   ├── ConnectionRelay.kt         (çift yönlü bayt taşıma)
-│       │   └── BufferPool.kt
+│       │   ├── HttpProxyHandshake.kt      (CONNECT + düz http://)
+│       │   ├── SetupPages.kt              (8080'in kendi sunduğu PAC + kurulum sayfası)
+│       │   ├── ConnectionRelay.kt         (çift yönlü bayt taşıma + TrafficCounters)
+│       │   └── ProxyState.kt
+│       ├── permission/
+│       │   ├── NearbyWifiPermission.kt    (§4.5'in tek izin yolu)
+│       │   ├── BatteryExemption.kt        (muafiyet okuma + sistem ekranları)
+│       │   ├── SystemScreen.kt            (çıplak startActivity yasağı)
+│       │   └── SystemScreens.kt           (Wi-Fi / internet paneli)
 │       ├── service/
-│       │   ├── ProxyForegroundService.kt
-│       │   └── NotificationFactory.kt
+│       │   ├── ProxyForegroundService.kt  (ömrün sahibi; dakikalık tick)
+│       │   ├── ProxyServiceClient.kt      (komut servise, sorgu motora)
+│       │   ├── NotificationFactory.kt     (üç kanal: gösterge / ölüm uyarısı / haber)
+│       │   ├── DeathWatch.kt              (öldük mü — tek karar yeri)
+│       │   └── DeathWatchReceiver.kt      (BOOT_COMPLETED + POWER_CONNECTED, enabled=false)
 │       └── power/
-│           ├── BatteryPolicy.kt           (şarj/pil profilleri)
-│           └── IdleShutdownWatcher.kt
+│           ├── BatteryPolicy.kt           (seviye + şarj trendi + histerezis)
+│           ├── IdleShutdownWatcher.kt     (boşta kapanma — saf karar, Android API'si yok)
+│           └── PowerSettings.kt           (üç kalıcı eşik)
 ├── lib/
 │   ├── main.dart
 │   ├── core/
 │   │   ├── bridge/native_bridge.dart
 │   │   └── models/
-│   │       ├── p2p_group_info.dart
-│   │       ├── connected_client.dart
-│   │       └── engine_state.dart
+│   │       ├── engine_state.dart
+│   │       ├── group_settings.dart
+│   │       ├── power_settings.dart
+│   │       └── setup_status.dart
 │   ├── features/
-│   │   ├── hotspot/   (kontrol ekranı — uygulamanın tek ekranı)
-│   │   ├── clients/   (istemci listesi)
+│   │   ├── hotspot/   (kontrol ekranı — uygulamanın tek ekranı + ağ ayarları sayfası)
+│   │   ├── power/     (pil ve boşta kapanma ayarları sayfası)
 │   │   └── setup/     (izin istemi + pil alt sayfası; kapı/kurulum sayfası yok)
-│   └── shared/widgets/
+│   └── shared/format.dart
 └── pubspec.yaml
 ```
+
+**Aşama 5'e bırakılanlar:** `features/clients/` (istemci listesi) ve `shared/widgets/`
+henüz yok — tek ekran onları gerektirmedi.
 
 ### Flutter bağımlılıkları
 
@@ -416,6 +473,7 @@ Kotlin tarafında ek bağımlılık yok: `java.nio` ve `kotlinx-coroutines-andro
 | `FOREGROUND_SERVICE_CONNECTED_DEVICE` | Servis tipi izni |
 | `POST_NOTIFICATIONS` | Kalıcı bildirim |
 | `REQUEST_IGNORE_BATTERY_OPTIMIZATIONS` | §7 savunma katmanı 2'nin muafiyet diyaloğu (Aşama 4 / Adım 1'de eklendi) |
+| `RECEIVE_BOOT_COMPLETED` | §7 savunma katmanı 3'ün ölüm tespiti (Aşama 4 / Adım 2'de eklendi). Çalışma zamanı izni değil, konumla ilgisi yok — §4.5 bozulmuyor |
 
 Servis bildirimi: `android:foregroundServiceType="connectedDevice"`.
 
@@ -479,12 +537,13 @@ neyi optimize ettiğini bilmemek demek.
    göre seçeriz. Aşama 2'den önce bakılmalı.
 2. **Dizüstünde proxy ayarı elle mi giriliyor, PAC mi?** Windows'un SOCKS desteği
    zayıf olduğu için PAC yolu muhtemelen gerekecek.
+   **11.12: PAC seçildi** — telefon kendisi sunuyor; kurulum sayfası `http://192.168.49.1:8080`. Windows'ta doğrulanmadı.
 
 ### Sonraki aşamaya bırakılanlar
 
 | Konu | Şimdilik | Ne zaman |
 | --- | --- | --- |
-| PAC dosyası sunumu | Yok | Windows testinden sonra |
+| PAC dosyası sunumu | **Yapıldı (11.12)** — kullanıcı isteğiyle öne çekildi | Windows'ta doğrulanacak |
 | Tek port / çift port | Çift port | SOCKS5 çalıştıktan sonra |
 | Çoklu istemci desteği | Tek dizüstü hedefi | Aşama 3 sonrası |
 | Proxy kimlik doğrulama | Yok | Ağ parolası yeterli |

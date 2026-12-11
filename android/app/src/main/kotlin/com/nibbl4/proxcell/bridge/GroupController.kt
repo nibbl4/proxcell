@@ -30,6 +30,17 @@ interface GroupController {
      */
     fun saveSettings(groupName: String, passphrase: String)
 
+    /** Boşta kapanma süresi, pil eşikleri ve ekranın ihtiyaç duyduğu sınırlar. */
+    fun powerSettings(): Map<String, Any?>
+
+    /**
+     * Güç ayarlarını kaydeder. [saveSettings]'in aksine **grubu yeniden kurmuyor**:
+     * eşikler bir sonraki servis tikinde okunuyor, bağlı dizüstü düşmüyor.
+     *
+     * @throws IllegalArgumentException doğrulama hatasında; mesajı ekranda gösteriliyor.
+     */
+    fun savePowerSettings(idleMinutes: Int, warnPercent: Int, stopPercent: Int)
+
     /** Kalıcı veri sayacını sıfırlar. */
     fun resetUsage()
 

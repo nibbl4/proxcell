@@ -12,11 +12,27 @@ import '../../core/models/group_settings.dart';
 ///
 /// Kaydetmek grubu **yeniden kuruyor** (yayındaki bir grubun SSID'si ya da parolası
 /// değiştirilemiyor), yani bağlı dizüstü düşüyor. Kullanıcı bunu basmadan önce okumalı.
+/// Sayfanın nasıl kapandığı.
+///
+/// `bool` yetmiyordu: sayfanın artık üçüncü bir çıkışı var (güç ayarlarına geçiş) ve
+/// onu "kaydedildi" ile aynı değere katlamak, çağırana yanlış snackbar bastırırdı.
+enum GroupSheetResult {
+  /// Ad/parola kaydedildi; grup ayaktaysa yeniden kuruluyor.
+  saved,
+
+  /// Vazgeçildi ya da sayfa kaydırılarak kapatıldı.
+  dismissed,
+
+  /// Kullanıcı pil/boşta ayarlarına geçmek istedi.
+  openPower,
+}
+
 class GroupSettingsSheet extends StatefulWidget {
   const GroupSettingsSheet({
     required this.settings,
     required this.bridge,
     required this.groupLive,
+    required this.powerSummary,
     super.key,
   });
 
@@ -25,6 +41,13 @@ class GroupSettingsSheet extends StatefulWidget {
 
   /// Grup şu an ayakta mı — uyarı metni buna göre.
   final bool groupLive;
+
+  /// Güç politikasının tek satırlık özeti (`PowerSettings.summary`).
+  ///
+  /// Dipteki satırda gösteriliyor: kullanıcı boşta kapanma süresini ve pil eşiklerini
+  /// **hiçbir şey açmadan** görüyor. Ayarların keşfedilebilir olması ile "yazı duvarı
+  /// yok" tercihi arasındaki denge bu.
+  final String powerSummary;
 
   @override
   State<GroupSettingsSheet> createState() => _GroupSettingsSheetState();
@@ -64,7 +87,7 @@ class _GroupSettingsSheetState extends State<GroupSettingsSheet> {
         groupName: _name.text,
         passphrase: _pass.text,
       );
-      if (mounted) Navigator.of(context).pop(true);
+      if (mounted) Navigator.of(context).pop(GroupSheetResult.saved);
     } on InvalidSettingsException catch (e) {
       setState(() {
         _error = e.message;
@@ -143,7 +166,7 @@ class _GroupSettingsSheetState extends State<GroupSettingsSheet> {
                 child: OutlinedButton(
                   onPressed: _saving
                       ? null
-                      : () => Navigator.of(context).pop(false),
+                      : () => Navigator.of(context).pop(GroupSheetResult.dismissed),
                   child: const Text('Vazgeç'),
                 ),
               ),
@@ -155,6 +178,37 @@ class _GroupSettingsSheetState extends State<GroupSettingsSheet> {
                 ),
               ),
             ],
+          ),
+          const Divider(height: 32),
+          // Güç ayarları ayrı sayfada: buradaki Kaydet grubu yeniden kuruyor, oradaki
+          // kurmuyor. İkisini tek düğmeye katlamak kullanıcıya açıklanamazdı.
+          InkWell(
+            onTap: _saving
+                ? null
+                : () => Navigator.of(context).pop(GroupSheetResult.openPower),
+            borderRadius: BorderRadius.circular(12),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(vertical: 12, horizontal: 4),
+              child: Row(
+                children: [
+                  Icon(Icons.battery_saver_outlined, size: 20, color: scheme.primary),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        const Text('Pil ve boşta kapanma'),
+                        Text(
+                          widget.powerSummary,
+                          style: Theme.of(context).textTheme.bodySmall,
+                        ),
+                      ],
+                    ),
+                  ),
+                  const Icon(Icons.chevron_right),
+                ],
+              ),
+            ),
           ),
         ],
       ),

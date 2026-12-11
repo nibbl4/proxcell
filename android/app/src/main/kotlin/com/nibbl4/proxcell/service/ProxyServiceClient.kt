@@ -45,6 +45,11 @@ class ProxyServiceClient(private val context: Context) : GroupController {
     override fun saveSettings(groupName: String, passphrase: String) =
         EngineHolder.of(context).saveSettings(groupName, passphrase)
 
+    override fun powerSettings(): Map<String, Any?> = EngineHolder.of(context).powerSettings()
+
+    override fun savePowerSettings(idleMinutes: Int, warnPercent: Int, stopPercent: Int) =
+        EngineHolder.of(context).savePowerSettings(idleMinutes, warnPercent, stopPercent)
+
     override fun resetUsage() = EngineHolder.of(context).resetUsage()
 
     /**

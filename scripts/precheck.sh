@@ -111,6 +111,33 @@ else
     "uygulamayı kapat-aç; kalıcıysa CellularBinder.start/stop eşleşmesine bak"
 fi
 
+# 9. Güç politikası — **salt okunur.** Aşama 4 / Adım 3 ile ölçümün ortasında tünelin
+# kendiliğinden kapanması mümkün hale geldi; hangi eşiklerin yürürlükte olduğunu bilmeden
+# ölçüme girmek "proxy öldü" diye yanlış teşhise götürür. Prefs yalnız debuggable
+# derlemede `run-as` ile okunabiliyor.
+PREFS=$("$ADB" shell run-as "$PKG" cat shared_prefs/proxcell.xml 2>/dev/null)
+if [ -z "$PREFS" ]; then
+  info "güç ayarları okunamadı (release APK?) — ekrandan doğrula"
+else
+  pref_int() { printf '%s' "$PREFS" | sed -n "s/.*name=\"$1\" value=\"\([0-9]*\)\".*/\1/p"; }
+  IDLE=$(pref_int idleShutdownMinutes); IDLE="${IDLE:-15}"
+  BWARN=$(pref_int batteryWarnPercent); BWARN="${BWARN:-20}"
+  BSTOP=$(pref_int batteryStopPercent); BSTOP="${BSTOP:-10}"
+  if [ "$IDLE" = "0" ]; then
+    info "boşta kapanma: kapalı — uzun ölçüm kesilmez"
+  else
+    info "boşta kapanma: $IDLE dk — trafik üretmeyen ölçüm bu sürede kesilir (scripts/soaktest.sh doğruluyor)"
+  fi
+  # Pil eşiği ölçümün ortasında ateşlerse tünel kapanıyor ve sebebi logcat'te `[power]`.
+  LVL=$("$ADB" shell dumpsys battery 2>/dev/null | awk '/^  level:/{print $2}')
+  if [ -n "$LVL" ] && [ "$BSTOP" != "0" ] && [ "$LVL" -le $((BSTOP + 10)) ] 2>/dev/null; then
+    warn "pil %$LVL, kapanma eşiği %$BSTOP — ölçüm ortasında tünel kapanabilir" \
+      "şarja tak (şarjda ve pil düşmüyorsa kural askıya alınıyor) ya da eşiği düşür"
+  else
+    info "pil %${LVL:-?} · uyarı %$BWARN · kapanma %$BSTOP"
+  fi
+fi
+
 echo
 if [ "$WARN" -eq 0 ]; then
   echo "== hazır: $WARN uyarı"

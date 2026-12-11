@@ -38,6 +38,18 @@ class ProxyForegroundService : Service() {
     @Volatile
     private var foregrounded = false
 
+    /**
+     * Politika katmanlarının son ürettiği bildirim satırları (pil seviyesi, yaklaşan
+     * boşta kapanma).
+     *
+     * **Alanda tutulmak zorunda.** Bildirim iki yoldan tazeleniyor: dakikalık tick
+     * (notları üreten yol) ve durum yayını ([stateListener], notları bilmeyen yol).
+     * Alan olmasa bir ağ olayı "2 dakika içinde kapanacak" satırını sessizce silerdi —
+     * kullanıcı uyarıyı görür, sonra kaybolur, sonra tünel kapanır.
+     */
+    @Volatile
+    private var notes: List<String> = emptyList()
+
 
     /**
      * Relay aboneliği **alanda tutuluyor.**
@@ -54,7 +66,7 @@ class ProxyForegroundService : Service() {
     }
 
     /**
-     * Dakikada bir: kalıcı sayacı besle + bildirimi tazele.
+     * Dakikada bir: kalıcı sayacı besle, nabzı at, kendini denetle, güç politikasını uygula.
      *
      * **Sayaç tarafı zorunlu.** `UsageStore.observe` ekranın 2 saniyelik `getState`
      * nabzından besleniyordu; uygulama arka plandayken o timer duruyor, yani bu tick
@@ -64,10 +76,42 @@ class ProxyForegroundService : Service() {
      * **Wakelock alınmıyor** (§7'nin tuzağı): `postDelayed` `uptimeMillis` tabanlı, yani
      * cihaz derin uykuya girerse tick gecikir. Kabul edilebilir — uyurken trafik de
      * akmıyor, ve `stop()` yolunda `flush()` son farkı yazıyor.
+     *
+     * **Adım 2-3'te eklenen üç iş motorun içinde** (`ProxcellEngine.tick`): ölüm
+     * tespitinin nabzı, sağlık kontrolü ve boşta/pil kararı. Burada yalnız kararın
+     * **uygulanması** var — bildirim ve tick'in yeniden kurulup kurulmayacağı. Gecikme
+     * bu üçünü de etkiliyor ve eşikler bu yüzden `elapsedRealtime` farkıyla ölçülüyor:
+     * geç ateşliyorlar, asla erken değil.
      */
     private val tick = object : Runnable {
         override fun run() {
-            EngineHolder.peek()?.pollUsage()
+            val engine = EngineHolder.peek()
+            if (engine == null) {
+                ticker.postDelayed(this, TICK_MS)
+                return
+            }
+            val outcome = engine.tick()
+
+            // **Kapanma kararı: tick YENİDEN KURULMUYOR.**
+            //
+            // `return` burada bir mikro-optimizasyon değil, doğruluk şartı. Eski gövdenin
+            // sonunda koşulsuz `postDelayed` vardı: kapanma yolunda `stopEngine()` tick'i
+            // iptal ediyor, ama aynı `run()` onu hemen yeniden kuruyor ve ölü servise bir
+            // tur daha atıyordu. Adım 0'da cihazda yakalanan "çift durdurma → sahte BUSY"
+            // hatasının aynı sınıfı; yazarken değil ölçümde görünürdü.
+            val shutdown = outcome.shutdown
+            if (shutdown != null) {
+                // Haber bildirimi kapanmadan ÖNCE: kullanıcı ekranda değil, bildirim
+                // tünelin niçin kapandığını söyleyen tek yüzey.
+                outcome.notice?.let { notifications.notice(it.title, it.text) }
+                engine.shutdownQuiet(shutdown)
+                stopEngine(keepNotice = true)
+                return
+            }
+
+            if (outcome.clearNotice) notifications.cancelNotice()
+            outcome.notice?.let { notifications.notice(it.title, it.text) }
+            notes = outcome.notes
             refreshNotification(EngineHolder.relay.last)
             ticker.postDelayed(this, TICK_MS)
         }
@@ -78,7 +122,11 @@ class ProxyForegroundService : Service() {
 
     override fun onCreate() {
         super.onCreate()
-        notifications.ensureChannel()
+        notifications.ensureChannels()
+        // Bayrağı temizle ama **bildirim atma:** kullanıcı Başlat'a bastığı anda "tünel
+        // koptu" demek gürültü olurdu. Temizlenmezse eski bir ölüm yeni oturumun
+        // ortasında bildirilirdi. Asıl bildirim yolu MainActivity ve DeathWatchReceiver.
+        DeathWatch.reportIfDied(this, notify = false)
         EngineHolder.relay.add(stateListener)
     }
 
@@ -109,6 +157,12 @@ class ProxyForegroundService : Service() {
      */
     private fun startEngine() {
         goForeground()
+        // Yeni oturum temiz başlıyor: önceki kapanmanın "boşta kapandı" haberi ekranda
+        // kalırsa kullanıcı az önce açtığı tüneli kapalı sanar.
+        notifications.cancelNotice()
+        notes = emptyList()
+        // Ölüm bekçisi yalnız tünel ayakta olmalıyken açık (§7, pil disiplini).
+        DeathWatch.setReceiverEnabled(this, true)
         val engine = EngineHolder.of(this)
         // Motor kendi kendine kapanırsa (Wi-Fi beklemesi zaman aşımı) servis de kapansın:
         // yoksa "Wi-Fi kapalı" bildirimi kullanıcı Durdur'a basana kadar ayakta kalıyordu.
@@ -119,8 +173,16 @@ class ProxyForegroundService : Service() {
         Log.i(TAG, "ön plan servisi başladı (connectedDevice)")
     }
 
-    private fun stopEngine() {
+    /**
+     * @param keepNotice haber bildirimi (4603) korunsun mu. Boşta/pil kapanmasında
+     *   **evet** — tünelin niçin kapandığını söyleyen tek yüzey o. Kullanıcının bastığı
+     *   Durdur'da hayır: bekleyen "2 dakika içinde kapanacak" uyarısı artık yanlış bilgi.
+     */
+    private fun stopEngine(keepNotice: Boolean = false) {
         ticker.removeCallbacks(tick)
+        if (!keepNotice) notifications.cancelNotice()
+        notes = emptyList()
+        DeathWatch.setReceiverEnabled(this, false)
         // Motor önce duruyor: grup kalkıyor, son fark diske yazılıyor, Idle yayınlanıyor.
         // Ön plandan çıkış ondan sonra — ters sırada durdurma, servisin yaşam döngüsüne
         // bağımlı hale gelirdi.
@@ -151,7 +213,7 @@ class ProxyForegroundService : Service() {
     }
 
     private fun goForeground() {
-        val notification = notifications.build(EngineHolder.relay.last, sessionBytes())
+        val notification = notifications.build(EngineHolder.relay.last, sessionBytes(), notes)
         // minSdk 33: tipli üç argümanlı aşırı yükleme doğrudan çağrılabiliyor, androidx
         // sürümüne bağımlılık yok.
         startForeground(
@@ -164,7 +226,7 @@ class ProxyForegroundService : Service() {
 
     private fun refreshNotification(state: Map<String, Any?>?) {
         if (!foregrounded) return
-        runCatching { notifications.notify(notifications.build(state, sessionBytes())) }
+        runCatching { notifications.notify(notifications.build(state, sessionBytes(), notes)) }
             .onFailure { Log.w(TAG, "bildirim tazelenemedi: ${it.message}") }
     }
 
@@ -191,6 +253,9 @@ class ProxyForegroundService : Service() {
         // düzeltilen hatanın geri gelmesi. Zaten durmuşsa motor bunu kendisi eliyor
         // (ProxcellEngine.running) — tekrar çağrı sahte hata satırı üretmiyor.
         EngineHolder.peek()?.stop()
+        // Servis gidiyorsa tünel de gitti: bekçinin bizi uyandırmasının anlamı yok.
+        // stopEngine() zaten kapatmış olabilir — idempotent.
+        DeathWatch.setReceiverEnabled(this, false)
         foregrounded = false
         super.onDestroy()
     }

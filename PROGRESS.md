@@ -3,13 +3,17 @@
 > Bu dosya "neredeyiz" sorusunun tek cevabı. Mimari ve kararlar için `ARCHITECTURE.md`.
 > Her adım tamamlandığında güncellenir. Kural (ARCHITECTURE.md §11): her oturumda tek aşama.
 
-**Şu an:** **Aşama 1-3 tamam. Aşama 4:** Adım 0 (ön plan servisi) 05.10'da ölçüldü,
-Adım 1 (muafiyet) ve Adım 1b (silinemez bildirim + hata yollarının insanlaşması) 08.10'da
-yazıldı, **09.10'da cihazda doğrulandı.** Aynı gün kullanıcı arayüzü reddetti ("açılış
-sayfası rezalet, indirdiğim vpnler daha modern ve kolay") ve **Adım 1c** araya girdi:
-kurulum sayfası ile izin kapısı silindi, izinler akış içine alındı, ana ekran yeniden
-kuruldu. Tek açık ölçüm kalemi hâlâ Aşama 3'ün §9 başarı ölçütü (insan gezinmesi
-penceresi).
+**Şu an:** **Aşama 1-3 tamam. Aşama 4: [5/6]** — Adım 0-1c 09.10'da cihazda doğrulandı,
+**Adım 2 (ölüm tespiti + kendini izleme) ve Adım 3 (boşta kapanma + pil politikası)
+23.10'da yazıldı.** Kod derleniyor, `flutter analyze` temiz, release izinleri §4.5'i
+bozmuyor — ama **hiçbiri cihazda doğrulanmadı**, telefon oturumu bekliyor (sıra aşağıdaki
+"Adım 2-3 doğrulama turu"nda, 14 madde).
+
+**Adım 4 kalan tek adım** ve kullanıcı kararıyla ikiye bölündü: ölçüm betiği
+(`scripts/soaktest.sh`) yazıldı, **2 saatlik pencere ve pil eğrisi koşulmadı.** Aşama 4 o
+iki ölçüm alınana kadar **tamam sayılmıyor**; §7'nin pil yüzdeleri hâlâ tahmin.
+
+Diğer açık ölçüm kalemi hâlâ Aşama 3'ün §9 başarı ölçütü (insan gezinmesi penceresi).
 
 Geçmiş özeti: Aşama 3 / Adım 1 proxy'yi tek selector thread'ine aldı (**60 eşzamanlı
 tünelde tepe 5 thread**, eskiden 51 tünelde 91), `BlockingSocksServer` silindi,
@@ -34,10 +38,11 @@ tepe 8940k → 7848k). Ayrıntı "Adım 2 ölçümü"nde.
 
 **Saha belirtisi 2 (Firefox) kapandı** — kullanıcının gözlemi, aşağıdaki Firefox bölümü.
 
-**Sıradaki:** Adım 2 (ölüm tespiti + kendini izleme). Adım 1c'den kalan dört küçük
-doğrulama aşağıda. **Tek açık ölçüm:** §9'un Aşama 3 başarı ölçütü — insan
-gezinmesi penceresi. Betik hazır ve iki portu da görüyor, kullanıcının ~5 dakikası
-gerekiyor.
+**Sıradaki:** **telefon oturumu.** Adım 2-3'ün kodu yazıldı ama cihazda hiç koşmadı;
+doğrulama turu 14 maddeye bölündü ve Adım 1c'den kalan dört kalem de içine yerleştirildi
+(aşağıdaki "Adım 2-3 doğrulama turu"). Ardından Adım 4'ün iki ölçümü. **Tek bağımsız açık
+ölçüm:** §9'un Aşama 3 başarı ölçütü — insan gezinmesi penceresi; betik hazır ve iki portu
+da görüyor, kullanıcının ~5 dakikası gerekiyor.
 
 **03.10 — gerçek kullanım iki engel gösterdi, sıra bu yüzden değişti.** İkisi de kod hatası
 değil: biri eksik aşama, biri eksik protokol. Gerekçe aşağıdaki "Sıradaki oturum" bölümünde.
@@ -129,6 +134,48 @@ tek bağlantının beklenmedik hatası artık yalnız o bağlantıyı kapatıyor
 **Dizüstünde proxy ayarı elle mi, PAC mi?** Windows'un SOCKS desteği zayıf (§6) ve
 NetShare de PAC yoluna gitmiş. HTTP CONNECT (madde 3) geldikten sonra Windows dizüstüyle
 test edilmeli — bu, projenin iki hedef istemcisinden henüz hiç denenmemiş olanı.
+
+---
+
+## Yan iş — PAC ve kurulum sayfası (aşama dışı, 11.12)
+
+Kullanıcı isteği: the coding assistant ve Spotify gibi uygulamalar da geçsin, dizüstüne program
+kurulmasın. Önce istemci TUN'u (sing-box) denendi ve **reddedildi** (son kullanıcı program
+kurmaz); kaldırıldı. Yerine §10'un "PAC dosyası sunumu" kalemi öne çekildi.
+
+- HTTP portu (8080) origin-form `GET /` ve `GET /proxy.pac` isteklerini kendisi cevaplıyor
+  (`net/SetupPages.kt`, `Step.Serve`). Upstream açılmıyor. Proxy'si elle ayarlı tarayıcının
+  absolute-form isteği de aynı sayfaya düşüyor.
+- PAC'te `dnsResolve`/`isInNet` yok (grupta DNS yok). Yerel adlar ve özel ağlar `DIRECT`.
+- ~~Ana ekran: tek satır "Dizüstünde tarayıcıda aç".~~ **Değişti (11.12, kullanıcı):**
+  "neden bir web sitesine yönlendiriyoruz" — adımlar artık uygulamada (`_LaptopSetupCard`:
+  Mac / Windows / Linux sekmeleri). Yazılacak tek adres `http://192.168.49.1:8080`: kök,
+  `Accept`'te `text/html` olan isteğe (tarayıcı) sayfayı, olmayana (sistemin PAC çekicisi)
+  PAC'i veriyor. Dizüstü trafik geçirince kart tek satıra iniyor. Sayfa yalnız terminal
+  satırı ve Firefox için kaldı.
+- [x] **macOS kısa adresi kabul ediyor (11.12):** `networksetup -setautoproxyurl` ile
+      `http://192.168.49.1:8080` girildi; CFNetwork `GET /` çekti, PAC aldı, Safari'nin
+      `example.com`'u tünelden (rmnet0) geçti. Mac'in ayarı eski haline (`/proxy.pac`) döndü
+- Kart ve sayfa genel kullanıma göre sadeleştirildi (11.12, kullanıcı): belirli uygulama
+  adı (Firefox, the coding assistant) yok; "Kolay kurulum adresi" + "Elle kurulum" (HTTP ve SOCKS5
+  satırları) uygulamada, sayfada da var. Ağ adı varsayılanı "Proxcell"; "Macbook" kullanıcının kendi ayarı.
+- **Dikkat:** `adb install` uygulamayı kapatır ve tüneli düşürür. Mac'in interneti de bu
+  tünelden geliyorsa oturumun bağlantısı kopar; yüklemeden önce kullanıcıya söyle.
+- [x] Windows kısa adresi (kökten PAC) kabul ediyor — kullanıcı doğruladı (11.12)
+- [x] Derleme, `flutter analyze` temiz; PAC derlenmiş sınıftan çıkarılıp node'da koşuldu
+- [x] **Cihazda (11.12, test device ↔ MacBook):** sayfa ve PAC telefondan geliyor; Safari PAC ile
+      çalışıyor; `example.org` tünelden geçti
+- [ ] **Spotify masaüstü: çözülemez (telefon tarafından).** Arayüz (CEF) PAC'i kullanıyor,
+      ama müzik motoru ne PAC'te, ne HTTP'de, ne de Spotify'ın kendi **SOCKS5** ayarında tek
+      bir bağlantı açtı (logda sıfır `ap-*.spotify.com` / ses sunucusu). Grupta DNS
+      `REFUSED` (`dig @192.168.49.1` ölçüldü). Açıklama: motor adı yerelde çözüyor. Port 53
+      root'suz açılamıyor. "Önce çalıştı" gözlemi büyük ihtimalle önbellekteki şarkılar.
+      Çözüm: tarayıcıda Spotify web oynatıcı — **kullanıcı doğruladı (11.12), sorunsuz**
+- [x] **Masaüstü geliştirme aracı PAC ile çalışıyor** (bu oturum bir API sunucusuna
+      telefondan bağlandı, 11.12). Terminaldeki Node araçları sistem ayarını okumuyor
+- [x] Ev ağına dönüş (ayara dokunmadan) — kullanıcı doğruladı (11.12), sorun yok
+- **Bağlantı tepesi 113 / 128** (`redCap=0`). Tavana yakın; yükseltmek gündemde
+- [x] Windows — kullanıcı doğruladı (11.12), çalışıyor
 
 ---
 
@@ -1339,11 +1386,260 @@ değişti". Aşama ikiye ayrıldı: Adım 0 saha belirtisini kaldırıyor, kalan
 - [x] **Adım 1c — kapılar kalktı, arayüz yeniden kuruldu (kullanıcı isteği).** ✅
       **09.10.** Ayrıntı aşağıdaki "Adım 1c" bölümünde; oradan dört küçük doğrulama
       açık kaldı.
-- [ ] **Adım 2 — ölüm tespiti + kendini izleme** (§7 savunma katmanları 3-4).
-- [ ] **Adım 3 — `IdleShutdownWatcher` + `BatteryPolicy`** (§7'nin en etkili kalemi:
-      boşta otomatik kapanma).
-- [ ] **Adım 4 — ekran kapalı 2 saat + pil ölçümü.** §7'deki tahminler burada gerçek
-      ölçümle değiştirilecek.
+- [x] **Adım 2 — ölüm tespiti + kendini izleme** (§7 savunma katmanları 3-4). **Kod
+      23.10'da yazıldı, cihazda doğrulanmadı.** `RunLedger` + `DeathWatch` +
+      `DeathWatchReceiver`; sağlık kontrolü motorun `tick()`'inde. Ayrıntı ve **tespitin
+      dürüst sınırı** aşağıdaki "Adım 2" bölümünde.
+- [x] **Adım 3 — `IdleShutdownWatcher` + `BatteryPolicy` + `PowerSettings`** (§7'nin en
+      etkili kalemi). **Kod 23.10'da yazıldı, cihazda doğrulanmadı.** Üç eşik de
+      ayarlanabilir (kullanıcı kararı). Ayrıntı aşağıdaki "Adım 3" bölümünde.
+- [ ] **Adım 4 — ekran kapalı 2 saat + pil ölçümü.** Betik yazıldı
+      (`scripts/soaktest.sh`, üç alt komut), **ölçüm koşulmadı** — kullanıcı kararı.
+      §7'deki tahminler ancak fişsiz turda gerçek sayıyla değişir.
+
+### Adım 2 — ölüm tespiti + kendini izleme (23.10, cihazda doğrulanmadı)
+
+§7 savunma katmanları 3 ve 4. Adım 0 motoru yaşatıyor, Adım 1 Samsung'un iki katmanını
+savuşturuyor — bu adım **ölünce ne olacağını** ele alıyor.
+
+#### Tespitin dürüst sınırı — kararın kabul edilen bedeli
+
+Kullanıcı kararı: **sadece bildir, dirilme yok.** `START_NOT_STICKY` olduğu gibi duruyor.
+Bedeli açıkça yazılmalı, yoksa §7'nin sessiz başarısızlığı başka kılıkta geri gelir:
+
+> Süreç ölürken telefonda hiçbir şey kalmıyor. Ön plan bildirimi sistem tarafından
+> siliniyor — yani **tek teşhis yüzeyi tam ihtiyaç duyulduğu anda kayboluyor.** Hiçbir
+> alarm kurulmuyor, hiçbir servis geri gelmiyor. "Tünel koptu" uyarısı ancak süreç bir
+> sebeple yeniden ayağa kalktığında görünüyor.
+
+| Tetikleyici | Gecikme | Nasıl |
+| --- | --- | --- |
+| Kullanıcı uygulamayı açar | **Saatler olabilir** | `MainActivity.configureFlutterEngine` |
+| Telefon şarja takılır | Dakikalar | `DeathWatchReceiver` · §7'nin "şarjda kullanılacak bir uygulama" sonucu bunu pratikte en sık yol yapıyor |
+| Telefon yeniden başlar | Hemen | `DeathWatchReceiver` (`BOOT_COMPLETED`) |
+
+Reddedilen iki alternatif: periyodik alarm (pil maliyeti — §7'nin kendi disiplinine
+aykırı) ve otomatik dirilme (grup yok ama servis ayakta; `ProxyForegroundService`'in
+`START_NOT_STICKY` yorumu bunu zaten "yarım dirilme sessiz başarısızlığın ta kendisi"
+diye yazıyordu).
+
+#### Yazılan kod
+
+| Dosya | İş |
+| --- | --- |
+| `engine/RunLedger.kt` (yeni) | Kalıcı bayrak + dakikalık nabız. `UsageStore` kalıbı, aynı prefs dosyası. `RunExit` sabitleri teşhis için (`user`/`idle`/`battery`/`wifiTimeout`/`killed`/`disposed`) |
+| `service/DeathWatch.kt` (yeni) | Tek karar yeri; süreç başına bir kez (`@Volatile reported`). Bayrağı okur, bildirimi atar, bayrağı indirir, receiver'ı kapatır |
+| `service/DeathWatchReceiver.kt` (yeni) | `BOOT_COMPLETED` + `ACTION_POWER_CONNECTED`; manifestte **`enabled="false"`** |
+| `ProxcellEngine.healthCheck()` | Dört kontrol — grup / hücresel / dinleyici / muafiyet |
+| `NioProxyServer.isListening` | Üç satır; üç alan zaten `@Volatile`ydı |
+| `NotificationFactory` | İki yeni kanal + `deathAlert()` |
+
+**Bayrağın tek değişmezi:** yalnız motorun çıkış yolları indiriyor (`stop`, `abandon`,
+`dispose`). `kill -9`'da hiçbiri koşmuyor → bayrak `true` kalıyor → tanım gereği
+"öldürüldüm". Üçüncü bir hal yok. Servis tarafına koymak aynı işi iki yerde yapmak olurdu
+(`onDestroy`'un emniyet ağı zaten `stop()`'tan geçiyor).
+
+**Receiver niçin kapalı doğuyor.** Sürekli açık bırakmak, uygulama kapalıyken her şarj
+takmada ve her yeniden başlatmada süreci ayağa kaldırmak demek — §7'nin pil disiplinine
+aykırı. Bileşen durumu süreç ölümünden ve reboot'tan **sağ çıkıyor**, yani tam ihtiyaç
+duyulan anda açık kalıyor ve bildirimi attıktan sonra kendini kapatıyor.
+
+#### Kapanan iki somut sessiz başarısızlık
+
+İkisi de depoda duruyordu ve ikisi de bu oturumda kodda doğrulandı.
+
+| Bulgu | Niçin önemli |
+| --- | --- |
+| **`refreshGroupInfo()`'nun null dalı** (`P2pGroupManager`): `if (group == null) { if (!wanted) publish(Idle) }` — yani grup istiyorken boş cevap gelirse **hiçbir şey yayınlanmıyordu** | Grup altımızdan kalkarsa ekran "Tünel hazır" demeye devam ediyordu. Sağlık kontrolünün grup ayağı tam buraya dayanıyor; düzeltilmeden o ayak yalan söylerdi. Artık iki ardışık boş cevap → `Failed(CHANNEL_LOST)`. Çift koruma: sayaç yalnız durum `Active` iken artıyor, yani `createGroup` sonrası bilinen geçici null hiç sayılmıyor |
+| **Ölü proxy** (`ProxcellEngine.onProxyState`): `Failed`'de `proxy = null`, yeniden kurulum **yalnız** bir sonraki P2P olayına bağlı — istemci girip çıkmazsa o olay hiç gelmiyor | Grup ayakta, bildirim "Dinleyici açılamadı" diyor, kendi kendine düzelmiyor. Kodun kendi kdoc'u bu tuzağı yazıyordu ama tetikleyicisi yoktu. Sağlık kontrolü artık onarıyor: dakikada bir, `shutdownProxy()` + `ensureProxy()`. Kurulum yarışına karşı koşul `proxyState is Listening && !isListening` üzerinden kuruldu — taze kurulmuş proxy'nin birkaç yüz ms'lik gecikmesi onarım sebebi değil |
+
+Onarımın reddedilen "yarım dirilme" ile aynı kategoride **olmamasının** sebebi: orada grup
+yoktu, burada grup **ayakta** ve eksik olan tek şey kendi dinleyicimiz. Süreç içi, yeni
+izin yok, yeni thread yok.
+
+#### Üç bildirim kanalı
+
+Tek kanal `IMPORTANCE_LOW` kalıcı bildirime doğru, "tünel koptu"ya yanlış: sessiz ve
+heads-up'sız bir ölüm uyarısı sessiz başarısızlığın başka kılığı olurdu. Ters yön de
+geçerli — saatlerce duran bir göstergeyi `HIGH` yapmak kullanıcıyı kanalı tamamen
+kapatmaya iter ve uyarıyı da beraberinde götürür.
+
+| Kanal | Önem | ID | İş |
+| --- | --- | --- | --- |
+| `proxcell.service` | LOW | 4601 | Kalıcı gösterge (mevcut) |
+| `proxcell.alert` | **HIGH** | 4602 | "Tünel koptu" |
+| `proxcell.notice` | DEFAULT | 4603 | Boşta/pil haberleri — **tek id**, son hal eskisini değiştiriyor |
+
+**Bilinen sınır:** `proxcell.notice` kullanıcı tarafından kısılabilir; o zaman boşta/pil
+kapanmaları yalnız ekranda ve logcat'te görünür. Zorla açık tutmak platformda mümkün değil
+(§6'nın bildirim maddesiyle aynı sınıf).
+
+#### `[health]` satırı
+
+`[stats]` kalıbı birebir: **değer değişmediyse susuyor** (boşta logcat kirletmek Adım 4'ün
+2 saatlik ölçümünü bozar — tampon dolar, geçmiş kaybolur). Karar satırları bunun dışında,
+her zaman basılıyor.
+
+```
+[health] group=active dev=1 listener=ok cell=rmnet0/validated exempt=yes quiet=0s batt=78/charging
+[health] onarım: proxy yeniden kuruluyor (192.168.49.1) repair=1
+```
+
+Betiklerin grep'leyeceği etiketler: `[health]`, `[idle]`, `[power]`, `[death]`, `onarım:`.
+
+### Adım 3 — boşta kapanma + pil politikası (23.10, cihazda doğrulanmadı)
+
+§7'nin en etkili optimizasyon kalemi. **Üçü de ayarlanabilir** (kullanıcı kararı):
+boşta süresi kapalı/10/15/30 dk (varsayılan 15), pil uyarısı %20, pil kapanması %10.
+
+#### En kritik karar: kapanma hata değil
+
+Dört seçenek elendi:
+
+| Reddedilen | Niçin |
+| --- | --- |
+| `Failed(reason, ErrorCode.idleShutdown)` | Ekran `Failed`'i kırmızı "Hata" çiziyor. Boşta kapanma **başarılı bir politika uygulaması.** Üstelik `ErrorCode`'un sözleşmesi "her kod ekranda bir çözüm düğmesi üstlenir" — çözümü olmayan bir kodu o listeye sokmak kuralı çürütürdü |
+| Yeni `Status.CLOSED` | Dürüst model ama Dart'ta üç tükenmiş `status` switch'ine dal ister ve ayrımı **hiçbir mantık** kullanmıyor, yalnız metin kullanıyor |
+| `stop()`'u olduğu gibi kullanmak | `Idle` yayınlayıp açıklamayı siliyor — kodun kendi kdoc'u bu tuzağı zaten yazıyordu |
+| `abandon()`'u genelleştirmek | Grubu kaldırmıyor ("hiç kurulmadı" varsayımı). Boşta kapanmada grup **ayakta** — kaldırılmazsa en etkili optimizasyon hiç uygulanmamış olurdu |
+
+**Seçilen:** `P2pState.Idle` niçin'i taşıyor — `data object` → `data class Idle(notice:
+ShutdownNotice?)`. Anlam doğru: kapanmadan sonra gerçekten grup yok, `Idle` yalan
+söylemiyor; eklenen tek şey "niçin yok". Yeni `Channels.CloseCode` (`idleShutdown`,
+`batteryLow`) ve iki durum anahtarı; **`ErrorCode`'a dokunulmadı.** Ekranda etiket "Kapalı"
+(gri) kalıyor, değişen yalnız `_detail`'in `idle` dalı.
+
+**Mekanik incelik — notice `p2p.stop()`'tan geçmek zorunda.** `removeGroup` asenkron ve
+`Idle`'ı dört ayrı callback dalından basıyor; motordan `publish(Idle(notice))` demek
+saniyeler sonra gelen `Idle()` yayınıyla **sessizce ezilmek** olurdu. Bu, kodu yazarken
+değil okurken yakalandı.
+
+#### "Boşta" = bayt, bağlantı değil
+
+Bağlantı sayısına bakan eşik hiç ateşlemezdi: Aşama 3 / Adım 0'da trafik bittikten 60
+saniye sonra **20 tünel hâlâ açıktı** (tarayıcılar keep-alive'ı dakikalarca tutuyor).
+§7 de "trafiksizlik" diyor. Ölçü `sessionBytes()` farkı — monoton, proxy yenilenmesinde
+sıfırlanmıyor, **yeni sayaç gerekmedi.**
+
+`connectedDeviceCount > 0` **veto etmiyor**: uyuyan dizüstü gruba bağlı kalıyor ve hiç
+bayt taşımıyor; §7'nin kapatmak istediği tam olarak bu hal. `NioProxyServer`'ın tünel
+başına `IDLE_TIMEOUT_MS = 300_000` sabitine **dokunulmadı** — ayrı katman, kdoc'u da
+böyle söylüyordu.
+
+**Kabul edilen davranış bedeli:** keep-alive'ı olmayan uzun bir SSH/IMAP oturumu eşik
+kadar sessiz kalırsa tünelle birlikte düşüyor. Ayar sayfasının yardımcı satırı bunu
+yazıyor; rahatsız edici çıkarsa varsayılan 30'a taşınır.
+
+#### Zaman ölçüsü: `elapsedRealtime`, tick sayısı değil
+
+Servisin tick'i `postDelayed` ile kuruluyor ve o `uptimeMillis` tabanlı; wakelock bilerek
+alınmıyor, yani derin uykuda tick **geciyor**. "15 tick geçti = 15 dakika" yanlış. Bütün
+eşikler `elapsedRealtime` farkıyla: eşik asla **erken** ateşlemiyor, geç ateşliyor ve
+muhasebe doğru kalıyor. **Gecikmenin büyüklüğü ölçülmedi** — Adım 4'ün birinci çıktısı bu.
+
+#### Pil: "şarjda askıya al" değil, "pil düşmüyorsa askıya al"
+
+İki yanlıştan birlikte kaçınıyor:
+
+1. Şarjdayken %10'da kapatmak **hatalı** — %8'deki telefon yarım saat sonra %30'da olacak,
+   ve §7'nin kendi sonucu *"şarjda kullanılacak bir uygulama"*: birincil senaryoda ateş
+   eden kural hatadır.
+2. Ama "takılı = güvende" de yanlış ve bu projede somut: telefon dizüstüne USB ile
+   takılıyken 5G + AP yükü şarj akımını aşabiliyor, yani `isCharging == true` iken pil
+   **düşüyor**. Saf "şarjdaysa askıya al" o halde kuralı tamamen kaldırır.
+
+Çözüm dakikalık örnek: son 10 örnek tutuluyor, `şarjda **ve** pencere boyunca düşmemiş`
+ise askıda. Düşüyorsa kural işliyor ve mesaj bunu söylüyor ("şarjda ama pil düşüyor").
+Dördüncü ayar knob'u bilerek yok — kullanıcıya ölçemeyeceği bir karar yüklemek olurdu.
+
+**Okuma `getIntProperty`, receiver değil.** `ACTION_BATTERY_CHANGED` yüzde değişmeden de
+(voltaj, sıcaklık) dakikada birkaç kez düşüyor; her biri servisin looper'ında bir callback,
+yani §7'nin "uyanan çağrı sayısını artırmama" disiplinine aykırı ve kazancı yok — bu yük
+altında pil yüzde başına ~4-5 dakika harcıyor, 60 sn örnekleme fazlasıyla keskin.
+
+#### Ayarların yeri
+
+| Soru | Karar |
+| --- | --- |
+| Nerede yaşasın | `power/PowerSettings.kt`, aynı prefs dosyası. `GroupSettings`'i genişletmek reddedildi: onun kimliği "`WifiP2pConfig`'in istediği şey" ve sahibi `p2p/` |
+| Köprü | İki yeni metot (`getPowerSettings`/`savePowerSettings`). `saveSettings`'in **yan etkisi grubu yeniden kurmak** — bağlı dizüstü düşüyor; pil eşiğinin böyle bir bedeli olmamalı. Hata yolu bedava: `ControlChannelHandler` zaten `IllegalArgumentException` → `invalidSettings` çeviriyor |
+| Arayüz | İkinci alt sayfa (`features/power/`). Mevcut sayfaya bölüm eklemek olmazdı: yarısı dizüstünü düşüren, yarısı düşürmeyen tek bir Kaydet açıklanamaz |
+| Giriş yolu | **İkisi de akışın içinde, yeni AppBar ikonu yok** (kullanıcının "kurulum sayfası yok, yazı duvarı yok" tercihi): ağ ayarları sayfasının dibindeki özet satırı (`15 dk · %20 / %10`) ve pil uyarısı satırı — kullanıcı sorunu gördüğü yerde ayarı buluyor |
+| Form | Metin alanı yok: `SegmentedButton` + iki `Slider`, sınırlar native'den. Doğrulama hatası yolu neredeyse hiç oluşmuyor (SSID önekinin kilitli olmasıyla aynı felsefe) |
+
+#### Yakalanan tuzak: tick'in koşulsuz yeniden kurulması
+
+Servisin eski tick gövdesi sonunda koşulsuz `postDelayed` vardı. Kapanma yolunda
+`stopEngine()` tick'i iptal ediyor, **ama aynı `run()` onu hemen yeniden kuruyor** ve ölü
+servise bir tur daha atıyordu. Adım 0'da cihazda yakalanan "çift durdurma → sahte BUSY"
+hatasının aynı sınıfı: yazarken değil ölçümde görünürdü. Çözüm, kapanma dalında `return`
+— ve kararın serviste, motorda değil uygulanmasının sebebi de bu (`tick()` kararı
+döndürüyor, eylemi servis yapıyor).
+
+İkinci küçük tuzak: bildirim notları (`pil %18`, `2 dakika içinde kapanacak`) servis
+alanında tutuluyor. Bildirim iki yoldan tazeleniyor — dakikalık tick (notları üreten) ve
+durum yayını (bilmeyen); alan olmasa bir ağ olayı uyarı satırını sessizce silerdi.
+
+#### Derleme kapıları (23.10)
+
+| Kontrol | Sonuç |
+| --- | --- |
+| `./gradlew :app:compileDebugKotlin` | Geçti. İki uyarı var ve **ikisi de dokunulmayan satırlarda** (`manager?.` smart-cast, önceden de vardı) |
+| `flutter analyze` | **Temiz** |
+| `flutter build apk --debug` / `--release` | İkisi de derlendi (release 48.7 MB) |
+| §4.5 değişmezi | **Bozulmadı.** Release izinleri = §8 tablosu + yeni `RECEIVE_BOOT_COMPLETED`; `ACCESS_FINE_LOCATION`/`COARSE` **yok**, tek `LOCATION` eşleşmesi `NEARBY_WIFI_DEVICES`'ın `neverForLocation` bayrağı |
+| Yeni kod gerçekten derlendi mi | **Debug dex'te 13/13 sembol var** (`RunLedger`, `DeathWatch`, `DeathWatchReceiver`, `IdleShutdownWatcher`, `BatteryPolicy`, `PowerSettings`, `ShutdownNotice`, `TickOutcome`, `isListening`, `groupMisses`, `shutdownQuiet`, `healthCheck`, `RunExit`). **Release dex'te sınıf adları R8 ile değiştiği için aranmamalı** — ilk denemede "YOK" çıktı ve yanıltıcıydı; kalıcı not |
+
+### Adım 2-3 doğrulama turu — sıradaki telefon oturumu
+
+Sıra bilinçli: en az durum bozan → en çok bozan. Adım 1c'den kalan dört kalem de içinde.
+**2 saatlik pencere bu turda yok.**
+
+| # | İş | Beklenen |
+| --- | --- | --- |
+| 1 | `precheck.sh` + `usbtest.sh` **(1c kalanı)** | HTTP 200 / HTTPS 200 / 12 paralel. Önce koşuyor: ağ katmanına yalnız `isListening` girdi, taban buradan |
+| 2 | `[health]` satırı | Başlat → 3 dk logcat: dakikada en çok bir satır, değer sabitken **sessiz**, `quiet=` artıyor |
+| 3 | **Ölüm tespiti — pozitif** | `kill -9 $(pidof com.nibbl4.proxcell)` → ön plan bildirimi kayboluyor → uygulamayı aç → 4602'de HIGH "tünel koptu, ~hh:mm", logcat `[death]`. **`force-stop` KULLANILMAYACAK:** durdurulmuş uygulamanın receiver'ları elle açılana kadar hiç ateşlemiyor, yani şarj dalını yanlışlıkla "çalışmıyor" sanırız |
+| 4 | Ölüm tespiti — bayrak | `run-as com.nibbl4.proxcell cat shared_prefs/proxcell.xml \| grep 'run\.'` → bildirimden sonra `run.wanted=false`, `run.exit=killed`, `run.aliveWall` dolu |
+| 5 | Ölüm tespiti — şarj dalı | `kill -9` → kabloyu çıkar-tak → bildirim kabloyu takınca geliyor; sonra `dumpsys package` receiver'ı devre dışı gösteriyor |
+| 6 | **Ölüm tespiti — negatif (yanlış alarm yok)** | Normal Durdur → kapat-aç → **bildirim YOK.** Boşta ve pil kapanmaları sonrası da yok (temiz çıkış) |
+| 7 | **Boşta kapanma** | Ayar 10 dk, trafik yok, ekran kapalı → ~8. dk uyarı bildirimi, ~10-25. dk `[idle]` + `grup kaldırıldı` + servis kaydı 0; uygulamayı açınca **"Kapalı · boşta kaldığı için kapandı"**. **Gerçek dakikayı not et** = Doze kaymasının ilk ölçüsü |
+| 8 | **Pil eşikleri** | `dumpsys battery unplug; set level 19` → uyarı; `set level 9` → kapanma + "pil %10"; `set ac 1` → kural askıda. **Mutlaka `dumpsys battery reset`** |
+| 9 | **Pil alt sayfası (1c kalanı)** | Muafiyeti geri al (`deviceidle whitelist -com.nibbl4.proxcell`) + `rm shared_prefs/proxcell.permissions.xml` → Başlat → alt sayfa bir kez açılıyor. **Veri sayacı etkilenmiyor** (başka dosya: `proxcell.xml`). Bitince muafiyeti geri ver |
+| 10 | **Hücresel uyarısı + internet paneli (1c kalanı)** | Mobil veriyi **hızlı ayarlardan elle** kapat → ~5 sn sonra ipucu + düğme; logcat `panel.action.INTERNET_CONNECTIVITY`. `svc data disable` **kullanılmayacak** — sistem 1-3 sn'de yeni PDN kaldırıyor (tuzak tablosu) |
+| 11 | **Vazgeçme zamanlayıcısı (1c kalanı)** | `svc wifi disable` → Başlat → >2 dk → `hata [wifiOff]: … iptal edildi` + `ön plan servisi durdu`; `svc wifi enable` → grup **kurulmuyor** |
+| 12 | `soaktest.sh` kuru çalıştırma | `soaktest.sh watch 180 probe --allow-settings` — 3 dakikalık mini tur: örnekler, özet, ayarların geri alınması |
+| 13 | Ekran gözden geçirme | Pil uyarısı satırı + muafiyet satırı **aynı anda** görünebiliyor (farklı iş söylüyorlar); ayar sayfası iki yoldan açılıyor |
+| 14 | Regresyon | `usbtest.sh` tekrar + `browsetest.sh` (§9'un Aşama 3 ölçütü, bu turda fırsat varsa) |
+
+**Cihazda tetiklenemeyecek, kod okunarak doğrulanacak** (`REP 0x03` ve "resolve edilemeyen
+dal" precedentiyle aynı statü): sağlık kontrolünün **proxy onarım dalı** (portu tutan
+ikinci bir uygulamayı güvenilir şekilde tetiklemenin yolu yok) ve `requestGroupInfo == null`
+dalı (grubu sistem tarafından düşürmenin yolu yok). İkisine de log satırı konuldu ki gerçek
+bir olayda sonradan tanınsın.
+
+### Adım 4 — iki açık ölçüm (betik hazır, koşulmadı)
+
+Kullanıcı kararı: kod bitti, ölçüm sonraya. **Aşama 4 bu ikisi alınana kadar tamam
+değil** ve §7'nin "%15-25 → %11-17" cümlesi olduğu gibi duruyor.
+
+| Ölçüm | Komut | Ne verir | Ne vermez |
+| --- | --- | --- | --- |
+| **Fişte 2 saat** | `soaktest.sh watch 7200 probe --allow-settings` | §9'un başarı ölçütü (ekran kapalı 2 saat kesintisiz), 60 sn'de bir canlı örnekleme, **`[health]` satırları arası gerçek aralık = `postDelayed` kayması** | Pil — telefon şarjda |
+| **Fişsiz pil eğrisi** | `soaktest.sh arm` → fişi çek, 2 saat → `soaktest.sh collect` | §7'yi güncelleyecek %/saat sayısı + `batterystats` dağılımı | Koşu boyunca adb yok; teşhis sonradan 16 MB logcat tamponundan |
+
+Üçüncü tur: `soaktest.sh arm --baseline` (grup kapalı, 1 saat) — **Proxcell'in gerçek
+maliyeti iki eğrinin farkı**; tek eğri cihazın kendi dinlenme tüketimini bize yazar.
+
+**Boşta kapanma ölçümü keser** ve betik bunu biliyor: `probe` turu 5 dakikada bir ~50 kB
+trafik üretip sayacı sıfırlıyor, `quiet` turu hiç üretmeyip ateşlemenin kendisini ölçüyor.
+Betik ayarı **değiştirmiyor, okuyup reddediyor** — prefs'e dışarıdan yazmak kırılgan
+(çalışan sürecin bellekteki kopyası üstüne yazıyor) ve `precheck.sh`'in sözleşmesi "oku,
+komutu bas, kararı kullanıcıya bırak".
+
+**PROGRESS'e kalıcı uyarı:** AP modunun tüketimi sistem uid'ine de düşüyor, yani
+`batterystats`'ta uygulamanın mAh'ı **tüketimin tamamı değil.** Manşet sayı seviye
+eğrisinden geliyor, mAh dağılımı yalnız kontrol amaçlı.
 
 ### Adım 1c — arayüz yeniden kuruldu (09.10, kullanıcı isteği)
 
@@ -1404,6 +1700,9 @@ olarak loglanıyor — **başarı da**, yoksa "açtığını sandı" ile "hiç d
 - **`usbtest.sh` regresyonu** — bu turda koşulmadı. Ağ katmanına tek satır girmedi ama
   ölçülmedi
 - **Samsung uyku bağlantısı** alt sayfadan açılmadı
+
+**Dördü de 23.10'da "Adım 2-3 doğrulama turu"na taşındı** (madde 1, 9, 10, 11): aynı
+telefon oturumunda Adım 2-3'ün doğrulamalarıyla birlikte koşulacak.
 
 ### Adım 1 — yazılan kod ve neden cihazda doğrulanmadı (08.10)
 
@@ -1760,6 +2059,8 @@ Hepsi `scripts/` altında. **Varsayılan yol USB'dir**: Mac ağdan düşmez, otu
 | `idletest.sh <sn> [tünel]` | Isıtılmış sessiz tüneller açıp boşta toplanmayı ölçer | **hayır** |
 | `mactest.sh <parola>` | Gerçek Wi-Fi yolu, kısa (~60-90 sn), katıl → ölç → dön | evet, kısa |
 | `browsetest.sh <parola> [sn]` | İnsan gezinmesi penceresi + telefon tarafı örnekleme | evet, pencere boyunca |
+| `soaktest.sh watch <sn> [probe\|quiet]` | **Aşama 4 / Adım 4:** ekran kapalı dayanıklılık, 60 sn'de bir örnekleme, Doze + tick kayması | **hayır** (fişte, `adb forward`) |
+| `soaktest.sh arm` / `collect` | Fişsiz pil turu: taban al → 2 saat → topla ve %/saat türet | fişsizken adb hiç yok |
 | `netfix.sh` | **Ağ kopuk kaldıysa bu.** İdempotent, her an koşulabilir | geri getirir |
 | `lib/macnet.sh` | Ortak Mac ağ yardımcıları (katıl / geri dön / bekçi) — `source` edilir | — |
 

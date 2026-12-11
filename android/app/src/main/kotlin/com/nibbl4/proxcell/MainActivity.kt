@@ -9,6 +9,7 @@ import com.nibbl4.proxcell.engine.StateListener
 import com.nibbl4.proxcell.permission.BatteryExemption
 import com.nibbl4.proxcell.permission.NearbyWifiPermission
 import com.nibbl4.proxcell.permission.SystemScreens
+import com.nibbl4.proxcell.service.DeathWatch
 import com.nibbl4.proxcell.service.ProxyServiceClient
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
@@ -50,6 +51,13 @@ class MainActivity : FlutterActivity() {
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
+
+        // Önceki oturum temiz kapanmadıysa kullanıcıya burada söyleniyor — pratikte
+        // **en sık** tetiklenen tespit yolu (Aşama 4 / Adım 2). Süreç öldüğünde ön plan
+        // bildirimi de gidiyor, yani uygulamayı açmak kullanıcının o anda elindeki tek
+        // teşhis hareketi. Süreç başına bir kez çalışıyor; `DeathWatch` kendi kapısını
+        // tutuyor, yani Activity yeniden kurulduğunda uyarı tekrarlanmıyor.
+        DeathWatch.reportIfDied(applicationContext, notify = true)
 
         val messenger = flutterEngine.dartExecutor.binaryMessenger
 

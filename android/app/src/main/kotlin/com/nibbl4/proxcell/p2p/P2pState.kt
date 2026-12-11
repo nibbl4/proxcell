@@ -3,17 +3,47 @@ package com.nibbl4.proxcell.p2p
 import com.nibbl4.proxcell.bridge.Channels
 
 /**
+ * Tünelin niçin kapandığı — [P2pState.Idle]'ın taşıdığı açıklama.
+ *
+ * **Niçin `Failed` değil (Aşama 4 / Adım 3'ün en kritik kararı).** Boşta kapanma ve pil
+ * eşiği bir **hata değil**, başarılı bir politika uygulaması: §7 boşta otomatik kapanmayı
+ * "diğer bütün optimizasyonların toplamından fazla kazandıran" kalem diye yazıyor. Ekran
+ * `Failed`'i kırmızı "Hata" olarak çiziyor ve [Channels.ErrorCode]'un sözleşmesi "her kod
+ * ekranda bir çözüm düğmesi üstlenir" — çözümü olmayan bir kodu o listeye sokmak kuralı
+ * çürütürdü.
+ *
+ * `Idle` ise yalan söylemiyor: kapanmadan sonra gerçekten grup yok. Eklenen tek şey
+ * "niçin yok". Ekrandaki etiket "Kapalı" kalıyor, değişen yalnız altındaki cümle —
+ * Dart tarafındaki tükenmiş `status` switch'lerine hiç dokunulmuyor.
+ *
+ * @param reason kullanıcıya gösterilecek insan cümlesi.
+ * @param code [Channels.CloseCode] değerlerinden biri; makine okunur kimlik.
+ */
+data class ShutdownNotice(val reason: String, val code: String)
+
+/**
  * Motorun durumu. Köprüye [toMap] ile serileşir; anahtarlar [Channels.StateKey].
  */
 sealed interface P2pState {
 
     fun toMap(): Map<String, Any?>
 
-    /** Grup yok. Başlangıç hali ve `stop()` sonrası. */
-    data object Idle : P2pState {
+    /**
+     * Grup yok. Başlangıç hali ve `stop()` sonrası.
+     *
+     * [notice] yalnız otomatik kapanmalarda dolu (boşta, pil). Kullanıcının bastığı
+     * Durdur'da null: niçin kapandığını kendisi biliyor, cümle fazlalık olurdu.
+     *
+     * **Anahtarlar her yayında yazılıyor, `notice` null olsa bile.** Harita yama değil
+     * tam durum: `CLOSE_REASON` atlanırsa bir önceki kapanmanın cümlesi Dart tarafında
+     * ayakta kalır ve kullanıcı Başlat'a bastıktan sonra bile "boşta kapandı" okur.
+     */
+    data class Idle(val notice: ShutdownNotice? = null) : P2pState {
         override fun toMap(): Map<String, Any?> = mapOf(
             Channels.StateKey.STATUS to Channels.Status.IDLE,
             Channels.StateKey.DEVICE_COUNT to 0,
+            Channels.StateKey.CLOSE_REASON to notice?.reason,
+            Channels.StateKey.CLOSE_CODE to notice?.code,
         )
     }
 

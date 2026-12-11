@@ -54,6 +54,31 @@ enum EngineErrorCode {
   };
 }
 
+/// Kotlin tarafındaki `Channels.CloseCode` karşılığı — tünel **niçin** kendiliğinden
+/// kapandı.
+///
+/// **Niçin [EngineErrorCode]'dan ayrı.** Boşta kapanma ve pil eşiği bir hata değil,
+/// uygulanmış bir politika: ekran bunları kırmızı "Hata" diye değil, gri "Kapalı" diye
+/// gösterip altına gerekçeyi yazıyor. `EngineErrorCode`'un sözleşmesi ayrıca "her kod bir
+/// çözüm düğmesi üstlenir" — burada çözüm zaten ekranın birincil düğmesi (Başlat), ikinci
+/// bir düğme gürültü olurdu.
+enum EngineCloseCode {
+  /// Trafiksizlik eşiği doldu (§7'nin en etkili optimizasyon kalemi).
+  idleShutdown,
+
+  /// Pil kapanma eşiğinin altına düştü.
+  batteryLow,
+
+  /// Kullanıcı durdurdu ya da hiç açılmadı — gerekçe cümlesi de yok.
+  none;
+
+  static EngineCloseCode parse(Object? raw) => switch (raw) {
+    'idleShutdown' => EngineCloseCode.idleShutdown,
+    'batteryLow' => EngineCloseCode.batteryLow,
+    _ => EngineCloseCode.none,
+  };
+}
+
 /// Kotlin tarafındaki `Channels.ProxyStatus` karşılığı — `ProxyState` alt tipleri.
 enum ProxyStatus {
   stopped,
@@ -77,6 +102,8 @@ class EngineState {
     this.band,
     this.errorMessage,
     this.errorCode = EngineErrorCode.unknown,
+    this.closeReason,
+    this.closeCode = EngineCloseCode.none,
     this.proxyStatus = ProxyStatus.stopped,
     this.proxyPort,
     this.proxyHttpPort,
@@ -90,6 +117,9 @@ class EngineState {
     this.sessionDown = 0,
     this.totalUp = 0,
     this.totalDown = 0,
+    this.batteryLevel = -1,
+    this.batteryCharging = false,
+    this.batteryWarning,
   });
 
   /// Köprüden ilk durum gelene kadar geçerli olan varsayım.
@@ -106,6 +136,8 @@ class EngineState {
     band: map['band'] as String?,
     errorMessage: map['errorMessage'] as String?,
     errorCode: EngineErrorCode.parse(map['errorCode']),
+    closeReason: map['closeReason'] as String?,
+    closeCode: EngineCloseCode.parse(map['closeCode']),
     proxyStatus: ProxyStatus.parse(map['proxyStatus']),
     proxyPort: map['proxyPort'] as int?,
     proxyHttpPort: map['proxyHttpPort'] as int?,
@@ -119,6 +151,9 @@ class EngineState {
     sessionDown: (map['sessionDown'] as int?) ?? 0,
     totalUp: (map['totalUp'] as int?) ?? 0,
     totalDown: (map['totalDown'] as int?) ?? 0,
+    batteryLevel: (map['batteryLevel'] as int?) ?? -1,
+    batteryCharging: (map['batteryCharging'] as bool?) ?? false,
+    batteryWarning: map['batteryWarning'] as String?,
   );
 
   final EngineStatus status;
@@ -144,6 +179,15 @@ class EngineState {
 
   /// [errorMessage]'ın makine okunur eşi — ekranın çözüm düğmesi buna bakıyor.
   final EngineErrorCode errorCode;
+
+  /// Tünel kendiliğinden kapandıysa gerekçesi; kullanıcı durdurduysa **null**.
+  ///
+  /// `status` yine `idle` — grup gerçekten yok, yani durum yalan söylemiyor. Bu alan
+  /// yalnız "niçin yok" sorusunu cevaplıyor ve ekranın `idle` dalında gösteriliyor.
+  final String? closeReason;
+
+  /// [closeReason]'ın makine okunur eşi.
+  final EngineCloseCode closeCode;
 
   // --- proxy katmanı (Aşama 2 / Adım 6) ---
 
@@ -189,6 +233,21 @@ class EngineState {
   final int totalUp;
   final int totalDown;
 
+  /// Pil yüzdesi; **-1 = okunamadı ya da motor hiç tik atmadı.**
+  ///
+  /// Sayaçlarla aynı yoldan geliyor (`getState`): pil seviyesi olay güdümlü basılırsa
+  /// her yüzde değişimi bütün durumu yayınlar ve Flutter'ı uyandırırdı. Native tarafta
+  /// örnekleme dakikada bir, servisin tick'inde.
+  final int batteryLevel;
+  final bool batteryCharging;
+
+  /// Pil uyarı cümlesi; **null ise uyarı yok.**
+  ///
+  /// Metni native taraf üretiyor (`BatteryPolicy.note`) çünkü eşiği ve "şarjda ama pil
+  /// düşüyor" kuralını bilen taraf orası. Ekranın eşiği ayrıca çekip karşılaştırması,
+  /// kuralın kopyasını iki yerde tutmak olurdu.
+  final String? batteryWarning;
+
   int get sessionBytes => sessionUp + sessionDown;
   int get totalBytes => totalUp + totalDown;
 
@@ -211,5 +270,6 @@ class EngineState {
       'devices: $connectedDeviceCount, band: $band, '
       'error: $errorMessage (${errorCode.name}), '
       'proxy: ${proxyStatus.name}:$proxyPort, cellular: $cellularReady '
-      '($cellularInterface))';
+      '($cellularInterface), close: $closeReason (${closeCode.name}), '
+      'batt: $batteryLevel)';
 }
