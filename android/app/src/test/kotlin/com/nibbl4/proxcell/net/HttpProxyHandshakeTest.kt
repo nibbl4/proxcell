@@ -62,6 +62,25 @@ class HttpProxyHandshakeTest {
     }
 
     @Test
+    fun hostHeaderComesFromTheTargetNotFromTheClient() {
+        val handshake = HttpProxyHandshake()
+        feed("GET http://example.com:8081/a HTTP/1.1\r\nHost: other.test\r\n\r\n", handshake)
+        val head = String(handshake.upstreamPrefix(), Charsets.ISO_8859_1)
+
+        assertTrue(head.startsWith("GET /a HTTP/1.1\r\nHost: example.com:8081\r\n"))
+        assertFalse(head.contains("other.test"))
+    }
+
+    @Test
+    fun missingHostHeaderIsAddedWithoutUserinfo() {
+        val handshake = HttpProxyHandshake()
+        feed("GET http://user:pw@example.com/ HTTP/1.1\r\n\r\n", handshake)
+        val head = String(handshake.upstreamPrefix(), Charsets.ISO_8859_1)
+
+        assertTrue(head.contains("\r\nHost: example.com\r\n"))
+    }
+
+    @Test
     fun incompleteHeadAsksForMore() {
         assertEquals(ProxyHandshake.Step.NeedMore, feed("CONNECT example.com:443 HTTP/1.1\r\n"))
     }

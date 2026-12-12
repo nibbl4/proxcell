@@ -46,7 +46,7 @@ class PeerTable(private val onDevicesChanged: (String) -> Unit = {}) {
     private val blocked: MutableSet<String> = ConcurrentHashMap.newKeySet()
 
     /** A connection from [ip] passed the group filter. */
-    fun opened(ip: String, now: Long = System.currentTimeMillis()): PeerStats {
+    fun opened(ip: String, now: Long = monotonicMs()): PeerStats {
         var fresh = false
         var wasConnected = false
         // Inside `compute`, so [forget] cannot drop the entry between lookup and `live++`.
@@ -62,7 +62,7 @@ class PeerTable(private val onDevicesChanged: (String) -> Unit = {}) {
     }
 
     /** The only place [PeerStats.live] goes down - called from `NioProxyServer.closeConn`. */
-    fun closed(peer: PeerStats, now: Long = System.currentTimeMillis()) {
+    fun closed(peer: PeerStats, now: Long = monotonicMs()) {
         peer.live.decrementAndGet()
         peer.lastActive = now
     }
@@ -81,7 +81,7 @@ class PeerTable(private val onDevicesChanged: (String) -> Unit = {}) {
      *
      * @return true if it was removed.
      */
-    fun forget(ip: String, now: Long = System.currentTimeMillis()): Boolean {
+    fun forget(ip: String, now: Long = monotonicMs()): Boolean {
         var removed = false
         peers.computeIfPresent(ip) { _, p ->
             if (ip in blocked || isConnected(p, now)) p else null.also { removed = true }
@@ -100,11 +100,11 @@ class PeerTable(private val onDevicesChanged: (String) -> Unit = {}) {
      * [RECENT_MS]. Browsers drop idle keep-alives, so "has an open socket" alone would make the
      * number flicker between 1 and 0 while someone is reading a page. Blocked devices do not count.
      */
-    fun connectedCount(now: Long = System.currentTimeMillis()): Int =
+    fun connectedCount(now: Long = monotonicMs()): Int =
         peers.values.count { it.ip !in blocked && isConnected(it, now) }
 
     /** For the bridge - newest activity first. Blocked devices are always listed. */
-    fun snapshot(now: Long = System.currentTimeMillis()): List<Map<String, Any?>> =
+    fun snapshot(now: Long = monotonicMs()): List<Map<String, Any?>> =
         peers.values
             .sortedByDescending { it.lastActive }
             .map { peer ->
@@ -113,12 +113,16 @@ class PeerTable(private val onDevicesChanged: (String) -> Unit = {}) {
                     KEY_UP to peer.bytesUp.get(),
                     KEY_DOWN to peer.bytesDown.get(),
                     KEY_LIVE to peer.live.get(),
-                    KEY_FIRST_SEEN to peer.firstSeen,
-                    KEY_LAST_ACTIVE to peer.lastActive,
+                    KEY_FIRST_SEEN to toWallClock(peer.firstSeen, now),
+                    KEY_LAST_ACTIVE to toWallClock(peer.lastActive, now),
                     KEY_CONNECTED to isConnected(peer, now),
                     KEY_BLOCKED to (peer.ip in blocked),
                 )
             }
+
+    /** The screen shows these as "left 3 min ago", so they leave here as wall-clock time. */
+    private fun toWallClock(moment: Long, now: Long): Long =
+        System.currentTimeMillis() - (now - moment)
 
     private fun isConnected(peer: PeerStats, now: Long): Boolean =
         peer.live.get() > 0 || now - peer.lastActive < RECENT_MS

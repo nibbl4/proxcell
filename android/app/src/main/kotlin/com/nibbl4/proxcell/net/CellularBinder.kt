@@ -66,7 +66,7 @@ class CellularBinder(context: Context) {
      */
     fun readyForMs(): Long {
         val since = readySinceMs
-        return if (since == 0L) 0L else System.currentTimeMillis() - since
+        return if (since == 0L) 0L else monotonicMs() - since
     }
 
     /** Like `rmnet_data0`. For diagnosis: "no cellular interface" instead of "no internet". */
@@ -110,7 +110,7 @@ class CellularBinder(context: Context) {
 
             override fun onAvailable(net: Network) {
                 network = net
-                readySinceMs = System.currentTimeMillis()
+                readySinceMs = monotonicMs()
                 capabilities = cm.getNetworkCapabilities(net)
                 link = cm.getLinkProperties(net)
                 Log.i(TAG, "cellular network ready: ${describe()} (netId=$net)")

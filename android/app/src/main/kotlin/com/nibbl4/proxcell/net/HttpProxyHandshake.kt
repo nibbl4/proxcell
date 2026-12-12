@@ -155,7 +155,7 @@ class HttpProxyHandshake(
             serveSelf(method, path, lines)?.let { return it }
         }
 
-        rewritten = rewriteHead("$method $path $version", lines.drop(1))
+        rewritten = rewriteHead("$method $path $version", authority, lines.drop(1))
         return ProxyHandshake.Step.Ready(target(host, realPort))
     }
 
@@ -167,12 +167,15 @@ class HttpProxyHandshake(
      * carrying them to upstream would be wrong. `Transfer-Encoding` is **not dropped**: the body is
      * framed with it and we pass the body through as is.
      */
-    private fun rewriteHead(requestLine: String, headerLines: List<String>): ByteArray {
+    private fun rewriteHead(requestLine: String, authority: String, headerLines: List<String>): ByteArray {
         val out = StringBuilder(requestLine).append(CRLF)
+        // `Host` comes from the destination we connect to, not from what the client sent
+        // (RFC 9112 section 3.2.2): the two disagreeing would reach the wrong virtual host.
+        out.append("Host: ").append(authority).append(CRLF)
         for (line in headerLines) {
             if (line.isEmpty()) continue
             val name = line.substringBefore(':').trim().lowercase()
-            if (name in HOP_BY_HOP) continue
+            if (name == "host" || name in HOP_BY_HOP) continue
             out.append(line).append(CRLF)
         }
         // This connection will carry a single request - the whole keep-alive ambiguity ends here.

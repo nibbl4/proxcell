@@ -131,7 +131,7 @@ class ConnectionRelay(
     private var upBytes = 0L
     private var downBytes = 0L
 
-    private val startedAt = System.currentTimeMillis()
+    private val startedAt = monotonicMs()
 
     /** The moment the last byte was carried - the idle sweeper's only input. */
     private var lastActivity = startedAt
@@ -212,7 +212,7 @@ class ConnectionRelay(
         runCatching { client.close() }
         runCatching { upstream.close() }
         counters.relaying.decrementAndGet()
-        val ms = System.currentTimeMillis() - startedAt
+        val ms = monotonicMs() - startedAt
         // Two log lines per connection: open and close. Logging per chunk would itself become a
         // bottleneck at 5 GHz speeds and corrupt everything you measure.
         val why = reason?.let { " ($it)" } ?: ""
@@ -228,7 +228,7 @@ class ConnectionRelay(
             if (clientSide) clientEof = true else upstreamEof = true
             return
         }
-        if (n > 0) lastActivity = System.currentTimeMillis()
+        if (n > 0) lastActivity = monotonicMs()
     }
 
     /** Writing in one direction. A partial write is normal: the rest waits in the buffer, backpressure kicks in. */
@@ -251,7 +251,7 @@ class ConnectionRelay(
                 downBytes += n
                 peer.bytesDown.addAndGet(n.toLong())
             }
-            lastActivity = System.currentTimeMillis()
+            lastActivity = monotonicMs()
             peer.lastActive = lastActivity
         }
     }

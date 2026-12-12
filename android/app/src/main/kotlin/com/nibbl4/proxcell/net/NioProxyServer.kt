@@ -189,6 +189,8 @@ class NioProxyServer(
         var upstreamKey: SelectionKey? = null
         var relay: ConnectionRelay? = null
         var lastError: IOException? = null
+        /** Also read by the DNS pool, to skip work nobody waits for. */
+        @Volatile
         var closed = false
 
         lateinit var clientKey: SelectionKey
@@ -239,7 +241,7 @@ class NioProxyServer(
      * zero threads (section 7, not increasing the number of waking threads).
      */
     private val dns = ThreadPoolExecutor(
-        DNS_THREADS, DNS_THREADS, 30L, TimeUnit.SECONDS, LinkedBlockingQueue(),
+        DNS_THREADS, DNS_THREADS, 30L, TimeUnit.SECONDS, LinkedBlockingQueue(maxConnections),
     ) { runnable -> Thread(runnable, "proxcell-dns") }
         .apply { allowCoreThreadTimeOut(true) }
 
@@ -389,7 +391,7 @@ class NioProxyServer(
         )
         onState(ProxyState.Listening(boundAddress, socksPort, http?.let { httpPort }))
 
-        var lastTick = System.currentTimeMillis()
+        var lastTick = monotonicMs()
         var acceptFailures = 0
         var statsLine: String? = null
 
@@ -425,7 +427,7 @@ class NioProxyServer(
                 }
             }
 
-            val now = System.currentTimeMillis()
+            val now = monotonicMs()
             if (now - lastTick >= TICK_MS) {
                 lastTick = now
                 // Sweeping and statistics on the same tick: there is no separate thread any more
@@ -510,8 +512,15 @@ class NioProxyServer(
             runCatching { channel.close() }
             return
         }
-        val device = peerTable.opened(ip)
+        // A hard ceiling: over-cap connections are held briefly so they can be told why, but
+        // that courtesy must not let the number of open sockets grow without limit.
+        if (counters.live.get() >= maxConnections * HARD_CAP_FACTOR) {
+            counters.rejectedCap.incrementAndGet()
+            runCatching { channel.close() }
+            return
+        }
 
+        val device = peerTable.opened(ip)
         val live = counters.live.incrementAndGet()
         counters.peakLive.updateAndGet { max(it, live) }
         val overCap = live > maxConnections
@@ -521,7 +530,7 @@ class NioProxyServer(
         // client that does not talk, so the time is a fifth of normal.
         val timeout = if (overCap) REJECT_TIMEOUT_MS else HANDSHAKE_TIMEOUT_MS
         val conn = Conn(id, peer, device, channel, overCap, timeout, protocol.newHandshake(pages))
-        conn.deadline = System.currentTimeMillis() + timeout
+        conn.deadline = monotonicMs() + timeout
         conns[id] = conn
 
         try {
@@ -655,11 +664,13 @@ class NioProxyServer(
         }
 
         conn.phase = Phase.RESOLVING
-        conn.deadline = System.currentTimeMillis() + DNS_TIMEOUT_MS
+        conn.deadline = monotonicMs() + DNS_TIMEOUT_MS
         interest(conn)
         val host = target.host!!
         val submitted = runCatching {
             dns.execute {
+                // Timed out or dropped while queued: nothing is waiting for the answer.
+                if (conn.closed) return@execute
                 // If a domain arrived resolution is on the cellular resolver too: `InetAddress.getByName`
                 // would use the default network's resolver and while the P2P group is up it would
                 // either hang or throw `UnknownHostException`.
@@ -668,7 +679,7 @@ class NioProxyServer(
             }
         }.isSuccess
         if (!submitted) {
-            Log.w(TAG, "[c${conn.id}] rejected (REP 0x01): DNS pool is closed")
+            Log.w(TAG, "[c${conn.id}] rejected (REP 0x01): DNS queue is full or closed")
             reject(conn, Rep.GENERAL_FAILURE, null)
         }
     }
@@ -737,7 +748,7 @@ class NioProxyServer(
                 binder.bindChannel(ch)
                 runCatching { ch.socket().tcpNoDelay = true }
                 conn.upstream = ch
-                conn.deadline = System.currentTimeMillis() + CONNECT_TIMEOUT_MS
+                conn.deadline = monotonicMs() + CONNECT_TIMEOUT_MS
                 if (ch.connect(InetSocketAddress(address, target.port))) {
                     // Completed immediately (a local/cached path). It is not guaranteed that
                     // `OP_CONNECT` will be reported in this case; we put the tunnel setup on the
@@ -860,7 +871,7 @@ class NioProxyServer(
 
     private fun flushThenClose(conn: Conn) {
         conn.phase = Phase.FLUSHING
-        conn.deadline = System.currentTimeMillis() + FLUSH_TIMEOUT_MS
+        conn.deadline = monotonicMs() + FLUSH_TIMEOUT_MS
         val drained = runCatching { flush(conn) }.getOrDefault(true)
         if (drained) closeConn(conn) else interest(conn)
     }
@@ -1134,6 +1145,9 @@ class NioProxyServer(
         private const val DNS_THREADS = 4
         private const val TAG = "Proxcell"
         private const val BACKLOG = 64
+
+        /** Open sockets never exceed this multiple of the connection cap. */
+        private const val HARD_CAP_FACTOR = 2
         private const val BIND_ATTEMPTS = 5
         private const val BIND_RETRY_MS = 300L
     }
