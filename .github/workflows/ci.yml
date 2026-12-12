@@ -32,6 +32,8 @@ jobs:
 
       # The Flutter Gradle plugin reads the SDK paths from local.properties (gitignored).
       - name: Kotlin unit tests
+        # The Flutter template keeps gradlew and its jar out of git; --config-only writes them
+        # (and local.properties) without building the app.
         run: |
-          printf 'flutter.sdk=%s\nsdk.dir=%s\n' "$FLUTTER_ROOT" "$ANDROID_HOME" > android/local.properties
+          flutter build apk --config-only
           cd android && ./gradlew --no-daemon :app:testDebugUnitTest
