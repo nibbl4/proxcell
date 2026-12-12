@@ -40,7 +40,7 @@ class ClientsScreen extends StatelessWidget {
             if (clients.isEmpty) {
               return const _Empty(
                 icon: Icons.laptop_rounded,
-                text: 'No device has used the tunnel yet',
+                text: 'No device found yet',
               );
             }
             return ListView.separated(
@@ -164,48 +164,68 @@ class _ClientRow extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final colors = context.appColors;
+    // Green: using the tunnel. Amber: on the network, no proxy. Grey: left. Red: blocked.
     final String status;
+    final Color color;
     if (client.blocked) {
       status = 'Blocked';
-    } else if (client.connections > 0) {
-      status = client.connections == 1
-          ? '1 connection'
-          : '${client.connections} connections';
-    } else if (client.connected) {
-      status = 'Idle';
-    } else {
+      color = theme.colorScheme.error;
+    } else if (!client.connected) {
       status = 'Left ${_ago(client.lastActive)}';
+      color = theme.colorScheme.outline;
+    } else if (!client.usesProxy) {
+      status = 'No proxy, no internet';
+      color = colors.warning;
+    } else {
+      status = switch (client.connections) {
+        0 => 'Idle',
+        1 => '1 connection',
+        final n => '$n connections',
+      };
+      color = colors.success;
     }
-    final subtitle = client.hasName ? '${client.ip} · $status' : status;
     return ListTile(
       onTap: onTap,
       contentPadding: const EdgeInsets.symmetric(horizontal: 20),
       leading: Icon(
-        client.blocked ? Icons.block_rounded : Icons.laptop_rounded,
-        color: client.blocked
-            ? theme.colorScheme.error
-            : client.connected
-            ? colors.success
-            : theme.colorScheme.onSurfaceVariant,
+        client.blocked
+            ? Icons.block_rounded
+            : client.usesProxy
+            ? Icons.laptop_rounded
+            : Icons.devices_other_rounded,
+        color: color,
       ),
       title: Text(client.label),
-      subtitle: Text(subtitle, style: theme.textTheme.bodySmall),
-      trailing: Column(
-        mainAxisAlignment: MainAxisAlignment.center,
-        crossAxisAlignment: CrossAxisAlignment.end,
-        children: [
-          Text(
-            formatBytes(client.totalBytes),
-            style: theme.textTheme.titleSmall,
-          ),
-          Text(
-            rate.isZero
-                ? '↑ ${formatBytes(client.bytesUp)}'
-                : '↓ ${formatRate(rate.down)}',
-            style: theme.textTheme.bodySmall,
-          ),
-        ],
+      subtitle: Text.rich(
+        TextSpan(
+          children: [
+            if (client.hasName) TextSpan(text: '${client.ip} · '),
+            TextSpan(
+              text: status,
+              style: TextStyle(color: color),
+            ),
+          ],
+        ),
+        style: theme.textTheme.bodySmall,
       ),
+      trailing: !client.usesProxy
+          ? null
+          : Column(
+              mainAxisAlignment: MainAxisAlignment.center,
+              crossAxisAlignment: CrossAxisAlignment.end,
+              children: [
+                Text(
+                  formatBytes(client.totalBytes),
+                  style: theme.textTheme.titleSmall,
+                ),
+                Text(
+                  rate.isZero
+                      ? '↑ ${formatBytes(client.bytesUp)}'
+                      : '↓ ${formatRate(rate.down)}',
+                  style: theme.textTheme.bodySmall,
+                ),
+              ],
+            ),
     );
   }
 
@@ -251,7 +271,8 @@ class _ActionsSheet extends StatelessWidget {
               subtitle: const Text('Removes it for good'),
               onTap: () => Navigator.pop(context, _Action.changePassword),
             ),
-          ] else
+          ] else if (client.usesProxy)
+            // Without the proxy there is nothing to block: it has no internet anyway.
             ListTile(
               leading: Icon(
                 Icons.block_rounded,

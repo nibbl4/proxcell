@@ -20,6 +20,17 @@ class PeerStats(val ip: String, now: Long) {
 
     val firstSeen: Long = now
 
+    /** Whether it has ever connected to the proxy; false for a device only a scan has seen. */
+    @Volatile
+    var opened = false
+
+    /** The last moment it answered a scan of the network; null if it never did. */
+    @Volatile
+    var lastSeen: Long? = null
+
+    /** A proxy client that has moved bytes - not merely fetched the setup page. */
+    val usesProxy: Boolean get() = bytesUp.get() > 0 || bytesDown.get() > 0
+
     /** The last moment a connection opened or a byte moved. */
     @Volatile
     var lastActive: Long = now
@@ -52,7 +63,8 @@ class PeerTable(private val onDevicesChanged: (String) -> Unit = {}) {
         // Inside `compute`, so [forget] cannot drop the entry between lookup and `live++`.
         val peer = peers.compute(ip) { _, existing ->
             val p = existing ?: PeerStats(ip, now).also { fresh = true }
-            wasConnected = isConnected(p, now)
+            wasConnected = isProxyActive(p, now)
+            p.opened = true
             p.live.incrementAndGet()
             p.lastActive = now
             p
@@ -65,6 +77,13 @@ class PeerTable(private val onDevicesChanged: (String) -> Unit = {}) {
     fun closed(peer: PeerStats, now: Long = monotonicMs()) {
         peer.live.decrementAndGet()
         peer.lastActive = now
+    }
+
+    /** A scan of the network got an answer from [ip], whether or not it uses the proxy. */
+    fun seenOnLan(ip: String, now: Long = monotonicMs()) {
+        peers.compute(ip) { _, existing ->
+            (existing ?: PeerStats(ip, now)).also { it.lastSeen = now }
+        }
     }
 
     fun isBlocked(ip: String): Boolean = ip in blocked
@@ -101,12 +120,12 @@ class PeerTable(private val onDevicesChanged: (String) -> Unit = {}) {
      * number flicker between 1 and 0 while someone is reading a page. Blocked devices do not count.
      */
     fun connectedCount(now: Long = monotonicMs()): Int =
-        peers.values.count { it.ip !in blocked && isConnected(it, now) }
+        peers.values.count { it.ip !in blocked && isProxyActive(it, now) }
 
     /** For the bridge - newest activity first. Blocked devices are always listed. */
     fun snapshot(now: Long = monotonicMs()): List<Map<String, Any?>> =
         peers.values
-            .sortedByDescending { it.lastActive }
+            .sortedByDescending { lastHeardOf(it) }
             .map { peer ->
                 mapOf(
                     KEY_IP to peer.ip,
@@ -114,7 +133,8 @@ class PeerTable(private val onDevicesChanged: (String) -> Unit = {}) {
                     KEY_DOWN to peer.bytesDown.get(),
                     KEY_LIVE to peer.live.get(),
                     KEY_FIRST_SEEN to toWallClock(peer.firstSeen, now),
-                    KEY_LAST_ACTIVE to toWallClock(peer.lastActive, now),
+                    KEY_LAST_ACTIVE to toWallClock(lastHeardOf(peer), now),
+                    KEY_USES_PROXY to peer.usesProxy,
                     KEY_CONNECTED to isConnected(peer, now),
                     KEY_BLOCKED to (peer.ip in blocked),
                 )
@@ -124,12 +144,24 @@ class PeerTable(private val onDevicesChanged: (String) -> Unit = {}) {
     private fun toWallClock(moment: Long, now: Long): Long =
         System.currentTimeMillis() - (now - moment)
 
+    /** Still here: recent proxy traffic, or an answer to a recent scan. */
     private fun isConnected(peer: PeerStats, now: Long): Boolean =
-        peer.live.get() > 0 || now - peer.lastActive < RECENT_MS
+        isProxyActive(peer, now) || peer.lastSeen.let { it != null && now - it < LAN_RECENT_MS }
+
+    private fun isProxyActive(peer: PeerStats, now: Long): Boolean =
+        peer.opened && (peer.live.get() > 0 || now - peer.lastActive < RECENT_MS)
+
+    private fun lastHeardOf(peer: PeerStats): Long {
+        val seen = peer.lastSeen ?: return peer.lastActive
+        return if (peer.opened) maxOf(peer.lastActive, seen) else seen
+    }
 
     companion object {
         /** How long a device with no open connection still counts as connected. */
         const val RECENT_MS = 5 * 60_000L
+
+        /** How long a scan answer keeps a device "connected"; scans run every ten seconds. */
+        const val LAN_RECENT_MS = 35_000L
 
         const val KEY_IP = "ip"
         const val KEY_UP = "bytesUp"
@@ -139,5 +171,6 @@ class PeerTable(private val onDevicesChanged: (String) -> Unit = {}) {
         const val KEY_LAST_ACTIVE = "lastActive"
         const val KEY_CONNECTED = "connected"
         const val KEY_BLOCKED = "blocked"
+        const val KEY_USES_PROXY = "usesProxy"
     }
 }

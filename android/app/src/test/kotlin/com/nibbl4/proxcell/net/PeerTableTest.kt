@@ -81,4 +81,29 @@ class PeerTableTest {
         table.block("192.168.49.11")
         assertFalse(table.forget("192.168.49.11", now = PeerTable.RECENT_MS * 2))
     }
+
+    @Test
+    fun aDeviceOnlyAScanSawIsListedButNotCounted() {
+        val table = PeerTable()
+        table.seenOnLan("192.168.49.20", now = 0)
+
+        val row = table.snapshot(now = 1_000).single()
+        assertEquals(true, row[PeerTable.KEY_CONNECTED])
+        assertEquals(false, row[PeerTable.KEY_USES_PROXY])
+        assertEquals(0, table.connectedCount(now = 1_000))
+
+        val gone = table.snapshot(now = PeerTable.LAN_RECENT_MS).single()
+        assertEquals(false, gone[PeerTable.KEY_CONNECTED])
+    }
+
+    @Test
+    fun aScannedDeviceThatStartsUsingTheProxyIsAnnounced() {
+        var announced = 0
+        val table = PeerTable(onDevicesChanged = { announced++ })
+        table.seenOnLan("192.168.49.21", now = 0)
+        table.opened("192.168.49.21", now = 1)
+
+        assertEquals(1, announced)
+        assertEquals(1, table.connectedCount(now = 2))
+    }
 }

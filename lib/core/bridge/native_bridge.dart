@@ -156,6 +156,9 @@ class NativeBridge {
   Future<EngineState> forgetClient(String ip) =>
       _clientCall('forgetClient', ip);
 
+  /// Looks for devices on the network, including those not using the proxy.
+  Future<void> scanDevices() => _control.invokeMethod<void>('scanDevices');
+
   /// A blank [name] removes the name.
   Future<EngineState> renameClient(String ip, String name) =>
       _clientCall('renameClient', ip, name: name);

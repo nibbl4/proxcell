@@ -49,7 +49,8 @@ anywhere in the codebase — doing otherwise would require a root certificate on
 - **Zero-install clients.** The phone serves a PAC file and a setup page at
   `http://<phone>:8080`; enter one address in the OS proxy settings and you are done.
 - **Live speed**, in total and per device.
-- **Devices tab** — per-device traffic, names, and blocking for the session. **Usage tab** —
+- **Devices tab** — per-device traffic, names, and blocking for the session; devices that joined
+  the network without setting the proxy are listed too, in a different colour. **Usage tab** —
   daily and monthly history.
 - **Foreground service** that survives backgrounding, screen-off Doze and swiping the app
   away; a notification that cannot be dismissed without the Stop action.
@@ -117,7 +118,7 @@ alive with the screen off.
 | Terminal tools | Need `HTTPS_PROXY` — they ignore the system setting and the PAC |
 | UDP (games, calls, QUIC) | Not carried |
 | VPN clients, some .NET / Java / Electron apps | Do not honour the proxy |
-| Devices with no proxy setting (many printers, TVs, consoles) | Can join the Wi-Fi but have no internet, and do not appear in the Devices tab |
+| Devices with no proxy setting (many printers, TVs, consoles) | Can join the Wi-Fi but have no internet; the Devices tab marks them "No proxy" if they answer pings |
 
 The remaining battery figures in the architecture notes are estimates until the two-hour
 screen-off measurement has been run (see [TESTING.md](docs/TESTING.md#not-measured-yet)).

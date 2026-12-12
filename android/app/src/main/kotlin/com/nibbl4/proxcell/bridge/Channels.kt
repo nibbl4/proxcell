@@ -41,6 +41,9 @@ object Channels {
         const val RENAME_CLIENT = "renameClient"
         const val FORGET_CLIENT = "forgetClient"
 
+        /** Look for devices on the group's network; answers at once, results arrive with `getState`. */
+        const val SCAN_DEVICES = "scanDevices"
+
         /**
          * Idle shutdown and battery thresholds.
          *

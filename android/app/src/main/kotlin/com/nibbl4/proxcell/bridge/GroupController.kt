@@ -60,6 +60,8 @@ interface GroupController {
     /** Removes a device that has left from the Devices list. */
     fun forgetClient(ip: String)
 
+    fun scanDevices()
+
     /**
      * Called when the Activity dies.
      *

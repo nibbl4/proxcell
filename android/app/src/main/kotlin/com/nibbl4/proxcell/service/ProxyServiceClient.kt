@@ -63,6 +63,8 @@ class ProxyServiceClient(private val context: Context) : GroupController {
     override fun renameClient(ip: String, name: String) =
         EngineHolder.of(context).renameClient(ip, name)
 
+    override fun scanDevices() = EngineHolder.of(context).scanDevices()
+
     override fun forgetClient(ip: String) = EngineHolder.of(context).forgetClient(ip)
 
     /**

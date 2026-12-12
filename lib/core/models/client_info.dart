@@ -12,6 +12,7 @@ class ClientInfo {
     this.lastActive,
     this.connected = false,
     this.blocked = false,
+    this.usesProxy = true,
   });
 
   final String ip;
@@ -31,6 +32,9 @@ class ClientInfo {
   /// An open connection or traffic in the last five minutes.
   final bool connected;
   final bool blocked;
+
+  /// False for a device that is on the network but has moved nothing through the proxy.
+  final bool usesProxy;
 
   int get totalBytes => bytesUp + bytesDown;
 
@@ -61,6 +65,7 @@ class ClientInfo {
           : DateTime.fromMillisecondsSinceEpoch(last),
       connected: (raw['connected'] as bool?) ?? false,
       blocked: (raw['blocked'] as bool?) ?? false,
+      usesProxy: (raw['usesProxy'] as bool?) ?? true,
     );
   }
 

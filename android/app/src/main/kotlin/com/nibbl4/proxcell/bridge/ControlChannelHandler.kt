@@ -95,6 +95,11 @@ class ControlChannelHandler(
                 result.success(controller.currentState())
             }
 
+            Channels.Method.SCAN_DEVICES -> {
+                controller.scanDevices()
+                result.success(null)
+            }
+
             Channels.Method.PERMISSION_STATUS -> result.success(permissions.status())
 
             // No answer is given until the system dialog closes.

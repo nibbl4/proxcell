@@ -27,7 +27,7 @@ Pure code is tested without a device:
 
 | Where | What |
 | --- | --- |
-| `android/app/src/test/` | `Socks5Handshake`, `HttpProxyHandshake`, `IdleShutdownWatcher`, `BatteryRule`, `PeerTable`, `UsageBuckets`, `WifiBand`, `DeviceNameProbe` |
+| `android/app/src/test/` | `Socks5Handshake`, `HttpProxyHandshake`, `IdleShutdownWatcher`, `BatteryRule`, `PeerTable`, `UsageBuckets`, `WifiBand`, `DeviceNameProbe`, `LanScanner` |
 | `test/` | `UsageHistory`, `ClientInfo` / `EngineState` parsing, `formatBytes`, `RateMeter`, Wi-Fi QR payload |
 
 ```bash
@@ -102,6 +102,8 @@ from the terminal.
 - Multiple simultaneous laptops.
 - The screen after a real idle shutdown (the stuck-"Active" fix), and the Quick Settings tile.
 - The QR code scanned by another phone's camera.
+- A device without a proxy showing up in the Devices tab (the ping scan itself got an answer
+  from the MacBook on the device).
 - The IPv6 exposure of the wildcard listener on the cellular interface (no global IPv6 was
   available in the test environment; the peer filter covers it either way).
 

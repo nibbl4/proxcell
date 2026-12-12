@@ -9,6 +9,7 @@ import com.nibbl4.proxcell.bridge.GroupController
 import com.nibbl4.proxcell.net.CellularBinder
 import com.nibbl4.proxcell.net.NioProxyServer
 import com.nibbl4.proxcell.net.DeviceNameProbe
+import com.nibbl4.proxcell.net.LanScanner
 import com.nibbl4.proxcell.net.PeerTable
 import com.nibbl4.proxcell.net.ProxyState
 import com.nibbl4.proxcell.p2p.GroupSettings
@@ -83,6 +84,11 @@ class ProxcellEngine(
      * notification and the tile update without a timer.
      */
     private val peers = PeerTable(onDevicesChanged = ::onDeviceSeen)
+
+    private var lastScan = 0L
+
+    /** Only touched on the [nameProbe] thread. */
+    private var lastFound: Set<String> = emptySet()
 
     private val clientNames = ClientNames(context)
 
@@ -347,6 +353,30 @@ class ProxcellEngine(
     }
 
     override fun renameClient(ip: String, name: String) = clientNames.rename(ip, name)
+
+    /**
+     * Looks for devices on the group's network. Asked for by the Devices tab while it is on screen,
+     * so nothing is sent when nobody is looking.
+     */
+    override fun scanDevices() {
+        val owner = (p2p.currentState() as? P2pState.Active)?.ownerAddress ?: return
+        val now = SystemClock.elapsedRealtime()
+        if (!running || now - lastScan < SCAN_INTERVAL_MS) return
+        lastScan = now
+        nameProbe.execute {
+            val found = LanScanner.scan(owner)
+            if (!running) return@execute
+            // Logged on change only: the sole way to tell "not there" from "does not answer".
+            if (found != lastFound) {
+                lastFound = found
+                Log.i(TAG, "devices answering on the network: ${found.sorted()}")
+            }
+            found.forEach {
+                peers.seenOnLan(it)
+                askName(it)
+            }
+        }
+    }
 
     override fun forgetClient(ip: String) {
         if (peers.forget(ip)) Log.i(TAG, "client removed from the list: $ip")
@@ -755,6 +785,8 @@ class ProxcellEngine(
         const val TAG = "Proxcell"
 
         /** A device that did not answer is asked again after this long, when it shows up again. */
+        const val SCAN_INTERVAL_MS = 10_000L
+
         const val NAME_RETRY_MS = 2 * 60_000L
     }
 }

@@ -268,8 +268,10 @@ charges may follow. A commercial risk, not a technical one.
 ### Devices without a proxy setting
 
 A device that cannot be told to use a proxy (many printers, TVs, consoles) joins the group but
-has no internet: the phone does not forward packets. It also does not appear in the Devices
-tab, which is built from proxy traffic.
+has no internet: the phone does not forward packets. The Devices tab still lists it, found by
+pinging the group's /24 while the tab is on screen (`net/LanScanner`): the P2P API gives no
+addresses for ordinary Wi-Fi clients and apps may not read the ARP table. A device that drops
+pings stays unseen.
 
 ### Device limit
 
@@ -419,6 +421,7 @@ proxcell/
 │       ├── net/
 │       │   ├── CellularBinder.kt          (pinning to the cellular network)
 │       │   ├── Monotonic.kt               (the clock for timeouts and durations)
+│       │   ├── LanScanner.kt              (pings the subnet for the Devices tab)
 │       │   ├── NioProxyServer.kt          (selector loop, single thread)
 │       │   ├── ProxyHandshake.kt          (shared interface of the two protocols)
 │       │   ├── Socks5Handshake.kt
