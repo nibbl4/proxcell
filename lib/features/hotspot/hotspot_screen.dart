@@ -7,6 +7,7 @@ import '../../core/bridge/native_bridge.dart';
 import '../../core/models/engine_state.dart';
 import '../../core/models/group_settings.dart';
 import '../../core/models/power_settings.dart';
+import '../../core/models/rate_meter.dart';
 import '../../core/models/setup_status.dart';
 import '../../shared/format.dart';
 import '../../shared/theme/app_colors.dart';
@@ -43,6 +44,7 @@ class HotspotScreen extends StatefulWidget {
     this.themeMode = ThemeMode.system,
     this.onThemeMode,
     this.onPoll,
+    this.rates,
   });
 
   /// Current value of the theme picker and the callback invoked when it changes (owned by `main.dart`).
@@ -53,6 +55,9 @@ class HotspotScreen extends StatefulWidget {
   /// instead of running a second timer.
   final ValueChanged<EngineState>? onPoll;
 
+  /// Sampled on every heartbeat for the live speed; shared with the Devices tab.
+  final RateMeter? rates;
+
   @override
   State<HotspotScreen> createState() => _HotspotScreenState();
 }
@@ -62,6 +67,11 @@ class _HotspotScreenState extends State<HotspotScreen>
   final NativeBridge _bridge = NativeBridge();
 
   Timer? _poll;
+
+  late final RateMeter _rates = widget.rates ?? RateMeter();
+
+  /// Time base for [_rates].
+  final Stopwatch _clock = Stopwatch()..start();
 
   /// Latest state from `getState` — **for the counters only**. In the state coming from the
   /// stream the byte fields are 0, so the screen reads them from here; mixing the two would
@@ -126,6 +136,7 @@ class _HotspotScreenState extends State<HotspotScreen>
     try {
       final state = await _bridge.currentState();
       if (!mounted) return;
+      _rates.sample(state, _clock.elapsed);
       widget.onPoll?.call(state);
       setState(() {
         _usage = state;
@@ -351,6 +362,10 @@ class _HotspotScreenState extends State<HotspotScreen>
                                 cellularSettled: _cellularSettled,
                                 bridge: _bridge,
                               ),
+                              if (state.isTunnelReady) ...[
+                                const SizedBox(height: 12),
+                                _SpeedRow(rate: _rates.total),
+                              ],
                               if (state.isActive) ...[
                                 const SizedBox(height: 20),
                                 _ConnectionCard(state: state),
@@ -410,6 +425,26 @@ class _HotspotScreenState extends State<HotspotScreen>
 /// The `getState` heartbeat. Two seconds: the counter looks smooth but bridge calls stay sparse
 /// (§7, "sparse UI updates").
 const Duration _pollInterval = Duration(seconds: 2);
+
+/// Current speed through the tunnel, under the status.
+class _SpeedRow extends StatelessWidget {
+  const _SpeedRow({required this.rate});
+
+  final Rate rate;
+
+  @override
+  Widget build(BuildContext context) {
+    final style = Theme.of(context).textTheme.titleMedium;
+    return Row(
+      mainAxisAlignment: MainAxisAlignment.center,
+      children: [
+        Text('↓ ${formatRate(rate.down)}', style: style),
+        const SizedBox(width: 24),
+        Text('↑ ${formatRate(rate.up)}', style: style),
+      ],
+    );
+  }
+}
 
 /// The screen's at-a-glance answer: **is it working, and if not, why.**
 ///

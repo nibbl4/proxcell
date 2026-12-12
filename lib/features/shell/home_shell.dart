@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../../core/models/engine_state.dart';
+import '../../core/models/rate_meter.dart';
 import '../clients/clients_screen.dart';
 import '../hotspot/hotspot_screen.dart';
 import '../usage/usage_screen.dart';
@@ -26,6 +27,9 @@ class _HomeShellState extends State<HomeShell> {
   /// The latest heartbeat (`getState`), shared with the Devices tab — one timer for the app.
   final ValueNotifier<EngineState?> _latest = ValueNotifier(null);
 
+  /// Fed by the heartbeat; both live-speed readouts read it.
+  final RateMeter _rates = RateMeter();
+
   @override
   void dispose() {
     _latest.dispose();
@@ -41,9 +45,10 @@ class _HomeShellState extends State<HomeShell> {
           HotspotScreen(
             themeMode: widget.themeMode,
             onThemeMode: widget.onThemeMode,
+            rates: _rates,
             onPoll: (state) => _latest.value = state,
           ),
-          ClientsScreen(state: _latest),
+          ClientsScreen(state: _latest, rates: _rates),
           UsageScreen(visible: _index == 2),
         ],
       ),

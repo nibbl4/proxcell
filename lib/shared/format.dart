@@ -18,3 +18,6 @@ String formatBytes(int bytes) {
   final digits = value < 10 ? 1 : 0;
   return '${value.toStringAsFixed(digits)} ${units[unit]}';
 }
+
+String formatRate(double bytesPerSecond) =>
+    '${formatBytes(bytesPerSecond.round())}/s';

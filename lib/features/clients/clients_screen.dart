@@ -4,6 +4,7 @@ import 'package:flutter/services.dart';
 import '../../core/bridge/native_bridge.dart';
 import '../../core/models/client_info.dart';
 import '../../core/models/engine_state.dart';
+import '../../core/models/rate_meter.dart';
 import '../../shared/format.dart';
 import '../../shared/theme/app_colors.dart';
 import '../hotspot/group_settings_sheet.dart';
@@ -16,9 +17,10 @@ import '../hotspot/group_settings_sheet.dart';
 /// It runs no timer of its own: [state] is fed by the control screen's heartbeat. Actions
 /// answer with a fresh `getState`, which is written back into [state] so the row changes at once.
 class ClientsScreen extends StatelessWidget {
-  const ClientsScreen({super.key, required this.state});
+  const ClientsScreen({super.key, required this.state, required this.rates});
 
   final ValueNotifier<EngineState?> state;
+  final RateMeter rates;
 
   @override
   Widget build(BuildContext context) {
@@ -47,6 +49,7 @@ class ClientsScreen extends StatelessWidget {
               separatorBuilder: (_, _) => const SizedBox(height: 2),
               itemBuilder: (context, i) => _ClientRow(
                 client: clients[i],
+                rate: rates.of(clients[i].ip),
                 onTap: () => _openActions(context, clients[i]),
               ),
             );
@@ -147,9 +150,14 @@ class ClientsScreen extends StatelessWidget {
 enum _Action { rename, block, unblock, changePassword, forget }
 
 class _ClientRow extends StatelessWidget {
-  const _ClientRow({required this.client, required this.onTap});
+  const _ClientRow({
+    required this.client,
+    required this.rate,
+    required this.onTap,
+  });
 
   final ClientInfo client;
+  final Rate rate;
   final VoidCallback onTap;
 
   @override
@@ -191,7 +199,9 @@ class _ClientRow extends StatelessWidget {
             style: theme.textTheme.titleSmall,
           ),
           Text(
-            '↑ ${formatBytes(client.bytesUp)}',
+            rate.isZero
+                ? '↑ ${formatBytes(client.bytesUp)}'
+                : '↓ ${formatRate(rate.down)}',
             style: theme.textTheme.bodySmall,
           ),
         ],
