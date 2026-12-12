@@ -78,6 +78,27 @@ class P2pGroupManager(
     private var wanted = false
 
     /**
+     * Bumped by every start and stop, so a system callback that was asked for in an earlier
+     * round can tell that it is late.
+     *
+     * The P2P queries are asynchronous and nested. A health check's `requestGroupInfo` issued
+     * just before an idle shutdown used to answer **after** `removeGroup` had published `Idle`,
+     * and published `Active` again: the screen offered Stop for an engine that was not running,
+     * and only restarting the app cleared it.
+     */
+    private var generation = 0
+
+    /** A `removeGroup` is in flight: the state still says `Active`, and that is expected. */
+    private var removing = false
+
+    /**
+     * The state shows a group although nobody wants one and no removal is pending. Should not
+     * happen; [stop] can be called again to clear it, so that Stop always works.
+     */
+    val isStale: Boolean
+        get() = !wanted && !removing && (state is P2pState.Active || state is P2pState.Starting)
+
+    /**
      * How many times in a row `requestGroupInfo` said "no group" - the threshold for publishing group loss.
      *
      * **Why a counter (Stage 4 / Step 2).** If the group is pulled out from under us the screen
@@ -176,6 +197,7 @@ class P2pGroupManager(
         }
 
         wanted = true
+        generation++
         awaitingWifi = false
         handler.removeCallbacks(giveUp)
         passphrase = settings.passphrase
@@ -198,7 +220,11 @@ class P2pGroupManager(
         publish(P2pState.Starting)
 
         // If a group is left over from a previous session createGroup returns BUSY.
-        clearStaleGroup(channel) { createGroup(channel, WifiP2pConfig.GROUP_OWNER_BAND_5GHZ) }
+        val round = generation
+        clearStaleGroup(channel) {
+            // Stop may have been pressed while the old group was being removed.
+            if (round == generation) createGroup(channel, WifiP2pConfig.GROUP_OWNER_BAND_5GHZ)
+        }
     }
 
     /**
@@ -214,6 +240,7 @@ class P2pGroupManager(
      */
     fun stop(notice: ShutdownNotice? = null) {
         wanted = false
+        generation++
         groupMisses = 0
         // Pending start cancelled: after the user presses Stop, the group must not come up by
         // itself when Wi-Fi turns on.
@@ -226,22 +253,26 @@ class P2pGroupManager(
             return
         }
         try {
+            removing = true
             manager?.removeGroup(
                 channel,
                 object : WifiP2pManager.ActionListener {
                     override fun onSuccess() {
+                        removing = false
                         Log.i(TAG, "group removed")
                         publish(P2pState.Idle(notice))
                     }
 
                     override fun onFailure(reason: Int) {
                         // If there is no group to remove the destination is the same anyway.
+                        removing = false
                         Log.w(TAG, "removeGroup failed: ${reasonName(reason)}")
                         publish(P2pState.Idle(notice))
                     }
                 },
             )
         } catch (e: SecurityException) {
+            removing = false
             publish(P2pState.Idle(notice))
         }
     }
@@ -269,6 +300,7 @@ class P2pGroupManager(
             .enablePersistentMode(false) // leave no persistent group record
             .setGroupOperatingBand(operatingBand)
             .build()
+        val round = generation
 
         try {
             manager?.createGroup(
@@ -276,6 +308,11 @@ class P2pGroupManager(
                 config,
                 object : WifiP2pManager.ActionListener {
                     override fun onSuccess() {
+                        if (round != generation) {
+                            // Stopped while the group was being created: it must not stay up.
+                            if (!wanted) removeLateGroup(channel)
+                            return
+                        }
                         band = bandLabel(operatingBand)
                         Log.i(TAG, "group created (band: $band)")
                         // SSID/passphrase and the owner address come from separate queries.
@@ -283,6 +320,7 @@ class P2pGroupManager(
                     }
 
                     override fun onFailure(reason: Int) {
+                        if (round != generation) return
                         if (operatingBand == WifiP2pConfig.GROUP_OWNER_BAND_5GHZ) {
                             Log.w(TAG, "5 GHz failed (${reasonName(reason)}), trying AUTO")
                             createGroup(channel, WifiP2pConfig.GROUP_OWNER_BAND_AUTO)
@@ -364,6 +402,14 @@ class P2pGroupManager(
         beginStart()
     }
 
+    private fun removeLateGroup(channel: WifiP2pManager.Channel) {
+        try {
+            manager?.removeGroup(channel, null)
+        } catch (e: SecurityException) {
+            Log.w(TAG, "could not remove the late group: ${e.message}")
+        }
+    }
+
     /** Removes the old group and calls [then]; if there is no group, calls [then] directly. */
     private fun clearStaleGroup(channel: WifiP2pManager.Channel, then: () -> Unit) {
         try {
@@ -395,13 +441,13 @@ class P2pGroupManager(
      */
     fun refreshGroupInfo() {
         val channel = channel ?: return
+        if (!wanted) return
+        val round = generation
         try {
             manager?.requestGroupInfo(channel) { group ->
+                // A late answer: [stop] already published (or is about to publish) `Idle`.
+                if (round != generation || !wanted) return@requestGroupInfo
                 if (group == null) {
-                    if (!wanted) {
-                        publish(P2pState.Idle())
-                        return@requestGroupInfo
-                    }
                     // We want a group but the system says "none". To avoid counting the transient
                     // null at setup time it is only counted while Active (see groupMisses).
                     if (state !is P2pState.Active) return@requestGroupInfo
@@ -422,6 +468,7 @@ class P2pGroupManager(
                 }
                 groupMisses = 0
                 manager?.requestConnectionInfo(channel) { info ->
+                    if (round != generation || !wanted) return@requestConnectionInfo
                     publish(
                         P2pState.Active(
                             ssid = group.networkName ?: settings.networkName,

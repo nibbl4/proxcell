@@ -234,6 +234,9 @@ class ProxcellEngine(
         // If it is already stopped only refresh the state: a second p2p.stop() would call
         // removeGroup again and publish a bogus BUSY error (see [running]).
         if (!running) {
+            // Stop must always work: if the screen still shows a live group for a stopped
+            // engine, take it down instead of publishing the same state again.
+            if (p2p.isStale) p2p.stop(notice)
             publishCurrent()
             return
         }
