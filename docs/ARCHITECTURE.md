@@ -400,7 +400,9 @@ proxcell/
 │       │   ├── ProxcellEngine.kt          (single owner; start/stop/tick/healthCheck)
 │       │   ├── EngineHolder.kt            (address of the process's single engine)
 │       │   ├── StateRelay.kt              (one sink, many listeners; keeps the latest state)
-│       │   ├── UsageStore.kt              (persistent byte counter)
+│       │   ├── UsageStore.kt              (persistent byte counter + per-day history)
+│       │   ├── UsageBuckets.kt            (per-day buckets — pure, unit tested)
+│       │   ├── ClientNames.kt             (names the user gave client devices, by IP)
 │       │   └── RunLedger.kt               (death-detection flag + heartbeat — §7 layer 3)
 │       ├── p2p/
 │       │   ├── P2pGroupManager.kt
@@ -415,6 +417,7 @@ proxcell/
 │       │   ├── HttpProxyHandshake.kt      (CONNECT + plain http://)
 │       │   ├── SetupPages.kt              (the PAC + setup page that 8080 serves itself)
 │       │   ├── ConnectionRelay.kt         (two-way byte carrying + TrafficCounters)
+│       │   ├── PeerTable.kt               (per-device counters + session block list, §4.3)
 │       │   └── ProxyState.kt
 │       ├── permission/
 │       │   ├── NearbyWifiPermission.kt    (§4.5's single permission path)
@@ -425,10 +428,12 @@ proxcell/
 │       │   ├── ProxyForegroundService.kt  (owner of the lifetime; one-minute tick)
 │       │   ├── ProxyServiceClient.kt      (commands to the service, queries to the engine)
 │       │   ├── NotificationFactory.kt     (three channels: indicator / death warning / news)
+│       │   ├── ProxyTileService.kt        (Quick Settings tile: start / stop)
 │       │   ├── DeathWatch.kt              (did we die — the single decision point)
 │       │   └── DeathWatchReceiver.kt      (BOOT_COMPLETED + POWER_CONNECTED, enabled=false)
 │       └── power/
-│           ├── BatteryPolicy.kt           (level + charge trend + hysteresis)
+│           ├── BatteryPolicy.kt           (reads the battery, delegates to BatteryRule)
+│           ├── BatteryRule.kt             (level + charge trend + hysteresis — pure)
 │           ├── IdleShutdownWatcher.kt     (idle shutdown — a pure decision, no Android API)
 │           └── PowerSettings.kt           (three persistent thresholds)
 ├── lib/
@@ -439,17 +444,22 @@ proxcell/
 │   │       ├── engine_state.dart
 │   │       ├── group_settings.dart
 │   │       ├── power_settings.dart
-│   │       └── setup_status.dart
+│   │       ├── setup_status.dart
+│   │       ├── client_info.dart
+│   │       └── usage_history.dart
 │   ├── features/
-│   │   ├── hotspot/   (the control screen — the app's only screen + the network settings sheet)
+│   │   ├── shell/     (bottom navigation: Hotspot · Devices · Usage)
+│   │   ├── hotspot/   (the control screen — first tab + the network settings sheet)
+│   │   ├── clients/   (Devices tab: per-device usage, rename, block)
+│   │   ├── usage/     (Usage tab: today, this month, 30-day chart, monthly totals)
 │   │   ├── power/     (the battery and idle-shutdown settings sheet)
 │   │   └── setup/     (permission prompt + battery bottom sheet; no gate / setup page)
 │   └── shared/        (byte formatting, theme)
 └── pubspec.yaml
 ```
 
-**Left for later:** `features/clients/` (client list) and `shared/widgets/` do not exist
-yet — the single screen did not need them.
+Tests live in `android/app/src/test/` (JVM: parsers, power rules, peer table, usage buckets)
+and `test/` (Dart models); CI runs both (see [TESTING.md](TESTING.md)).
 
 ### Flutter dependencies
 
@@ -524,6 +534,10 @@ Stay alive with the screen off. The fight with Samsung's four layers happens her
 
 Client list, live speed, data counter, QR code, battery warnings.
 
+**Done so far (not yet verified on the device):** the Devices tab (per-device usage by IP,
+rename, session-scoped block), daily/monthly data history, the simplified notification
+(status · devices · data used · Stop) and a Quick Settings tile. Live speed and QR remain.
+
 **Do not skip between Stage 2 and 3.** Optimizing before seeing something ugly that works
 means not knowing what you are optimizing.
 
@@ -553,7 +567,7 @@ means not knowing what you are optimizing.
 | --- | --- | --- |
 | Serving the PAC file | **Done** | To be verified on Windows |
 | One port / two ports | Two ports | After SOCKS5 works |
-| Multiple-client support | Single-laptop target | After Stage 3 |
+| Multiple-client support | Single-laptop target; per-device counters and blocking exist | Verify with two laptops |
 | Proxy authentication | None | The network password is enough |
 | Plain-HTTP parsing | Minimal only (PAC/setup page, `http://` requests) | A concrete need |
 

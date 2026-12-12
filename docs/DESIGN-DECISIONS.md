@@ -225,7 +225,20 @@ battery cost and a silent failure of its own.
 
 ---
 
-## 13. Things deliberately not built
+## 13. Devices are counted and blocked by IP, per session
+
+- **The source is the proxy** (§4.3): the P2P layer gives MAC addresses, not IPs. `PeerTable`
+  counts bytes and open connections per client IP; "connected" means an open connection or
+  traffic in the last 5 minutes, so the number does not flicker while a page is being read.
+- **The table belongs to the engine**, not to the proxy object, which is rebuilt on address
+  changes and health-check repairs — a block must survive that.
+- **Blocks last until the session ends.** DHCP does not promise the same address next time, so
+  a remembered IP could block the wrong device. The P2P API cannot kick one client; removing a
+  device for good means changing the network password, and the Devices tab offers exactly that.
+- **No TTL setting.** The outgoing packet is the phone's own (§2), so there is nothing to adjust;
+  see §5 for why evasion code is out of scope anyway.
+
+## 14. Things deliberately not built
 
 - **TLS interception / carrier-detection evasion** — see
   [ARCHITECTURE.md §5](ARCHITECTURE.md#5-out-of-scope--each-for-its-own-reason).

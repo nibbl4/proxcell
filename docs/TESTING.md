@@ -21,6 +21,25 @@ The release manifest is also checked for the permission invariant of
 `INTERNET` present, `NEARBY_WIFI_DEVICES` with `neverForLocation`, and **no**
 `ACCESS_FINE_LOCATION`.
 
+## Unit tests and CI
+
+Pure code is tested without a device:
+
+| Where | What |
+| --- | --- |
+| `android/app/src/test/` | `Socks5Handshake`, `HttpProxyHandshake`, `IdleShutdownWatcher`, `BatteryRule`, `PeerTable`, `UsageBuckets` |
+| `test/` | `UsageHistory`, `ClientInfo` / `EngineState` parsing, `formatBytes` |
+
+```bash
+flutter test
+cd android && ./gradlew :app:testDebugUnitTest
+```
+
+`.github/workflows/ci.yml` runs `flutter analyze`, `flutter test` and the Kotlin unit tests on
+every push to `main` and every pull request. Gradle does not read `HTTPS_PROXY`; when the Mac is
+inside the phone's group, pass `-Dhttps.proxyHost=192.168.49.1 -Dhttps.proxyPort=8080` so it
+can download dependencies.
+
 ## The two ways to test
 
 A laptop that joins the phone's Wi-Fi group loses its normal internet (the group has no
