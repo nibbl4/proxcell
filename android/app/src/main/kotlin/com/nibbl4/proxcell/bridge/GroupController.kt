@@ -28,7 +28,7 @@ interface GroupController {
      *
      * @throws IllegalArgumentException on a validation error; its message is shown on screen.
      */
-    fun saveSettings(groupName: String, passphrase: String)
+    fun saveSettings(groupName: String, passphrase: String, band: String?)
 
     /** The idle shutdown duration, battery thresholds and the limits the screen needs. */
     fun powerSettings(): Map<String, Any?>

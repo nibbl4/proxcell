@@ -49,6 +49,11 @@ class GroupSettings(context: Context) {
         }
         private set(value) = prefs.edit().putString(KEY_PASS, value).apply()
 
+    /** The band the next group is created on. */
+    var band: WifiBand
+        get() = WifiBand.parse(prefs.getString(KEY_BAND, null))
+        private set(value) = prefs.edit().putString(KEY_BAND, value.key).apply()
+
     /** The full value `P2pGroupManager` gives to `setNetworkName`. */
     val networkName: String get() = PREFIX + groupName
 
@@ -58,7 +63,7 @@ class GroupSettings(context: Context) {
      *
      * @throws InvalidGroupSettings with a message to be shown to the user.
      */
-    fun update(name: String, pass: String) {
+    fun update(name: String, pass: String, bandKey: String? = null) {
         val trimmedName = name.trim()
         if (trimmedName.isEmpty()) throw InvalidGroupSettings("The network name cannot be empty")
         if (trimmedName.length > MAX_NAME) {
@@ -78,11 +83,13 @@ class GroupSettings(context: Context) {
         }
         groupName = trimmedName
         passphrase = pass
+        if (bandKey != null) band = WifiBand.parse(bandKey)
     }
 
     fun toMap(): Map<String, Any?> = mapOf(
         KEY_NAME to groupName,
         KEY_PASS to passphrase,
+        KEY_BAND to band.key,
         "prefix" to PREFIX,
         "maxNameLength" to MAX_NAME,
         "minPassphraseLength" to MIN_PASS,
@@ -92,6 +99,7 @@ class GroupSettings(context: Context) {
         const val PREFS = "proxcell"
         const val KEY_NAME = "groupName"
         const val KEY_PASS = "passphrase"
+        const val KEY_BAND = "band"
 
         /**
          * `DIRECT-` is the standard's requirement; `px-` is Proxcell's signature and this SSID

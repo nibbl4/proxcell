@@ -603,8 +603,8 @@ class ProxcellEngine(
      * `clearStaleGroup` removes the old group, the new one comes up without getting BUSY
      * (measured in Stage 1 / Step 3).
      */
-    override fun saveSettings(groupName: String, passphrase: String) {
-        settings.update(groupName, passphrase)
+    override fun saveSettings(groupName: String, passphrase: String, band: String?) {
+        settings.update(groupName, passphrase, band)
         val live = p2p.currentState()
         if (live is P2pState.Active || live is P2pState.Starting) {
             Log.i(TAG, "settings changed - rebuilding the group (${settings.networkName})")

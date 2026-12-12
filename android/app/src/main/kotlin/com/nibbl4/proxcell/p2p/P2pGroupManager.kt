@@ -155,9 +155,6 @@ class P2pGroupManager(
      */
     private var awaitingWifi = false
 
-    /** Which band the group was created with - for measurement (section 7). */
-    private var band = BAND_5GHZ
-
     /**
      * The passphrase used while creating the group - read from [GroupSettings].
      *
@@ -223,7 +220,7 @@ class P2pGroupManager(
         val round = generation
         clearStaleGroup(channel) {
             // Stop may have been pressed while the old group was being removed.
-            if (round == generation) createGroup(channel, WifiP2pConfig.GROUP_OWNER_BAND_5GHZ)
+            if (round == generation) createGroup(channel, operatingBand(settings.band))
         }
     }
 
@@ -313,8 +310,7 @@ class P2pGroupManager(
                             if (!wanted) removeLateGroup(channel)
                             return
                         }
-                        band = bandLabel(operatingBand)
-                        Log.i(TAG, "group created (band: $band)")
+                        Log.i(TAG, "group created (asked for band ${settings.band.key})")
                         // SSID/passphrase and the owner address come from separate queries.
                         refreshGroupInfo()
                     }
@@ -402,6 +398,12 @@ class P2pGroupManager(
         beginStart()
     }
 
+    private fun operatingBand(band: WifiBand): Int = when (band) {
+        WifiBand.AUTO -> WifiP2pConfig.GROUP_OWNER_BAND_AUTO
+        WifiBand.GHZ_5 -> WifiP2pConfig.GROUP_OWNER_BAND_5GHZ
+        WifiBand.GHZ_2 -> WifiP2pConfig.GROUP_OWNER_BAND_2GHZ
+    }
+
     private fun removeLateGroup(channel: WifiP2pManager.Channel) {
         try {
             manager?.removeGroup(channel, null)
@@ -475,7 +477,7 @@ class P2pGroupManager(
                             passphrase = group.passphrase ?: passphrase,
                             ownerAddress = info?.groupOwnerAddress?.hostAddress,
                             deviceCount = group.clientList?.size ?: 0,
-                            band = band,
+                            band = WifiBand.label(group.frequency),
                         ),
                     )
                 }
@@ -534,7 +536,6 @@ class P2pGroupManager(
 
     private companion object {
         const val TAG = "Proxcell"
-        const val BAND_5GHZ = "5GHz"
         const val PERMISSION_MISSING = "NEARBY_WIFI_DEVICES permission was not granted"
 
         /** How long a start rejected while Wi-Fi is off is remembered (a user decision). */
@@ -547,9 +548,6 @@ class P2pGroupManager(
          * minute, a real loss reaches the screen in at most two minutes.
          */
         const val GROUP_MISS_LIMIT = 2
-
-        fun bandLabel(operatingBand: Int): String =
-            if (operatingBand == WifiP2pConfig.GROUP_OWNER_BAND_5GHZ) BAND_5GHZ else "auto"
 
         fun reasonName(reason: Int): String = when (reason) {
             WifiP2pManager.P2P_UNSUPPORTED -> "P2P_UNSUPPORTED"

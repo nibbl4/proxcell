@@ -39,8 +39,9 @@ class ControlChannelHandler(
             Channels.Method.SAVE_SETTINGS -> {
                 val name = call.argument<String>("groupName").orEmpty()
                 val pass = call.argument<String>("passphrase").orEmpty()
+                val band = call.argument<String>("band")
                 try {
-                    controller.saveSettings(name, pass)
+                    controller.saveSettings(name, pass, band)
                     result.success(controller.settings())
                 } catch (e: IllegalArgumentException) {
                     result.error("invalidSettings", e.message, null)

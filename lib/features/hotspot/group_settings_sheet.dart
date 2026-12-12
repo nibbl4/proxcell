@@ -62,6 +62,8 @@ class _GroupSettingsSheetState extends State<GroupSettingsSheet> {
     text: widget.settings.passphrase,
   );
 
+  late String _band = widget.settings.band;
+
   String? _error;
   bool _saving = false;
 
@@ -87,6 +89,7 @@ class _GroupSettingsSheetState extends State<GroupSettingsSheet> {
       await widget.bridge.saveSettings(
         groupName: _name.text,
         passphrase: _pass.text,
+        band: _band,
       );
       if (mounted) Navigator.of(context).pop(GroupSheetResult.saved);
     } on InvalidSettingsException catch (e) {
@@ -156,6 +159,23 @@ class _GroupSettingsSheetState extends State<GroupSettingsSheet> {
                     'At least ${widget.settings.minPassphraseLength} characters',
               ),
             ),
+            const SizedBox(height: 16),
+            SegmentedButton<String>(
+              segments: const [
+                ButtonSegment(value: 'auto', label: Text('Auto')),
+                ButtonSegment(value: '5', label: Text('5 GHz')),
+                ButtonSegment(value: '2.4', label: Text('2.4 GHz')),
+              ],
+              selected: {_band},
+              onSelectionChanged: _saving
+                  ? null
+                  : (selected) => setState(() => _band = selected.first),
+            ),
+            const SizedBox(height: 6),
+            Text(
+              "Pick 2.4 GHz if a device can't see the network.",
+              style: Theme.of(context).textTheme.bodySmall,
+            ),
             if (_error != null) ...[
               const SizedBox(height: 12),
               Text(_error!, style: TextStyle(color: scheme.error)),
@@ -163,7 +183,7 @@ class _GroupSettingsSheetState extends State<GroupSettingsSheet> {
             const SizedBox(height: 16),
             Text(
               widget.groupLive
-                  ? 'Saving re-forms the group with the new name and password: '
+                  ? 'Saving re-forms the group with the new settings: '
                         'connected devices drop and have to reconnect.'
                   : 'The new values take effect on the next start.',
               style: Theme.of(context).textTheme.bodySmall,

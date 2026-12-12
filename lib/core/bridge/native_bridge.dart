@@ -70,11 +70,12 @@ class NativeBridge {
   Future<GroupSettings> saveSettings({
     required String groupName,
     required String passphrase,
+    required String band,
   }) async {
     try {
       final map = await _control.invokeMethod<Map<Object?, Object?>>(
         'saveSettings',
-        {'groupName': groupName, 'passphrase': passphrase},
+        {'groupName': groupName, 'passphrase': passphrase, 'band': band},
       );
       return GroupSettings.fromMap(map ?? const {});
     } on PlatformException catch (e) {

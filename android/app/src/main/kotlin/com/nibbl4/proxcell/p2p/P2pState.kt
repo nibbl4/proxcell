@@ -67,7 +67,7 @@ sealed interface P2pState {
         val passphrase: String,
         val ownerAddress: String?,
         val deviceCount: Int,
-        val band: String,
+        val band: String?,
     ) : P2pState {
         override fun toMap(): Map<String, Any?> = mapOf(
             Channels.StateKey.STATUS to Channels.Status.ACTIVE,

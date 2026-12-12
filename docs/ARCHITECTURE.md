@@ -340,7 +340,7 @@ Two separate problems, different solutions:
 | --- | --- | --- |
 | Dropping to LTE (turning 5G off) | 15–25% | The user — the app points the way |
 | Automatic idle shutdown | Very high | The app |
-| 5 GHz band selection | 5–10% | The app |
+| 5 GHz band selection | 5–10% | The app (default; the user can pick Auto or 2.4 GHz) |
 | Idle-socket cleanup | 5–10% | The app |
 | Sparse UI updates | included | The app |
 | Not taking a wakelock | 5–10% | Not making the mistake |
