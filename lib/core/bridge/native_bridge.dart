@@ -151,6 +151,10 @@ class NativeBridge {
   Future<EngineState> unblockClient(String ip) =>
       _clientCall('unblockClient', ip);
 
+  /// Removes a device that has left from the list.
+  Future<EngineState> forgetClient(String ip) =>
+      _clientCall('forgetClient', ip);
+
   /// A blank [name] removes the name.
   Future<EngineState> renameClient(String ip, String name) =>
       _clientCall('renameClient', ip, name: name);

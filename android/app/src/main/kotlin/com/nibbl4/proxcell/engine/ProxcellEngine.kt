@@ -8,6 +8,7 @@ import com.nibbl4.proxcell.bridge.Channels
 import com.nibbl4.proxcell.bridge.GroupController
 import com.nibbl4.proxcell.net.CellularBinder
 import com.nibbl4.proxcell.net.NioProxyServer
+import com.nibbl4.proxcell.net.DeviceNameProbe
 import com.nibbl4.proxcell.net.PeerTable
 import com.nibbl4.proxcell.net.ProxyState
 import com.nibbl4.proxcell.p2p.GroupSettings
@@ -20,6 +21,10 @@ import com.nibbl4.proxcell.power.BatteryPolicy
 import com.nibbl4.proxcell.power.IdleDecision
 import com.nibbl4.proxcell.power.IdleShutdownWatcher
 import com.nibbl4.proxcell.power.PowerSettings
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.LinkedBlockingQueue
+import java.util.concurrent.ThreadPoolExecutor
+import java.util.concurrent.TimeUnit
 
 /**
  * The engine's single owner and the single merge point of state.
@@ -77,9 +82,24 @@ class ProxcellEngine(
      * repairs, and a block must survive that. A new device triggers a publish so the
      * notification and the tile update without a timer.
      */
-    private val peers = PeerTable(onDevicesChanged = ::publishCurrent)
+    private val peers = PeerTable(onDevicesChanged = ::onDeviceSeen)
 
     private val clientNames = ClientNames(context)
+
+    /**
+     * Names the devices reported themselves (mDNS / NetBIOS, see [DeviceNameProbe]), per session.
+     * A name the user typed still wins.
+     */
+    private val hostnames = ConcurrentHashMap<String, String>()
+
+    /** When each IP was last asked - so a silent device is asked again at most every [NAME_RETRY_MS]. */
+    private val nameAsked = ConcurrentHashMap<String, Long>()
+
+    /** One thread for the name queries (blocking UDP); it dies after 30 s idle. */
+    private val nameProbe = ThreadPoolExecutor(
+        1, 1, 30L, TimeUnit.SECONDS, LinkedBlockingQueue(),
+    ) { r -> Thread(r, "proxcell-names").apply { isDaemon = true } }
+        .apply { allowCoreThreadTimeOut(true) }
 
     /**
      * Loopback permission for the measurement path - only in `debuggable` builds.
@@ -160,6 +180,8 @@ class ProxcellEngine(
         if (newSession) {
             usage.startSession()
             peers.clear()
+            hostnames.clear()
+            nameAsked.clear()
         }
         // The flag goes up BEFORE the sockets: even if we are killed in between, the
         // "I was running" record sits on disk and the death can be detected.
@@ -278,7 +300,30 @@ class ProxcellEngine(
 
     private fun clientList(): List<Map<String, Any?>> = peers.snapshot().map { peer ->
         val ip = peer[PeerTable.KEY_IP] as String
-        peer + (Channels.StateKey.CLIENT_NAME to clientNames.nameOf(ip))
+        peer + mapOf(
+            Channels.StateKey.CLIENT_NAME to clientNames.nameOf(ip),
+            Channels.StateKey.CLIENT_HOSTNAME to hostnames[ip],
+        )
+    }
+
+    /** A device appeared (or came back): update the count, and ask its name if not known yet. */
+    private fun onDeviceSeen(ip: String) {
+        publishCurrent()
+        askName(ip)
+    }
+
+    /** Queues a name query unless the name is known or the IP was asked recently. */
+    private fun askName(ip: String) {
+        if (hostnames.containsKey(ip) || ip.startsWith("127.")) return
+        val now = SystemClock.elapsedRealtime()
+        val last = nameAsked[ip]
+        if (last != null && now - last < NAME_RETRY_MS) return
+        nameAsked[ip] = now
+        nameProbe.execute {
+            val name = DeviceNameProbe.lookup(ip)
+            Log.i(TAG, "device name for $ip: ${name ?: "no answer"}")
+            if (name != null) hostnames[ip] = name
+        }
     }
 
     /**
@@ -299,6 +344,10 @@ class ProxcellEngine(
     }
 
     override fun renameClient(ip: String, name: String) = clientNames.rename(ip, name)
+
+    override fun forgetClient(ip: String) {
+        if (peers.forget(ip)) Log.i(TAG, "client removed from the list: $ip")
+    }
 
     /**
      * The Wi-Fi wait timed out - close the engine, **leave the explanation on screen.**
@@ -359,6 +408,11 @@ class ProxcellEngine(
         if (!running) return TickOutcome()
 
         healthCheck()
+        // A device that did not answer when it joined (still booting its mDNS responder, say)
+        // is asked again while it stays connected - rate-limited by [askName].
+        peers.snapshot()
+            .filter { it[PeerTable.KEY_CONNECTED] == true }
+            .forEach { askName(it[PeerTable.KEY_IP] as String) }
 
         val warnPercent = power.batteryWarnPercent
         val idleMinutes = power.idleShutdownMinutes
@@ -417,7 +471,7 @@ class ProxcellEngine(
             idleDecision is IdleDecision.Warn -> TickNotice(
                 "Proxcell - closing while idle",
                 "No traffic. The access point will close within ${idleDecision.minutes} minutes; " +
-                    "opening a page on the laptop cancels this.",
+                    "using the internet on a connected device cancels this.",
             ).also { Log.i(TAG, "[idle] shutdown warning (quiet=${idleWatcher.quietMs / 1000}s)") }
 
             else -> null
@@ -696,6 +750,9 @@ class ProxcellEngine(
 
     private companion object {
         const val TAG = "Proxcell"
+
+        /** A device that did not answer is asked again after this long, when it shows up again. */
+        const val NAME_RETRY_MS = 2 * 60_000L
     }
 }
 

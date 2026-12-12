@@ -235,6 +235,13 @@ battery cost and a silent failure of its own.
 - **Blocks last until the session ends.** DHCP does not promise the same address next time, so
   a remembered IP could block the wrong device. The P2P API cannot kick one client; removing a
   device for good means changing the network password, and the Devices tab offers exactly that.
+- **Names come from the device itself.** Android gives an app no client names: the P2P list
+  has an empty name for an ordinary Wi-Fi client and the DHCP leases are closed. Like a home
+  router's device page, the phone asks the device: a unicast mDNS reverse (PTR) query to its
+  port 5353 (macOS, iOS, Linux - measured: the Mac answered `Taner-MacBook-Air`), then a
+  NetBIOS node-status query (Windows). A name the user types still wins.
+- **Removing a device that left is manual.** There is no timed removal: the list already starts
+  empty with every session, and a device that left keeps its row until the user removes it.
 - **No TTL setting.** The outgoing packet is the phone's own (§2), so there is nothing to adjust;
   see §5 for why evasion code is out of scope anyway.
 

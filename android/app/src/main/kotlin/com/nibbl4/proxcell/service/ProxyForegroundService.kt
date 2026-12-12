@@ -233,7 +233,13 @@ class ProxyForegroundService : Service() {
     }
 
     /** The session total - the notification's second piece of information. If there is no engine no line is written. */
-    private fun sessionBytes(): Long? = EngineHolder.peek()?.sessionBytes()
+    private fun sessionBytes(): Long? = EngineHolder.peek()?.let {
+        // Fold in what the proxy carried since the last tick: a device-count publish arrives
+        // between ticks, and without this the line said "1 device · 0 B used" while the screen
+        // already showed megabytes.
+        it.pollUsage()
+        it.sessionBytes()
+    }
 
     /**
      * The user swiped the app away from recents.

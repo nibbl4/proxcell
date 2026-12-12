@@ -136,7 +136,7 @@ class _GroupSettingsSheetState extends State<GroupSettingsSheet> {
                 // cannot type an SSID that cannot be saved, so the error path never arises.
                 prefixText: widget.settings.prefix,
                 border: const OutlineInputBorder(),
-                helperText: 'The network name your laptop will see',
+                helperText: 'The network name other devices will see',
               ),
             ),
             const SizedBox(height: 12),
@@ -164,7 +164,7 @@ class _GroupSettingsSheetState extends State<GroupSettingsSheet> {
             Text(
               widget.groupLive
                   ? 'Saving re-forms the group with the new name and password: '
-                        'the connected laptop drops and you have to reconnect.'
+                        'connected devices drop and have to reconnect.'
                   : 'The new values take effect on the next start.',
               style: Theme.of(context).textTheme.bodySmall,
             ),

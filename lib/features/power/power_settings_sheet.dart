@@ -153,7 +153,7 @@ class _PowerSettingsSheetState extends State<_PowerSettingsSheet> {
             const SizedBox(height: 8),
             Text(
               'These rules do not apply while charging and the battery is not really dropping — '
-              'they apply if the battery keeps dropping while the phone feeds the laptop.',
+              'they apply if the battery keeps dropping while devices are connected.',
               style: theme.textTheme.bodySmall,
             ),
 

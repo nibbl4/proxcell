@@ -567,19 +567,23 @@ class _StatusHeroState extends State<_StatusHero>
       case EngineStatus.idle:
         // If it closed by itself, **why** it closed is shown here. The label is still
         // "Stopped" (gray): idle shutdown and the battery threshold are enforced policies, not errors.
-        return state.closeReason ??
-            'The access point is off. The laptop cannot connect.';
+        return state.closeReason ?? 'The hotspot is off.';
       case EngineStatus.starting:
         return 'Forming the group, this may take a few seconds.';
       case EngineStatus.failed:
         return state.errorMessage ?? 'Unknown error.';
       case EngineStatus.active:
         if (state.isTunnelReady) {
-          final devices = state.connectedDeviceCount == 0
-              ? 'No devices connected'
-              : '${state.connectedDeviceCount} device(s) connected';
-          // The proxy-setting warning moved to the setup card below.
-          return devices;
+          // The larger of the two views: the P2P layer sees a device that joined the network
+          // but is not set up yet, the proxy sees one the P2P layer does not list.
+          final count = state.connectedDeviceCount > state.clientCount
+              ? state.connectedDeviceCount
+              : state.clientCount;
+          return switch (count) {
+            0 => 'Ready — waiting for a device',
+            1 => '1 device connected',
+            _ => '$count devices connected',
+          };
         }
         return _fault;
     }
@@ -730,7 +734,7 @@ class _LaptopSetupCard extends StatefulWidget {
   State<_LaptopSetupCard> createState() => _LaptopSetupCardState();
 }
 
-enum _Os { mac, windows, linux }
+enum _Os { mac, windows, ipad, android, linux }
 
 class _LaptopSetupCardState extends State<_LaptopSetupCard> {
   _Os _os = _Os.mac;
@@ -751,10 +755,10 @@ class _LaptopSetupCardState extends State<_LaptopSetupCard> {
             Icons.check_circle_rounded,
             color: context.appColors.success,
           ),
-          title: const Text('The laptop is going through the phone'),
+          title: const Text('Sharing your mobile data'),
           trailing: TextButton(
             onPressed: () => setState(() => _expanded = true),
-            child: const Text('Setup'),
+            child: const Text('Add a device'),
           ),
         ),
       );
@@ -771,6 +775,16 @@ class _LaptopSetupCardState extends State<_LaptopSetupCard> {
         'Use setup script › Set up',
         'Type the address below into the script address, then Save',
       ],
+      _Os.ipad => const [
+        'Settings › Wi-Fi › ⓘ next to this network',
+        'Configure Proxy › Automatic',
+        'Type the address below into the URL box, then Save',
+      ],
+      _Os.android => const [
+        'Settings › Wi-Fi › this network › Edit (or ⚙)',
+        'Advanced › Proxy › Proxy Auto-Config',
+        'Type the address below into the PAC URL, then Save',
+      ],
       _Os.linux => const [
         'Settings › Network › Network Proxy',
         'Choose Automatic',
@@ -785,12 +799,12 @@ class _LaptopSetupCardState extends State<_LaptopSetupCard> {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Text('Set up your laptop', style: theme.textTheme.titleMedium),
+            Text('Set up a device', style: theme.textTheme.titleMedium),
             const SizedBox(height: 2),
             Text(
               state.connectedDeviceCount > 0
                   ? 'Done once. You do not have to turn it off when you return to your home network.'
-                  : 'First connect your laptop to the network above. Done once.',
+                  : 'Join the network above, then set the proxy once.',
               style: theme.textTheme.bodySmall,
             ),
             const SizedBox(height: 12),
@@ -800,7 +814,9 @@ class _LaptopSetupCardState extends State<_LaptopSetupCard> {
                 showSelectedIcon: false,
                 segments: const [
                   ButtonSegment(value: _Os.mac, label: Text('Mac')),
-                  ButtonSegment(value: _Os.windows, label: Text('Windows')),
+                  ButtonSegment(value: _Os.windows, label: Text('Win')),
+                  ButtonSegment(value: _Os.ipad, label: Text('iPad')),
+                  ButtonSegment(value: _Os.android, label: Text('Android')),
                   ButtonSegment(value: _Os.linux, label: Text('Linux')),
                 ],
                 selected: {_os},

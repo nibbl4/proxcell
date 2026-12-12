@@ -57,6 +57,9 @@ interface GroupController {
     /** Gives a client device a name; a blank name removes it. */
     fun renameClient(ip: String, name: String)
 
+    /** Removes a device that has left from the Devices list. */
+    fun forgetClient(ip: String)
+
     /**
      * Called when the Activity dies.
      *

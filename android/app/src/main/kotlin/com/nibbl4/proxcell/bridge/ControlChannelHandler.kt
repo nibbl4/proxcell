@@ -78,6 +78,7 @@ class ControlChannelHandler(
             Channels.Method.BLOCK_CLIENT,
             Channels.Method.UNBLOCK_CLIENT,
             Channels.Method.RENAME_CLIENT,
+            Channels.Method.FORGET_CLIENT,
             -> {
                 val ip = call.argument<String>("ip")
                 if (ip.isNullOrBlank()) {
@@ -87,6 +88,7 @@ class ControlChannelHandler(
                 when (call.method) {
                     Channels.Method.BLOCK_CLIENT -> controller.blockClient(ip)
                     Channels.Method.UNBLOCK_CLIENT -> controller.unblockClient(ip)
+                    Channels.Method.FORGET_CLIENT -> controller.forgetClient(ip)
                     else -> controller.renameClient(ip, call.argument<String>("name").orEmpty())
                 }
                 result.success(controller.currentState())

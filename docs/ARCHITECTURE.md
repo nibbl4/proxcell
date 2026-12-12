@@ -418,6 +418,7 @@ proxcell/
 │       │   ├── SetupPages.kt              (the PAC + setup page that 8080 serves itself)
 │       │   ├── ConnectionRelay.kt         (two-way byte carrying + TrafficCounters)
 │       │   ├── PeerTable.kt               (per-device counters + session block list, §4.3)
+│       │   ├── DeviceNameProbe.kt         (asks a client its name: mDNS PTR, NetBIOS)
 │       │   └── ProxyState.kt
 │       ├── permission/
 │       │   ├── NearbyWifiPermission.kt    (§4.5's single permission path)

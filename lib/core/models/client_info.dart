@@ -5,6 +5,7 @@ class ClientInfo {
   const ClientInfo({
     required this.ip,
     this.name,
+    this.hostname,
     this.bytesUp = 0,
     this.bytesDown = 0,
     this.connections = 0,
@@ -15,8 +16,11 @@ class ClientInfo {
 
   final String ip;
 
-  /// The name the user gave it; the phone cannot learn a laptop's own name (§4.3).
+  /// The name the user gave it.
   final String? name;
+
+  /// The name the device reported itself (mDNS on Apple/Linux, NetBIOS on Windows).
+  final String? hostname;
   final int bytesUp;
   final int bytesDown;
 
@@ -30,7 +34,15 @@ class ClientInfo {
 
   int get totalBytes => bytesUp + bytesDown;
 
-  String get label => (name == null || name!.isEmpty) ? ip : name!;
+  /// The user's name wins, then the device's own, then the IP.
+  String get label => switch ((name, hostname)) {
+    (final n?, _) when n.isNotEmpty => n,
+    (_, final h?) when h.isNotEmpty => h,
+    _ => ip,
+  };
+
+  /// Whether [label] is a name rather than the bare IP.
+  bool get hasName => label != ip;
 
   static ClientInfo? fromMap(Object? raw) {
     if (raw is! Map) return null;
@@ -40,6 +52,7 @@ class ClientInfo {
     return ClientInfo(
       ip: ip,
       name: raw['name'] as String?,
+      hostname: raw['hostname'] as String?,
       bytesUp: (raw['bytesUp'] as num?)?.toInt() ?? 0,
       bytesDown: (raw['bytesDown'] as num?)?.toInt() ?? 0,
       connections: (raw['connections'] as num?)?.toInt() ?? 0,

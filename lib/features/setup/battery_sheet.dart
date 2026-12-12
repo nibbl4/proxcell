@@ -54,8 +54,8 @@ class _BatterySheet extends StatelessWidget {
             const SizedBox(height: 8),
             Text(
               'Once exempt from battery optimization, it keeps running with the '
-              'screen off. Otherwise the phone may put the app to sleep and the '
-              'laptop silently loses its internet.',
+              'screen off. Otherwise the phone may put the app to sleep and '
+              'connected devices silently lose their internet.',
               textAlign: TextAlign.center,
               style: theme.textTheme.bodyMedium,
             ),

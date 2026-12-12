@@ -164,13 +164,13 @@ class NotificationFactory(private val context: Context) {
         val at = death.lastAliveWall.takeIf { it > 0 }?.let { clock.format(Date(it)) }
         val text = when {
             death.rebooted ->
-                "The tunnel closed because the phone restarted. The laptop was left without internet."
+                "The hotspot closed because the phone restarted. Connected devices lost their internet."
             at != null ->
-                "The access point closed around $at - the laptop was left without internet. " +
+                "The hotspot closed around $at - connected devices lost their internet. " +
                     "Tap to open it again."
             // No heartbeat was ever written: the tunnel died before a minute passed.
             else ->
-                "The access point closed unexpectedly - the laptop was left without internet. " +
+                "The hotspot closed unexpectedly - connected devices lost their internet. " +
                     "Tap to open it again."
         }
         val notification = Notification.Builder(context, CHANNEL_ALERT)

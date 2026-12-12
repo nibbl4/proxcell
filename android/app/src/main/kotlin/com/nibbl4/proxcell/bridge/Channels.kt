@@ -39,6 +39,7 @@ object Channels {
         const val BLOCK_CLIENT = "blockClient"
         const val UNBLOCK_CLIENT = "unblockClient"
         const val RENAME_CLIENT = "renameClient"
+        const val FORGET_CLIENT = "forgetClient"
 
         /**
          * Idle shutdown and battery thresholds.
@@ -158,6 +159,9 @@ object Channels {
 
         /** The name the user gave the device, or null. */
         const val CLIENT_NAME = "name"
+
+        /** The name the device reported itself (mDNS / NetBIOS), or null. */
+        const val CLIENT_HOSTNAME = "hostname"
 
         // --- getState only (pull) ---
         const val ACTIVE_CONNECTIONS = "activeConnections"

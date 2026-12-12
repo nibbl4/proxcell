@@ -78,6 +78,9 @@ class ClientsScreen extends StatelessWidget {
           if (context.mounted) _say(context, '${client.label} unblocked');
         case _Action.changePassword:
           await _changePassword(context, bridge);
+        case _Action.forget:
+          state.value = await bridge.forgetClient(client.ip);
+          if (context.mounted) _say(context, '${client.label} removed');
       }
     } on PlatformException catch (e) {
       if (context.mounted) _say(context, 'Could not do that: ${e.message}');
@@ -94,7 +97,7 @@ class ClientsScreen extends StatelessWidget {
           controller: controller,
           autofocus: true,
           maxLength: 40,
-          decoration: InputDecoration(hintText: client.ip),
+          decoration: InputDecoration(hintText: client.hostname ?? client.ip),
           onSubmitted: (v) => Navigator.pop(context, v),
         ),
         actions: [
@@ -141,7 +144,7 @@ class ClientsScreen extends StatelessWidget {
   }
 }
 
-enum _Action { rename, block, unblock, changePassword }
+enum _Action { rename, block, unblock, changePassword, forget }
 
 class _ClientRow extends StatelessWidget {
   const _ClientRow({required this.client, required this.onTap});
@@ -165,7 +168,7 @@ class _ClientRow extends StatelessWidget {
     } else {
       status = 'Left ${_ago(client.lastActive)}';
     }
-    final subtitle = client.name == null ? status : '${client.ip} · $status';
+    final subtitle = client.hasName ? '${client.ip} · $status' : status;
     return ListTile(
       onTap: onTap,
       contentPadding: const EdgeInsets.symmetric(horizontal: 20),
@@ -250,6 +253,13 @@ class _ActionsSheet extends StatelessWidget {
               ),
               subtitle: const Text('Until the hotspot stops'),
               onTap: () => Navigator.pop(context, _Action.block),
+            ),
+          // Only for a device that has left: one with open connections is still here.
+          if (!client.connected && !client.blocked)
+            ListTile(
+              leading: const Icon(Icons.delete_outline_rounded),
+              title: const Text('Remove from list'),
+              onTap: () => Navigator.pop(context, _Action.forget),
             ),
           const SizedBox(height: 8),
         ],

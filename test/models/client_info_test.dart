@@ -20,6 +20,21 @@ void main() {
     expect(client.lastActive, isNotNull);
   });
 
+  test('user name beats the device name, which beats the IP', () {
+    final own = ClientInfo.fromMap({
+      'ip': '1.2.3.4',
+      'hostname': 'Taner-MacBook-Air',
+    })!;
+    expect(own.label, 'Taner-MacBook-Air');
+    expect(own.hasName, isTrue);
+    final renamed = ClientInfo.fromMap({
+      'ip': '1.2.3.4',
+      'hostname': 'Taner-MacBook-Air',
+      'name': 'Work',
+    })!;
+    expect(renamed.label, 'Work');
+  });
+
   test('label falls back to the IP and bad rows are dropped', () {
     final list = ClientInfo.listFrom([
       {'ip': '192.168.49.11'},

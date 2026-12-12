@@ -36,11 +36,11 @@ class PeerStats(val ip: String, now: Long) {
  * time, so a remembered IP could block the wrong device. Removing a device for good is done by
  * changing the network password - the P2P API has no way to kick a single client.
  *
- * @param onDevicesChanged called (from the selector thread) when the number of connected devices
- *   may have gone up - a new IP, or one coming back after it went quiet. The engine turns it into
+ * @param onDevicesChanged called (from the selector thread) with the device's IP when the number
+ *   of connected devices may have gone up - a new IP, or one coming back after it went quiet. The engine turns it into
  *   a state publish so the notification and the tile follow without polling.
  */
-class PeerTable(private val onDevicesChanged: () -> Unit = {}) {
+class PeerTable(private val onDevicesChanged: (String) -> Unit = {}) {
 
     private val peers = ConcurrentHashMap<String, PeerStats>()
     private val blocked: MutableSet<String> = ConcurrentHashMap.newKeySet()
@@ -48,11 +48,16 @@ class PeerTable(private val onDevicesChanged: () -> Unit = {}) {
     /** A connection from [ip] passed the group filter. */
     fun opened(ip: String, now: Long = System.currentTimeMillis()): PeerStats {
         var fresh = false
-        val peer = peers.getOrPut(ip) { fresh = true; PeerStats(ip, now) }
-        val wasConnected = isConnected(peer, now)
-        peer.live.incrementAndGet()
-        peer.lastActive = now
-        if (fresh || !wasConnected) onDevicesChanged()
+        var wasConnected = false
+        // Inside `compute`, so [forget] cannot drop the entry between lookup and `live++`.
+        val peer = peers.compute(ip) { _, existing ->
+            val p = existing ?: PeerStats(ip, now).also { fresh = true }
+            wasConnected = isConnected(p, now)
+            p.live.incrementAndGet()
+            p.lastActive = now
+            p
+        }!!
+        if (fresh || !wasConnected) onDevicesChanged(ip)
         return peer
     }
 
@@ -68,6 +73,21 @@ class PeerTable(private val onDevicesChanged: () -> Unit = {}) {
     fun block(ip: String): Boolean = blocked.add(ip)
 
     fun unblock(ip: String): Boolean = blocked.remove(ip)
+
+    /**
+     * Removes a device that has left from the list (the Devices tab's "Remove from list").
+     * A device with an open connection is kept - it is still here - and so is a blocked one,
+     * whose row is the only way to unblock it.
+     *
+     * @return true if it was removed.
+     */
+    fun forget(ip: String, now: Long = System.currentTimeMillis()): Boolean {
+        var removed = false
+        peers.computeIfPresent(ip) { _, p ->
+            if (ip in blocked || isConnected(p, now)) p else null.also { removed = true }
+        }
+        return removed
+    }
 
     /** A new session: forget every device and every block. */
     fun clear() {

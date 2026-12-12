@@ -66,4 +66,19 @@ class PeerTableTest {
         assertFalse(table.isBlocked("192.168.49.10"))
         assertTrue(table.snapshot().isEmpty())
     }
+
+    @Test
+    fun forgetKeepsConnectedAndBlockedDevices() {
+        val here = table.opened("192.168.49.10", now = 0)
+        assertFalse(table.forget("192.168.49.10", now = 1))
+        table.closed(here, now = 1)
+        assertFalse(table.forget("192.168.49.10", now = 2)) // still "recent"
+        assertTrue(table.forget("192.168.49.10", now = 1 + PeerTable.RECENT_MS))
+        assertTrue(table.snapshot().isEmpty())
+
+        val blocked = table.opened("192.168.49.11", now = 0)
+        table.closed(blocked, now = 0)
+        table.block("192.168.49.11")
+        assertFalse(table.forget("192.168.49.11", now = PeerTable.RECENT_MS * 2))
+    }
 }
