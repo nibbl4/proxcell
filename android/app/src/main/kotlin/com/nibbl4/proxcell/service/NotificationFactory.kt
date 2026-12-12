@@ -42,6 +42,9 @@ class NotificationFactory(private val context: Context) {
      * hours `HIGH` pushes the user to turn the channel off entirely and takes the warning with it.
      */
     fun ensureChannels() {
+        // Channels from before the badge was turned off: a channel's badge setting cannot be
+        // changed once created, so they were replaced by new ids. Deleting an absent one is a no-op.
+        OLD_CHANNELS.forEach(manager::deleteNotificationChannel)
         manager.createNotificationChannel(
             NotificationChannel(
                 CHANNEL_SERVICE,
@@ -64,6 +67,8 @@ class NotificationFactory(private val context: Context) {
                 description =
                     "The warning given when the tunnel closes unexpectedly. " +
                         "If it is turned off, nothing is left to tell you the tunnel dropped."
+                // No dot or count on the app icon: it looked like an unread message.
+                setShowBadge(false)
             },
         )
         manager.createNotificationChannel(
@@ -75,6 +80,7 @@ class NotificationFactory(private val context: Context) {
                 description =
                     "News about idle shutdown and the battery threshold. If it is turned off, why the tunnel " +
                         "closed is visible only on the app screen."
+                setShowBadge(false)
             },
         )
     }
@@ -215,6 +221,9 @@ class NotificationFactory(private val context: Context) {
      */
     fun cancelNotice() = manager.cancel(NOTICE_ID)
 
+    /** Removes a "tunnel dropped" warning once the hotspot is open again - it is no longer true. */
+    fun cancelAlert() = manager.cancel(ALERT_ID)
+
     /** The same three conditions as the screen's `isTunnelReady`: group + listener + cellular. */
     private fun isTunnelReady(state: Map<String, Any?>?): Boolean {
         if (state == null) return false
@@ -337,8 +346,9 @@ class NotificationFactory(private val context: Context) {
         private const val NOTICE_ID = 4603
 
         private const val CHANNEL_SERVICE = "proxcell.service"
-        private const val CHANNEL_ALERT = "proxcell.alert"
-        private const val CHANNEL_NOTICE = "proxcell.notice"
+        private const val CHANNEL_ALERT = "proxcell.alert.v2"
+        private const val CHANNEL_NOTICE = "proxcell.notice.v2"
+        private val OLD_CHANNELS = listOf("proxcell.alert", "proxcell.notice")
 
         private const val REQUEST_OPEN = 1
         private const val REQUEST_STOP = 2

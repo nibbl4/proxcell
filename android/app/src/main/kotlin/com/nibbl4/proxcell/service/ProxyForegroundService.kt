@@ -160,6 +160,7 @@ class ProxyForegroundService : Service() {
         // A new session starts clean: if the previous shutdown's "closed while idle" news stayed
         // on screen the user would think the tunnel they just opened is off.
         notifications.cancelNotice()
+        notifications.cancelAlert()
         notes = emptyList()
         // The death watch is on only while the tunnel should be up (section 7, battery discipline).
         DeathWatch.setReceiverEnabled(this, true)
