@@ -22,8 +22,8 @@ dead process is a *silent* failure — the laptop just loses its internet. Dart'
 also gives no buffer-level control, so GC pressure would make latency wobble under 100+
 sockets.
 
-**Consequence.** The Flutter app has zero third-party dependencies. If socket code ever
-appears in `lib/`, the architecture has been violated.
+**Consequence.** The only third-party Flutter dependency draws a QR code (`qr_flutter`). If
+socket code ever appears in `lib/`, the architecture has been violated.
 
 ---
 

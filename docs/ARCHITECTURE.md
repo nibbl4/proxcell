@@ -470,9 +470,9 @@ Deliberately minimal. **There is no background-service package** — the service
 | --- | --- |
 | `flutter_riverpod` | State management (planned; not needed with a single screen) |
 | `freezed_annotation` + `freezed` | Immutable model classes (planned; one model so far) |
-| `qr_flutter` | SSID/password sharing (planned) |
+| `qr_flutter` | SSID/password sharing |
 
-**What actually happened:** the Flutter side shipped with **zero dependencies**.
+**What actually happened:** the Flutter side has **one dependency**, `qr_flutter`.
 `permission_handler` imposes `compileSdk 37` while AGP 9.0.1 recommends at most 36, so the
 permission was moved to the native side (`permission/NearbyWifiPermission.kt` + three
 bridge methods) and only the permission *flow* stayed in Flutter. `freezed` and `riverpod`

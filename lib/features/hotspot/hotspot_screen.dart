@@ -17,6 +17,7 @@ import '../power/power_settings_sheet.dart';
 import '../setup/battery_sheet.dart';
 import '../setup/permission_prompt.dart';
 import 'group_settings_sheet.dart';
+import 'wifi_qr_sheet.dart';
 
 /// The control screen (first tab): status, start/stop, connection details, data counter.
 ///
@@ -736,6 +737,22 @@ class _ConnectionCard extends StatelessWidget {
                   ),
                 ),
               ],
+            ],
+            if (state.hasCredentials) ...[
+              const SizedBox(height: 8),
+              TextButton.icon(
+                onPressed: () => showWifiQrSheet(
+                  context,
+                  ssid: state.ssid!,
+                  passphrase: state.passphrase!,
+                  proxy:
+                      state.ownerAddress != null && state.proxyHttpPort != null
+                      ? 'http://${state.ownerAddress}:${state.proxyHttpPort}'
+                      : null,
+                ),
+                icon: const Icon(Icons.qr_code_rounded),
+                label: const Text('Show QR code'),
+              ),
             ],
             if (state.band != null) ...[
               const SizedBox(height: 12),
