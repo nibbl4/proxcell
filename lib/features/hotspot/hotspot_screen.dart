@@ -734,7 +734,17 @@ class _LaptopSetupCard extends StatefulWidget {
   State<_LaptopSetupCard> createState() => _LaptopSetupCardState();
 }
 
-enum _Os { mac, windows, ipad, android, linux }
+enum _Os {
+  mac('Mac'),
+  windows('Windows'),
+  ipad('iPhone / iPad'),
+  android('Android'),
+  linux('Linux');
+
+  const _Os(this.label);
+
+  final String label;
+}
 
 class _LaptopSetupCardState extends State<_LaptopSetupCard> {
   _Os _os = _Os.mac;
@@ -808,20 +818,20 @@ class _LaptopSetupCardState extends State<_LaptopSetupCard> {
               style: theme.textTheme.bodySmall,
             ),
             const SizedBox(height: 12),
-            SizedBox(
-              width: double.infinity,
-              child: SegmentedButton<_Os>(
-                showSelectedIcon: false,
-                segments: const [
-                  ButtonSegment(value: _Os.mac, label: Text('Mac')),
-                  ButtonSegment(value: _Os.windows, label: Text('Win')),
-                  ButtonSegment(value: _Os.ipad, label: Text('iPad')),
-                  ButtonSegment(value: _Os.android, label: Text('Android')),
-                  ButtonSegment(value: _Os.linux, label: Text('Linux')),
-                ],
-                selected: {_os},
-                onSelectionChanged: (s) => setState(() => _os = s.first),
-              ),
+            // Chips that wrap instead of a segmented bar: five full names do not fit one row
+            // on a phone, and a squeezed bar broke "Android" across two lines.
+            Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              children: [
+                for (final os in _Os.values)
+                  ChoiceChip(
+                    label: Text(os.label),
+                    selected: _os == os,
+                    showCheckmark: false,
+                    onSelected: (_) => setState(() => _os = os),
+                  ),
+              ],
             ),
             const SizedBox(height: 12),
             for (final (i, step) in steps.indexed)
