@@ -735,15 +735,82 @@ class _LaptopSetupCard extends StatefulWidget {
 }
 
 enum _Os {
-  mac('Mac'),
-  windows('Windows'),
-  ipad('iPhone / iPad'),
-  android('Android'),
-  linux('Linux');
+  mac('Mac', Icons.laptop_mac_rounded),
+  windows('Windows', Icons.window_rounded),
+  ios('iOS', Icons.phone_iphone_rounded),
+  android('Android', Icons.android_rounded),
+  linux('Linux', Icons.terminal_rounded);
 
-  const _Os(this.label);
+  const _Os(this.label, this.icon);
 
   final String label;
+  final IconData icon;
+}
+
+class _OsTile extends StatelessWidget {
+  const _OsTile({
+    required this.os,
+    required this.selected,
+    required this.onTap,
+  });
+
+  final _Os os;
+  final bool selected;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final fg = selected ? scheme.primary : scheme.onSurfaceVariant;
+    return Semantics(
+      button: true,
+      selected: selected,
+      label: os.label,
+      excludeSemantics: true,
+      child: Material(
+        color: selected
+            ? scheme.primary.withValues(alpha: 0.12)
+            : Colors.transparent,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(16),
+          side: BorderSide(
+            color: selected ? scheme.primary : scheme.outlineVariant,
+            width: selected ? 1.5 : 1,
+          ),
+        ),
+        clipBehavior: Clip.antiAlias,
+        child: InkWell(
+          onTap: onTap,
+          child: SizedBox(
+            height: 68,
+            child: Column(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                Icon(os.icon, size: 22, color: fg),
+                const SizedBox(height: 6),
+                Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 2),
+                  child: FittedBox(
+                    fit: BoxFit.scaleDown,
+                    child: Text(
+                      os.label,
+                      maxLines: 1,
+                      style: Theme.of(context).textTheme.labelMedium?.copyWith(
+                        color: fg,
+                        fontWeight: selected
+                            ? FontWeight.w600
+                            : FontWeight.w500,
+                      ),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
 }
 
 class _LaptopSetupCardState extends State<_LaptopSetupCard> {
@@ -785,7 +852,7 @@ class _LaptopSetupCardState extends State<_LaptopSetupCard> {
         'Use setup script › Set up',
         'Type the address below into the script address, then Save',
       ],
-      _Os.ipad => const [
+      _Os.ios => const [
         'Settings › Wi-Fi › ⓘ next to this network',
         'Configure Proxy › Automatic',
         'Type the address below into the URL box, then Save',
@@ -818,19 +885,20 @@ class _LaptopSetupCardState extends State<_LaptopSetupCard> {
               style: theme.textTheme.bodySmall,
             ),
             const SizedBox(height: 12),
-            // Chips that wrap instead of a segmented bar: five full names do not fit one row
-            // on a phone, and a squeezed bar broke "Android" across two lines.
-            Wrap(
-              spacing: 8,
-              runSpacing: 8,
+            // Five equal tiles in one row: icon over a short name. Equal widths keep it
+            // symmetric, and the names are short enough to fit a phone without wrapping.
+            Row(
               children: [
-                for (final os in _Os.values)
-                  ChoiceChip(
-                    label: Text(os.label),
-                    selected: _os == os,
-                    showCheckmark: false,
-                    onSelected: (_) => setState(() => _os = os),
+                for (final (i, os) in _Os.values.indexed) ...[
+                  if (i > 0) const SizedBox(width: 6),
+                  Expanded(
+                    child: _OsTile(
+                      os: os,
+                      selected: _os == os,
+                      onTap: () => setState(() => _os = os),
+                    ),
                   ),
+                ],
               ],
             ),
             const SizedBox(height: 12),
