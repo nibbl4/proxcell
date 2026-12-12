@@ -27,8 +27,8 @@ Pure code is tested without a device:
 
 | Where | What |
 | --- | --- |
-| `android/app/src/test/` | `Socks5Handshake`, `HttpProxyHandshake`, `IdleShutdownWatcher`, `BatteryRule`, `PeerTable`, `UsageBuckets` |
-| `test/` | `UsageHistory`, `ClientInfo` / `EngineState` parsing, `formatBytes` |
+| `android/app/src/test/` | `Socks5Handshake`, `HttpProxyHandshake`, `IdleShutdownWatcher`, `BatteryRule`, `PeerTable`, `UsageBuckets`, `WifiBand`, `DeviceNameProbe` |
+| `test/` | `UsageHistory`, `ClientInfo` / `EngineState` parsing, `formatBytes`, `RateMeter`, Wi-Fi QR payload |
 
 ```bash
 flutter test
@@ -89,6 +89,8 @@ from the terminal.
 | Foreground service | HTTP 200 + cellular exit IP with the app in the background, with the screen off in DOZE for 140 s, and after the task was swiped from recents (same PID, 12/12 parallel requests). Service type verified as `CONNECTED_DEVICE`. |
 | Persistent byte counter | A 50 MB download while the app was backgrounded advanced the stored total by 50 213 149 bytes — identical to the live stats. |
 | Memory | Buffer pool measured and rejected (see [DESIGN-DECISIONS.md](DESIGN-DECISIONS.md#7-a-buffer-pool-was-built-measured-and-removed)); early release of handshake buffers saves 9 KiB per HTTP tunnel (8940 kB → 7848 kB at 120 tunnels). |
+| QR code | A screenshot of the sheet decodes to the expected `WIFI:` payload. |
+| Band choice | 5 GHz reported as channel 153 / 157 on screen; a 3D printer joined with 2.4 GHz selected. |
 | Browsers | Safari, Chrome and Firefox browse through the proxy (Firefox via system HTTP fields or its own HTTP proxy form). |
 
 ## Not measured (yet)
@@ -98,6 +100,8 @@ from the terminal.
   [ARCHITECTURE.md §7](ARCHITECTURE.md#7-survival-and-battery) are estimates until it runs.
 - **Windows** as a client (the PAC path is built, not verified on a Windows machine).
 - Multiple simultaneous laptops.
+- The screen after a real idle shutdown (the stuck-"Active" fix), and the Quick Settings tile.
+- The QR code scanned by another phone's camera.
 - The IPv6 exposure of the wildcard listener on the cellular interface (no global IPv6 was
   available in the test environment; the peer filter covers it either way).
 

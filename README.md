@@ -38,7 +38,9 @@ anywhere in the codebase — doing otherwise would require a root certificate on
 ## Features
 
 - **Autonomous Wi-Fi Direct group** with a persistent, user-editable network name and
-  password — nothing to pair, no existing Wi-Fi network needed.
+  password — nothing to pair, no existing Wi-Fi network needed. **Band choice** (Auto, 5 GHz,
+  2.4 GHz), with the channel really in use shown on screen.
+- **QR code** to join the Wi-Fi network from a phone camera.
 - **SOCKS5 and HTTP proxy** (`CONNECT` and plain `http://`) from a **single-threaded
   `java.nio` selector loop**: 5 threads at 60 concurrent tunnels, a 128-tunnel ceiling with
   clean refusals beyond it, per-connection counters.
@@ -46,6 +48,9 @@ anywhere in the codebase — doing otherwise would require a root certificate on
   so traffic never leaks onto the phone's own Wi-Fi.
 - **Zero-install clients.** The phone serves a PAC file and a setup page at
   `http://<phone>:8080`; enter one address in the OS proxy settings and you are done.
+- **Live speed**, in total and per device.
+- **Devices tab** — per-device traffic, names, and blocking for the session. **Usage tab** —
+  daily and monthly history.
 - **Foreground service** that survives backgrounding, screen-off Doze and swiping the app
   away; a notification that cannot be dismissed without the Stop action.
 - **Death detection** — if the process is killed and comes back, the app says so instead of
@@ -87,6 +92,8 @@ flutter run                 # debug build on the connected phone
 flutter build apk --release
 ```
 
+The release build is currently signed with the debug key, and no prebuilt APK is published.
+
 On first start the app asks for the *Nearby devices* permission (used only for Wi-Fi Direct;
 it is declared `neverForLocation`, and no location permission is requested). After the
 first successful start it offers the battery-optimization exemption, which keeps the tunnel
@@ -95,7 +102,8 @@ alive with the screen off.
 ## Using it
 
 1. Press **Start** on the phone. The app shows the network name, password and proxy address.
-2. Join that Wi-Fi network from the laptop.
+2. Join that Wi-Fi network from the laptop (or scan **Show QR code** with a camera). If a
+   device cannot see the network, pick 2.4 GHz in the network settings.
 3. Follow the "Set up your laptop" card, or see [CLIENT-SETUP.md](docs/CLIENT-SETUP.md).
 
 ## Known limits
@@ -109,6 +117,7 @@ alive with the screen off.
 | Terminal tools | Need `HTTPS_PROXY` — they ignore the system setting and the PAC |
 | UDP (games, calls, QUIC) | Not carried |
 | VPN clients, some .NET / Java / Electron apps | Do not honour the proxy |
+| Devices with no proxy setting (many printers, TVs, consoles) | Can join the Wi-Fi but have no internet, and do not appear in the Devices tab |
 
 The remaining battery figures in the architecture notes are estimates until the two-hour
 screen-off measurement has been run (see [TESTING.md](docs/TESTING.md#not-measured-yet)).
@@ -120,7 +129,8 @@ screen-off measurement has been run (see [TESTING.md](docs/TESTING.md#not-measur
   write code whose only purpose is to defeat a third party's detection.
 - **UDP carrying.** No client uses SOCKS5 `UDP ASSOCIATE`; the real answer is a
   `VpnService` with its own TCP/IP stack — a different project.
-- **iOS clients.** macOS and Windows laptops only.
+- **Phones and tablets as a target.** macOS and Windows laptops are what Proxcell is built
+  for; the app shows iOS and Android setup steps, but they are not verified.
 
 ## Disclaimer
 

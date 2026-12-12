@@ -3,6 +3,10 @@
 Nothing is installed on the laptop. After the phone's access point is up, the laptop joins
 the Wi-Fi network shown in the app and is pointed at the proxy in one of three ways.
 
+A phone or tablet can join by scanning **Show QR code** in the app (the proxy still has to be
+set afterwards). If a device does not see the network at all, choose **2.4 GHz** in the app's
+network settings.
+
 The phone's address is normally `192.168.49.1` (the Wi-Fi Direct group owner); the app shows
 the exact value, and it is never hard-coded in the engine.
 
@@ -73,5 +77,6 @@ $env:HTTPS_PROXY="http://192.168.49.1:8080"; $env:HTTP_PROXY="http://192.168.49.
 ## Things that will not work
 
 UDP (games, video calls, QUIC), VPN clients, and some .NET/Java/Electron applications that
-do not honour system proxy settings. See
+do not honour system proxy settings. Devices with no proxy setting at all (many printers, TVs
+and consoles) can join the network but get no internet. See
 [ARCHITECTURE.md §6](ARCHITECTURE.md#6-known-limits).

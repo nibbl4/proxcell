@@ -265,6 +265,12 @@ on the notification.
 This use most likely violates the subscription contract. If detected, throttling or extra
 charges may follow. A commercial risk, not a technical one.
 
+### Devices without a proxy setting
+
+A device that cannot be told to use a proxy (many printers, TVs, consoles) joins the group but
+has no internet: the phone does not forward packets. It also does not appear in the Devices
+tab, which is built from proxy traffic.
+
 ### Device limit
 
 The number of simultaneous clients is untested. The first release targets a single laptop.
@@ -408,9 +414,11 @@ proxcell/
 │       │   ├── P2pGroupManager.kt
 │       │   ├── P2pBroadcastReceiver.kt
 │       │   ├── P2pState.kt                (+ ShutdownNotice: why the tunnel closed)
-│       │   └── GroupSettings.kt           (persistent network name/password)
+│       │   ├── GroupSettings.kt           (persistent network name/password/band)
+│       │   └── WifiBand.kt                (band choice + channel label — pure)
 │       ├── net/
 │       │   ├── CellularBinder.kt          (pinning to the cellular network)
+│       │   ├── Monotonic.kt               (the clock for timeouts and durations)
 │       │   ├── NioProxyServer.kt          (selector loop, single thread)
 │       │   ├── ProxyHandshake.kt          (shared interface of the two protocols)
 │       │   ├── Socks5Handshake.kt
@@ -447,10 +455,12 @@ proxcell/
 │   │       ├── power_settings.dart
 │   │       ├── setup_status.dart
 │   │       ├── client_info.dart
-│   │       └── usage_history.dart
+│   │       ├── usage_history.dart
+│   │       ├── rate_meter.dart            (live speed — pure)
+│   │       └── wifi_qr.dart               (the `WIFI:` payload — pure)
 │   ├── features/
 │   │   ├── shell/     (bottom navigation: Hotspot · Devices · Usage)
-│   │   ├── hotspot/   (the control screen — first tab + the network settings sheet)
+│   │   ├── hotspot/   (the control screen — first tab + network settings and QR sheets)
 │   │   ├── clients/   (Devices tab: per-device usage, rename, block)
 │   │   ├── usage/     (Usage tab: today, this month, 30-day chart, monthly totals)
 │   │   ├── power/     (the battery and idle-shutdown settings sheet)
@@ -535,9 +545,10 @@ Stay alive with the screen off. The fight with Samsung's four layers happens her
 
 Client list, live speed, data counter, QR code, battery warnings.
 
-**Done so far (not yet verified on the device):** the Devices tab (per-device usage by IP,
-rename, session-scoped block), daily/monthly data history, the simplified notification
-(status · devices · data used · Stop) and a Quick Settings tile. Live speed and QR remain.
+**Done:** the Devices tab (per-device usage by IP, rename, session-scoped block), daily/monthly
+data history, the simplified notification (status · devices · data used · Stop), a Quick
+Settings tile, live speed (computed in Dart from the two-second heartbeat) and the Wi-Fi QR
+code. The Quick Settings tile has not been tried on the device.
 
 **Do not skip between Stage 2 and 3.** Optimizing before seeing something ugly that works
 means not knowing what you are optimizing.
