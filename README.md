@@ -93,7 +93,9 @@ flutter run                 # debug build on the connected phone
 flutter build apk --release
 ```
 
-The release build is currently signed with the debug key, and no prebuilt APK is published.
+A release build is signed with your own key if `android/key.properties` exists
+(`scripts/make-release-key.sh` creates both the key and that file); otherwise it falls back to
+the debug key.
 
 On first start the app asks for the *Nearby devices* permission (used only for Wi-Fi Direct;
 it is declared `neverForLocation`, and no location permission is requested). After the

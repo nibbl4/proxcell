@@ -551,7 +551,7 @@ Client list, live speed, data counter, QR code, battery warnings.
 **Done:** the Devices tab (per-device usage by IP, rename, session-scoped block), daily/monthly
 data history, the simplified notification (status · devices · data used · Stop), a Quick
 Settings tile, live speed (computed in Dart from the two-second heartbeat) and the Wi-Fi QR
-code. The Quick Settings tile has not been tried on the device.
+code.
 
 **Do not skip between Stage 2 and 3.** Optimizing before seeing something ugly that works
 means not knowing what you are optimizing.
